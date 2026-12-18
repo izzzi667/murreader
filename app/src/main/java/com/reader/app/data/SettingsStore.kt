@@ -6,11 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-
-private val Context.dataStore by preferencesDataStore(name = "reader")
 
 enum class ReaderTheme { System, Light, Sepia, Dark }
 enum class ReadingMode { Scroll, Pages }
@@ -38,7 +35,7 @@ data class ReadingProgress(
 
 class SettingsStore(private val context: Context) {
 
-    val settings: Flow<ReaderSettings> = context.dataStore.data.map { p ->
+    val settings: Flow<ReaderSettings> = context.readerDataStore.data.map { p ->
         ReaderSettings(
             fontSizeSp = p[KEY_FONT_SIZE] ?: 18f,
             lineHeight = p[KEY_LINE_HEIGHT] ?: 1.5f,
@@ -53,55 +50,55 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun updateFontSize(size: Float) {
-        context.dataStore.edit { it[KEY_FONT_SIZE] = size.coerceIn(10f, 40f) }
+        context.readerDataStore.edit { it[KEY_FONT_SIZE] = size.coerceIn(10f, 40f) }
     }
 
     suspend fun updateLineHeight(value: Float) {
-        context.dataStore.edit { it[KEY_LINE_HEIGHT] = value.coerceIn(1f, 2.5f) }
+        context.readerDataStore.edit { it[KEY_LINE_HEIGHT] = value.coerceIn(1f, 2.5f) }
     }
 
     suspend fun updateTheme(theme: ReaderTheme) {
-        context.dataStore.edit { it[KEY_THEME] = theme.name }
+        context.readerDataStore.edit { it[KEY_THEME] = theme.name }
     }
 
     suspend fun updateMode(mode: ReadingMode) {
-        context.dataStore.edit { it[KEY_MODE] = mode.name }
+        context.readerDataStore.edit { it[KEY_MODE] = mode.name }
     }
 
     suspend fun updatePageTurn(pageTurn: PageTurn) {
-        context.dataStore.edit { it[KEY_PAGE_TURN] = pageTurn.name }
+        context.readerDataStore.edit { it[KEY_PAGE_TURN] = pageTurn.name }
     }
 
     suspend fun updateTexture(texture: PaperTexture) {
-        context.dataStore.edit { it[KEY_TEXTURE] = texture.name }
+        context.readerDataStore.edit { it[KEY_TEXTURE] = texture.name }
     }
 
     suspend fun updateFont(font: ReaderFont) {
-        context.dataStore.edit { it[KEY_FONT] = font.name }
+        context.readerDataStore.edit { it[KEY_FONT] = font.name }
     }
 
     suspend fun updateAlign(align: ReaderAlign) {
-        context.dataStore.edit { it[KEY_ALIGN] = align.name }
+        context.readerDataStore.edit { it[KEY_ALIGN] = align.name }
     }
 
     suspend fun updateHyphenation(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_HYPHENATION] = enabled }
+        context.readerDataStore.edit { it[KEY_HYPHENATION] = enabled }
     }
 
-    fun progress(bookId: String): Flow<ReadingProgress?> = context.dataStore.data.map { p ->
+    fun progress(bookId: String): Flow<ReadingProgress?> = context.readerDataStore.data.map { p ->
         p[progressKey(bookId)]?.let { ReadingProgress(bookId, it) }
     }
 
     suspend fun saveProgress(bookId: String, paragraphIndex: Int) {
-        context.dataStore.edit { it[progressKey(bookId)] = paragraphIndex }
+        context.readerDataStore.edit { it[progressKey(bookId)] = paragraphIndex }
     }
 
-    fun pageProgress(bookId: String): Flow<Int?> = context.dataStore.data.map { p ->
+    fun pageProgress(bookId: String): Flow<Int?> = context.readerDataStore.data.map { p ->
         p[pageKey(bookId)]
     }
 
     suspend fun savePageProgress(bookId: String, page: Int) {
-        context.dataStore.edit { it[pageKey(bookId)] = page }
+        context.readerDataStore.edit { it[pageKey(bookId)] = page }
     }
 
     private fun progressKey(bookId: String) = intPreferencesKey("progress_$bookId")

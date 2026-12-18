@@ -3,6 +3,7 @@ package com.reader.app.ui
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,9 +26,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -60,10 +68,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
@@ -73,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.reader.app.R
+import com.reader.app.data.BookPosition
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
 import com.reader.app.data.ReaderAlign
@@ -90,25 +106,72 @@ import kotlin.math.abs
 
 private enum class ItemKind { Heading, Paragraph, Spacer }
 
-private data class ReaderItem(val text: String, val kind: ItemKind, val chapterIndex: Int)
+private data class ReaderItem(
+    val text: String,
+    val kind: ItemKind,
+    val chapterIndex: Int,
+    val paragraphIndex: Int,
+)
 
 private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     val items = mutableListOf<ReaderItem>()
     val ranges = mutableListOf<IntRange>()
     book.chapters.forEachIndexed { chapterIndex, chapter ->
         val start = items.size
-        chapter.title?.let { items += ReaderItem(it, ItemKind.Heading, chapterIndex) }
-        chapter.paragraphs.forEach { paragraph ->
+        chapter.title?.let { items += ReaderItem(it, ItemKind.Heading, chapterIndex, 0) }
+        chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             items += if (paragraph.isBlank()) {
-                ReaderItem("", ItemKind.Spacer, chapterIndex)
+                ReaderItem("", ItemKind.Spacer, chapterIndex, paragraphIndex)
             } else {
-                ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex)
+                ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex, paragraphIndex)
             }
         }
         ranges += start until items.size
     }
     return items to ranges
 }
+
+/** Индекс элемента прокрутки для позиции заметки. */
+private fun BookPosition.itemIndex(items: List<ReaderItem>): Int {
+    val exact = items.indexOfFirst { it.chapterIndex == chapterIndex && it.paragraphIndex == paragraphIndex }
+    if (exact >= 0) return exact
+    return items.indexOfFirst { it.chapterIndex == chapterIndex }.coerceAtLeast(0)
+}
+
+/** Индекс страницы для позиции заметки: по смещению абзаца в тексте главы. */
+private fun BookPosition.pageIndex(pages: List<ReaderPage>, layouts: List<ChapterLayout>): Int {
+    if (pages.isEmpty()) return 0
+    val offset = layouts.getOrNull(chapterIndex)?.paragraphStarts?.getOrNull(paragraphIndex) ?: 0
+    var found = -1
+    for (index in pages.indices) {
+        val page = pages[index]
+        if (page.chapterIndex == chapterIndex) {
+            if (page.chapterOffset <= offset) found = index else break
+        } else if (page.chapterIndex > chapterIndex) {
+            break
+        }
+    }
+    if (found >= 0) return found
+    return pages.indexOfFirst { it.chapterIndex == chapterIndex }.coerceAtLeast(0)
+}
+
+/** Позиция начала страницы в книге. */
+private fun ReaderPage.position(layouts: List<ChapterLayout>): BookPosition =
+    BookPosition(chapterIndex, layouts.getOrNull(chapterIndex)?.paragraphAt(chapterOffset) ?: 0)
+
+private fun String.substringClamped(from: Int, to: Int): String {
+    val start = from.coerceIn(0, length)
+    val end = to.coerceIn(start, length)
+    return substring(start, end)
+}
+
+/** Короткое превью для закладки: без переводов строк и лишних пробелов. */
+private fun previewText(text: String, limit: Int = 140): String =
+    text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(" ")
+        .take(limit)
 
 // ---------- Экран ----------
 
@@ -170,14 +233,53 @@ private fun ScrolledReader(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     val flat = remember(parsed) { flatten(parsed) }
     val items = flat.first
     val ranges = flat.second
     val textStyle = bodyTextStyle(settings)
 
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val quotes by viewModel.quotes.collectAsStateWithLifecycle()
+    val searchState by viewModel.search.collectAsStateWithLifecycle()
+
     var showSettings by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
+    var showNotes by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var restored by remember(items) { mutableStateOf(false) }
+
+    // Выделение живёт в пределах одного абзаца: диапазон символов + номер элемента.
+    var selection by remember { mutableStateOf<IntRange?>(null) }
+    var selectionItem by remember { mutableStateOf<Int?>(null) }
+
+    val currentItem by remember(items) {
+        derivedStateOf { items.getOrNull(listState.firstVisibleItemIndex) }
+    }
+    val currentPosition = currentItem?.let { BookPosition(it.chapterIndex, it.paragraphIndex) }
+    val currentBookmarked = currentPosition != null && bookmarks.any { it.position == currentPosition }
+
+    val selectedText = remember(selection, selectionItem, items) {
+        val range = selection ?: return@remember ""
+        val text = selectionItem?.let { items.getOrNull(it) }?.text ?: return@remember ""
+        text.substringClamped(range.first, range.last + 1)
+    }
+
+    fun clearSelection() {
+        selection = null
+        selectionItem = null
+    }
+
+    fun jumpTo(position: BookPosition) {
+        clearSelection()
+        scope.launch { listState.scrollToItem(position.itemIndex(items)) }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) clearSelection()
+        }
+    }
 
     LaunchedEffect(items) {
         if (!restored && items.isNotEmpty()) {
@@ -202,27 +304,87 @@ private fun ScrolledReader(
 
     val percent = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
 
-    Scaffold(
-        topBar = {
-            ReaderTopBar(
-                title = title,
-                hasContent = items.isNotEmpty(),
-                onBack = ::saveAndBack,
-                onChapters = { showChapters = true },
-                onSettings = { showSettings = true },
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                ReaderTopBar(
+                    title = title,
+                    hasContent = items.isNotEmpty(),
+                    bookmarked = currentBookmarked,
+                    onBack = ::saveAndBack,
+                    onSearch = { showSearch = true },
+                    onToggleBookmark = {
+                        currentPosition?.let { position ->
+                            viewModel.toggleBookmark(position, previewText(currentItem?.text.orEmpty()))
+                        }
+                    },
+                    onChapters = { showChapters = true },
+                    onNotes = { showNotes = true },
+                    onSettings = { showSettings = true },
+                )
+            },
+            bottomBar = { if (items.isNotEmpty()) ReaderProgressBar(percent) },
+        ) { padding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+            ) {
+                items(items.size) { index ->
+                    val item = items[index]
+                    when (item.kind) {
+                        ItemKind.Paragraph -> SelectableReaderText(
+                            text = AnnotatedString(item.text),
+                            style = textStyle,
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .fillMaxWidth(),
+                            searchQuery = searchState.query,
+                            selection = if (selectionItem == index) selection else null,
+                            onSelectionStart = { range ->
+                                selectionItem = index
+                                selection = range
+                            },
+                            onSelectionChange = { range ->
+                                if (selectionItem == index) selection = range
+                            },
+                        )
+
+                        ItemKind.Heading -> Text(
+                            item.text,
+                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = settings.font.family),
+                            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
+                        )
+
+                        ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
+                    }
+                }
+            }
+        }
+
+        if (selectedText.isNotBlank()) {
+            SelectionActionBar(
+                text = selectedText,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(selectedText))
+                    clearSelection()
+                },
+                onQuote = {
+                    val item = selectionItem?.let { items.getOrNull(it) }
+                    if (item != null) {
+                        viewModel.addQuote(BookPosition(item.chapterIndex, item.paragraphIndex), selectedText)
+                    }
+                    clearSelection()
+                },
+                onDismiss = ::clearSelection,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             )
-        },
-        bottomBar = { if (items.isNotEmpty()) ReaderProgressBar(percent) },
-    ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
-        ) {
-            items(items.size) { index -> ReaderItemView(items[index], settings, textStyle) }
         }
     }
 
@@ -239,21 +401,83 @@ private fun ScrolledReader(
             onDismiss = { showChapters = false },
         )
     }
+    if (showNotes) {
+        NotesSheet(
+            chapterTitles = parsed.chapters.map { it.title },
+            bookmarks = bookmarks,
+            quotes = quotes,
+            onJump = { position ->
+                showNotes = false
+                jumpTo(position)
+            },
+            onDeleteBookmark = viewModel::deleteBookmark,
+            onDeleteQuote = viewModel::deleteQuote,
+            onDismiss = { showNotes = false },
+        )
+    }
+    if (showSearch) {
+        SearchSheet(
+            state = searchState,
+            chapterTitles = parsed.chapters.map { it.title },
+            onQueryChange = viewModel::setSearchQuery,
+            onJump = { match ->
+                showSearch = false
+                jumpTo(BookPosition(match.chapterIndex, match.paragraphIndex))
+            },
+            onDismiss = { showSearch = false },
+        )
+    }
 }
 
+/**
+ * Текст с выделением: долгое нажатие выбирает слово, протяжка расширяет фрагмент.
+ * Выделенный диапазон подсвечивается, а панель действий показывает сама читалка.
+ */
 @Composable
-private fun ReaderItemView(item: ReaderItem, settings: ReaderSettings, textStyle: TextStyle) {
-    when (item.kind) {
-        ItemKind.Heading -> Text(
-            item.text,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = settings.font.family),
-            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
-        )
+private fun SelectableReaderText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    searchQuery: String,
+    selection: IntRange?,
+    onSelectionStart: (IntRange) -> Unit,
+    onSelectionChange: (IntRange) -> Unit,
+) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
 
-        ItemKind.Paragraph -> Text(item.text, style = textStyle, modifier = Modifier.padding(vertical = 4.dp))
-
-        ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
+    val displayed = remember(text, searchQuery, selection, searchColor, selectionColor) {
+        text
+            .withHighlights(highlightRanges(text.text, searchQuery), searchColor)
+            .withHighlights(selection?.let { listOf(it) } ?: emptyList(), selectionColor)
     }
+
+    Text(
+        text = displayed,
+        style = style,
+        modifier = modifier.pointerInput(text.text) {
+            var anchor = 0
+            detectDragGesturesAfterLongPress(
+                onDragStart = { position ->
+                    val result = layout ?: return@detectDragGesturesAfterLongPress
+                    if (text.isEmpty()) return@detectDragGesturesAfterLongPress
+                    val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
+                    val word = result.getWordBoundary(offset)
+                    anchor = word.start
+                    if (word.length > 0) onSelectionStart(word.start until word.end)
+                },
+                onDrag = { change, _ ->
+                    val result = layout ?: return@detectDragGesturesAfterLongPress
+                    val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
+                    val from = minOf(anchor, offset)
+                    val to = maxOf(anchor, offset)
+                    if (to > from) onSelectionChange(from until to)
+                },
+            )
+        },
+        onTextLayout = { layout = it },
+    )
 }
 
 // ---------- Постраничный режим ----------
@@ -273,13 +497,51 @@ private fun PagedReader(
     val textStyle = bodyTextStyle(settings)
     val headingSize = (settings.fontSizeSp * 1.35f).sp
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val quotes by viewModel.quotes.collectAsStateWithLifecycle()
+    val searchState by viewModel.search.collectAsStateWithLifecycle()
 
     var showSettings by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
+    var showNotes by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
 
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
     val pagerState = rememberPagerState { pages.size }
     var restored by remember { mutableStateOf(false) }
+
+    val layouts = remember(parsed) { layoutBook(parsed) }
+
+    var selection by remember { mutableStateOf<IntRange?>(null) }
+    var selectionPage by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        selection = null
+        selectionPage = null
+    }
+
+    val currentPage = pages.getOrNull(pagerState.currentPage)
+    val currentPosition = currentPage?.position(layouts)
+    val currentBookmarked = currentPosition != null && bookmarks.any { it.position == currentPosition }
+
+    val selectedText = remember(selection, selectionPage, pages) {
+        val range = selection ?: return@remember ""
+        val page = selectionPage?.let { pages.getOrNull(it) } ?: return@remember ""
+        page.content.text.substringClamped(range.first, range.last + 1)
+    }
+
+    fun clearSelection() {
+        selection = null
+        selectionPage = null
+    }
+
+    fun jumpTo(position: BookPosition) {
+        if (pages.isEmpty()) return
+        clearSelection()
+        scope.launch { pagerState.scrollToPage(position.pageIndex(pages, layouts)) }
+    }
 
     LaunchedEffect(pages) {
         if (!restored && pages.isNotEmpty()) {
@@ -304,63 +566,112 @@ private fun PagedReader(
 
     val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
 
-    Scaffold(
-        topBar = {
-            ReaderTopBar(
-                title = title,
-                hasContent = pages.isNotEmpty(),
-                onBack = ::saveAndBack,
-                onChapters = { showChapters = true },
-                onSettings = { showSettings = true },
-            )
-        },
-        bottomBar = { if (pages.isNotEmpty()) ReaderProgressBar(percent) },
-    ) { padding ->
-        BoxWithConstraints(
-            Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        ) {
-            val widthPx = with(screenDensity) { (maxWidth - 44.dp).toPx().toInt() }
-            val heightPx = with(screenDensity) { (maxHeight - 32.dp).toPx().toInt() }
-
-            val computed = remember(
-                parsed,
-                settings.fontSizeSp,
-                settings.lineHeight,
-                settings.font,
-                settings.align,
-                settings.hyphenation,
-                widthPx,
-                heightPx,
-            ) {
-                paginateBook(parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize)
-            }
-            SideEffect { if (computed != pages) pages = computed }
-
-            val position by remember {
-                derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
-            }
-
-            HorizontalPager(state = pagerState) { page ->
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            if (settings.pageTurn == PageTurn.Flip) {
-                                val turned = position - page
-                                rotationY = (-90f * turned).coerceIn(-90f, 90f)
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                cameraDistance = 16f * density
-                                alpha = 1f - abs(turned).coerceIn(0f, 1f)
-                            }
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                ReaderTopBar(
+                    title = title,
+                    hasContent = pages.isNotEmpty(),
+                    bookmarked = currentBookmarked,
+                    onBack = ::saveAndBack,
+                    onSearch = { showSearch = true },
+                    onToggleBookmark = {
+                        currentPosition?.let { position ->
+                            viewModel.toggleBookmark(position, previewText(currentPage?.content?.text.orEmpty()))
                         }
-                        .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
-                        .padding(horizontal = 22.dp, vertical = 16.dp),
+                    },
+                    onChapters = { showChapters = true },
+                    onNotes = { showNotes = true },
+                    onSettings = { showSettings = true },
+                )
+            },
+            bottomBar = { if (pages.isNotEmpty()) ReaderProgressBar(percent) },
+        ) { padding ->
+            BoxWithConstraints(
+                Modifier
+                    .padding(padding)
+                    .fillMaxSize(),
+            ) {
+                val widthPx = with(screenDensity) { (maxWidth - 44.dp).toPx().toInt() }
+                val heightPx = with(screenDensity) { (maxHeight - 32.dp).toPx().toInt() }
+
+                val computed = remember(
+                    parsed,
+                    settings.fontSizeSp,
+                    settings.lineHeight,
+                    settings.font,
+                    settings.align,
+                    settings.hyphenation,
+                    widthPx,
+                    heightPx,
                 ) {
-                    Text(pages.getOrNull(page)?.content ?: AnnotatedString(""), style = textStyle)
+                    paginateBook(parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize)
+                }
+                SideEffect { if (computed != pages) pages = computed }
+
+                val position by remember {
+                    derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
+                }
+
+                HorizontalPager(state = pagerState) { page ->
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (settings.pageTurn == PageTurn.Flip) {
+                                    val turned = position - page
+                                    rotationY = (-90f * turned).coerceIn(-90f, 90f)
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    cameraDistance = 16f * density
+                                    alpha = 1f - abs(turned).coerceIn(0f, 1f)
+                                }
+                            }
+                            .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
+                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                    ) {
+                        val content = pages.getOrNull(page)?.content ?: AnnotatedString("")
+                        SelectableReaderText(
+                            text = content,
+                            style = textStyle,
+                            modifier = Modifier.fillMaxWidth(),
+                            searchQuery = searchState.query,
+                            selection = if (selectionPage == page) selection else null,
+                            onSelectionStart = { range ->
+                                selectionPage = page
+                                selection = range
+                            },
+                            onSelectionChange = { range ->
+                                if (selectionPage == page) selection = range
+                            },
+                        )
+                    }
                 }
             }
+        }
+
+        if (selectedText.isNotBlank()) {
+            SelectionActionBar(
+                text = selectedText,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(selectedText))
+                    clearSelection()
+                },
+                onQuote = {
+                    val page = selectionPage?.let { pages.getOrNull(it) }
+                    val range = selection
+                    if (page != null && range != null) {
+                        val paragraph = layouts.getOrNull(page.chapterIndex)
+                            ?.paragraphAt(page.chapterOffset + range.first) ?: 0
+                        viewModel.addQuote(BookPosition(page.chapterIndex, paragraph), selectedText)
+                    }
+                    clearSelection()
+                },
+                onDismiss = ::clearSelection,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+            )
         }
     }
 
@@ -382,6 +693,32 @@ private fun PagedReader(
             onDismiss = { showChapters = false },
         )
     }
+    if (showNotes) {
+        NotesSheet(
+            chapterTitles = parsed.chapters.map { it.title },
+            bookmarks = bookmarks,
+            quotes = quotes,
+            onJump = { position ->
+                showNotes = false
+                jumpTo(position)
+            },
+            onDeleteBookmark = viewModel::deleteBookmark,
+            onDeleteQuote = viewModel::deleteQuote,
+            onDismiss = { showNotes = false },
+        )
+    }
+    if (showSearch) {
+        SearchSheet(
+            state = searchState,
+            chapterTitles = parsed.chapters.map { it.title },
+            onQueryChange = viewModel::setSearchQuery,
+            onJump = { match ->
+                showSearch = false
+                jumpTo(BookPosition(match.chapterIndex, match.paragraphIndex))
+            },
+            onDismiss = { showSearch = false },
+        )
+    }
 }
 
 // ---------- Общие части ----------
@@ -391,10 +728,15 @@ private fun PagedReader(
 private fun ReaderTopBar(
     title: String,
     hasContent: Boolean,
+    bookmarked: Boolean,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onChapters: () -> Unit,
+    onNotes: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -404,8 +746,39 @@ private fun ReaderTopBar(
         },
         actions = {
             if (hasContent) {
-                IconButton(onClick = onChapters) {
-                    Icon(Icons.Filled.Menu, contentDescription = "Содержание")
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+                }
+                IconButton(onClick = onToggleBookmark) {
+                    Icon(
+                        if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = stringResource(
+                            if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
+                        ),
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.contents)) },
+                            leadingIcon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onChapters()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.notes)) },
+                            leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onNotes()
+                            },
+                        )
+                    }
                 }
             }
             TextButton(onClick = onSettings) {

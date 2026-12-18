@@ -1,4 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Мурридер</string>
+
+    <!-- Читалка: поиск, закладки, цитаты -->
+    <string name="search">Поиск</string>
+    <string name="search_in_book">Поиск по книге</string>
+    <string name="search_clear">Очистить</string>
+    <string name="search_nothing_found">Ничего не найдено</string>
+    <string name="search_results">Найдено: %1$d</string>
+    <string name="search_results_limited">Найдено: %1$d (показаны первые %2$d)</string>
+    <string name="bookmarks">Закладки</string>
+    <string name="quotes">Цитаты</string>
+    <string name="no_bookmarks">Закладок пока нет</string>
+    <string name="no_quotes">Цитат пока нет</string>
+    <string name="notes">Закладки и цитаты</string>
+    <string name="notes_hint">Долгое нажатие на текст выделяет фрагмент — его можно сохранить как цитату.</string>
+    <string name="copy">Копировать</string>
+    <string name="quote">Цитата</string>
+    <string name="close">Закрыть</string>
+    <string name="delete">Удалить</string>
+    <string name="contents">Содержание</string>
+    <string name="more">Ещё</string>
+    <string name="add_bookmark">Добавить закладку</string>
+    <string name="remove_bookmark">Убрать закладку</string>
+    <string name="chapter_number">Глава %1$d</string>
+    <string name="empty_preview">Без текста</string>
 </resources>

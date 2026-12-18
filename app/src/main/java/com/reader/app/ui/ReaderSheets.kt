@@ -1,0 +1,338 @@
+package com.reader.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.reader.app.R
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
+import com.reader.app.data.Quote
+
+// ---------- Поиск по книге ----------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchSheet(
+    state: SearchUiState,
+    chapterTitles: List<String?>,
+    onQueryChange: (String) -> Unit,
+    onJump: (SearchMatch) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusRequester = remember { FocusRequester() }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                placeholder = { Text(stringResource(R.string.search_in_book)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_clear))
+                        }
+                    }
+                },
+                singleLine = true,
+            )
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+            Spacer(Modifier.height(12.dp))
+            when {
+                state.query.isBlank() -> Unit
+
+                state.searching -> Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(22.dp))
+                }
+
+                state.results.isEmpty() -> Text(
+                    stringResource(R.string.search_nothing_found),
+                    Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                else -> {
+                    Text(
+                        if (state.results.size >= DEFAULT_SEARCH_LIMIT) {
+                            stringResource(R.string.search_results_limited, state.results.size, DEFAULT_SEARCH_LIMIT)
+                        } else {
+                            stringResource(R.string.search_results, state.results.size)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(state.results.size) { index ->
+                            val match = state.results[index]
+                            SearchResultRow(
+                                match = match,
+                                query = state.query,
+                                chapterTitle = chapterTitles.getOrNull(match.chapterIndex),
+                                onClick = { onJump(match) },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    match: SearchMatch,
+    query: String,
+    chapterTitle: String?,
+    onClick: () -> Unit,
+) {
+    val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    val snippet = remember(match.snippet, query) {
+        buildAnnotatedString {
+            append(match.snippet)
+            highlightRanges(match.snippet, query).forEach { range ->
+                addStyle(SpanStyle(background = highlight), range.first, range.last + 1)
+            }
+        }
+    }
+    ListItem(
+        headlineContent = {
+            Text(snippet, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            Text(
+                chapterTitle ?: stringResource(R.string.chapter_number, match.chapterIndex + 1),
+                style = MaterialTheme.typography.labelSmall,
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
+
+// ---------- Закладки и цитаты ----------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotesSheet(
+    chapterTitles: List<String?>,
+    bookmarks: List<Bookmark>,
+    quotes: List<Quote>,
+    onJump: (BookPosition) -> Unit,
+    onDeleteBookmark: (String) -> Unit,
+    onDeleteQuote: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var tab by remember { mutableIntStateOf(0) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    text = { Text("${stringResource(R.string.bookmarks)} (${bookmarks.size})") },
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text("${stringResource(R.string.quotes)} (${quotes.size})") },
+                )
+            }
+
+            if (tab == 0) {
+                if (bookmarks.isEmpty()) {
+                    EmptyNotes(stringResource(R.string.no_bookmarks))
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                        items(bookmarks, key = { it.id }) { bookmark ->
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
+                                },
+                                leadingContent = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                                trailingContent = {
+                                    IconButton(onClick = { onDeleteBookmark(bookmark.id) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                    }
+                                },
+                                modifier = Modifier.clickable { onJump(bookmark.position) },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            } else {
+                if (quotes.isEmpty()) {
+                    EmptyNotes(stringResource(R.string.no_quotes))
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                        items(quotes, key = { it.id }) { quote ->
+                            ListItem(
+                                headlineContent = {
+                                    Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                },
+                                supportingContent = {
+                                    Text(chapterLabel(chapterTitles, quote.position.chapterIndex))
+                                },
+                                leadingContent = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
+                                trailingContent = {
+                                    IconButton(onClick = { onDeleteQuote(quote.id) }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                    }
+                                },
+                                modifier = Modifier.clickable { onJump(quote.position) },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+            Text(
+                stringResource(R.string.notes_hint),
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyNotes(text: String) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("🐾", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun chapterLabel(titles: List<String?>, chapterIndex: Int): String =
+    titles.getOrNull(chapterIndex) ?: stringResource(R.string.chapter_number, chapterIndex + 1)
+
+// ---------- Панель действий при выделении ----------
+
+@Composable
+fun SelectionActionBar(
+    text: String,
+    onCopy: () -> Unit,
+    onQuote: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(
+                text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onCopy) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp))
+                }
+                TextButton(onClick = onQuote) {
+                    Icon(Icons.Filled.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                }
+            }
+        }
+    }
+}

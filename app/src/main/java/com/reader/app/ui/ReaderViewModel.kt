@@ -5,10 +5,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.reader.app.data.AnnotationsStore
 import com.reader.app.data.Book
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
 import com.reader.app.data.LibraryRepository
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
+import com.reader.app.data.Quote
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
@@ -18,6 +22,8 @@ import com.reader.app.data.SettingsStore
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +33,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 data class ReaderUiState(
     val book: Book? = null,
@@ -37,16 +44,35 @@ data class ReaderUiState(
     val initialPage: Int = 0,
 )
 
+/** Состояние поиска по книге: запрос, результаты и признак выполнения. */
+data class SearchUiState(
+    val query: String = "",
+    val results: List<SearchMatch> = emptyList(),
+    val searching: Boolean = false,
+)
+
 class ReaderViewModel(application: Application, private val bookId: String) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
     private val settingsStore = SettingsStore(application)
+    private val annotationsStore = AnnotationsStore(application)
 
     val settings: StateFlow<ReaderSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
 
+    val bookmarks: StateFlow<List<Bookmark>> = annotationsStore.bookmarks(bookId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val quotes: StateFlow<List<Quote>> = annotationsStore.quotes(bookId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    private val _search = MutableStateFlow(SearchUiState())
+    val search: StateFlow<SearchUiState> = _search.asStateFlow()
+
+    private var searchJob: Job? = null
 
     init {
         load()
@@ -85,6 +111,71 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
         }
     }
 
+    // ---------- Поиск ----------
+
+    fun setSearchQuery(query: String) {
+        _search.update { it.copy(query = query) }
+        searchJob?.cancel()
+
+        if (query.isBlank()) {
+            _search.update { it.copy(results = emptyList(), searching = false) }
+            return
+        }
+        val parsed = _state.value.parsed ?: return
+
+        searchJob = viewModelScope.launch(Dispatchers.Default) {
+            delay(250) // не ищем на каждую букву
+            _search.update { it.copy(searching = true) }
+            val results = searchBook(parsed, query)
+            // Пока искали, запрос мог смениться — устаревший результат не публикуем.
+            if (_search.value.query == query) {
+                _search.update { it.copy(results = results, searching = false) }
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _search.value = SearchUiState()
+    }
+
+    // ---------- Закладки и цитаты ----------
+
+    fun toggleBookmark(position: BookPosition, preview: String) {
+        viewModelScope.launch {
+            val existing = bookmarks.value.firstOrNull { it.position == position }
+            if (existing != null) {
+                annotationsStore.removeBookmark(bookId, existing.id)
+            } else {
+                annotationsStore.addBookmark(
+                    bookId,
+                    Bookmark(UUID.randomUUID().toString(), position, preview, System.currentTimeMillis()),
+                )
+            }
+        }
+    }
+
+    fun deleteBookmark(id: String) {
+        viewModelScope.launch { annotationsStore.removeBookmark(bookId, id) }
+    }
+
+    fun addQuote(position: BookPosition, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            annotationsStore.addQuote(
+                bookId,
+                Quote(UUID.randomUUID().toString(), position, trimmed, System.currentTimeMillis()),
+            )
+        }
+    }
+
+    fun deleteQuote(id: String) {
+        viewModelScope.launch { annotationsStore.removeQuote(bookId, id) }
+    }
+
+    // ---------- Прогресс ----------
+
     fun saveProgress(index: Int) {
         viewModelScope.launch { settingsStore.saveProgress(bookId, index) }
     }
@@ -92,6 +183,8 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
     fun savePage(page: Int) {
         viewModelScope.launch { settingsStore.savePageProgress(bookId, page) }
     }
+
+    // ---------- Настройки ----------
 
     fun setFontSize(size: Float) {
         viewModelScope.launch { settingsStore.updateFontSize(size) }
