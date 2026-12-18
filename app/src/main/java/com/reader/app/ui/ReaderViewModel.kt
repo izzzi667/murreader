@@ -7,8 +7,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.reader.app.data.Book
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.PageTurn
+import com.reader.app.data.PaperTexture
+import com.reader.app.data.ReaderAlign
+import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
+import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
@@ -29,6 +34,7 @@ data class ReaderUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val initialParagraph: Int = 0,
+    val initialPage: Int = 0,
 )
 
 class ReaderViewModel(application: Application, private val bookId: String) : AndroidViewModel(application) {
@@ -53,7 +59,8 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
                 _state.update { it.copy(loading = false, error = "Книга не найдена") }
                 return@launch
             }
-            val progress = settingsStore.progress(bookId).firstOrNull()?.paragraphIndex ?: 0
+            val paragraph = settingsStore.progress(bookId).firstOrNull()?.paragraphIndex ?: 0
+            val page = settingsStore.pageProgress(bookId).firstOrNull() ?: 0
             val file = repository.booksFile(book)
             runCatching { withContext(Dispatchers.IO) { BookParser.parse(file, book.format) } }
                 .onSuccess { parsed ->
@@ -62,7 +69,8 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
                             book = book,
                             parsed = parsed,
                             loading = false,
-                            initialParagraph = progress,
+                            initialParagraph = paragraph,
+                            initialPage = page,
                         )
                     }
                     if (parsed.title.isNotBlank() && (parsed.title != book.title || parsed.author != book.author)) {
@@ -81,6 +89,10 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
         viewModelScope.launch { settingsStore.saveProgress(bookId, index) }
     }
 
+    fun savePage(page: Int) {
+        viewModelScope.launch { settingsStore.savePageProgress(bookId, page) }
+    }
+
     fun setFontSize(size: Float) {
         viewModelScope.launch { settingsStore.updateFontSize(size) }
     }
@@ -93,8 +105,28 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
         viewModelScope.launch { settingsStore.updateTheme(theme) }
     }
 
-    fun setSerif(serif: Boolean) {
-        viewModelScope.launch { settingsStore.updateSerif(serif) }
+    fun setMode(mode: ReadingMode) {
+        viewModelScope.launch { settingsStore.updateMode(mode) }
+    }
+
+    fun setPageTurn(pageTurn: PageTurn) {
+        viewModelScope.launch { settingsStore.updatePageTurn(pageTurn) }
+    }
+
+    fun setTexture(texture: PaperTexture) {
+        viewModelScope.launch { settingsStore.updateTexture(texture) }
+    }
+
+    fun setFont(font: ReaderFont) {
+        viewModelScope.launch { settingsStore.updateFont(font) }
+    }
+
+    fun setAlign(align: ReaderAlign) {
+        viewModelScope.launch { settingsStore.updateAlign(align) }
+    }
+
+    fun setHyphenation(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateHyphenation(enabled) }
     }
 }
 
