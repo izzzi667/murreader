@@ -25,4 +25,11 @@
     <string name="remove_bookmark">Убрать закладку</string>
     <string name="chapter_number">Глава %1$d</string>
     <string name="empty_preview">Без текста</string>
+
+    <!-- Строка состояния читалки -->
+    <string name="status_bar">Строка состояния</string>
+    <string name="status_clock">Часы</string>
+    <string name="status_counter">Счётчик страниц и процент</string>
+    <string name="status_progress">Полоса прогресса</string>
+    <string name="status_hint">Тап по центру текста скрывает или показывает панели. В режиме страниц листать можно тапом по краям и кнопками громкости.</string>
 </resources>

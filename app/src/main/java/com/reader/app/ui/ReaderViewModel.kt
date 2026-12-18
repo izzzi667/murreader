@@ -221,6 +221,18 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
     fun setHyphenation(enabled: Boolean) {
         viewModelScope.launch { settingsStore.updateHyphenation(enabled) }
     }
+
+    fun setShowClock(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateShowClock(enabled) }
+    }
+
+    fun setShowStatus(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateShowStatus(enabled) }
+    }
+
+    fun setShowProgress(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateShowProgress(enabled) }
+    }
 }
 
 class ReaderViewModelFactory(

@@ -26,6 +26,9 @@ data class ReaderSettings(
     val font: ReaderFont = ReaderFont.Sans,
     val align: ReaderAlign = ReaderAlign.Start,
     val hyphenation: Boolean = true,
+    val showClock: Boolean = true,
+    val showStatus: Boolean = true,
+    val showProgress: Boolean = true,
 )
 
 data class ReadingProgress(
@@ -46,6 +49,9 @@ class SettingsStore(private val context: Context) {
             font = p[KEY_FONT].toEnum(ReaderFont.Sans),
             align = p[KEY_ALIGN].toEnum(ReaderAlign.Start),
             hyphenation = p[KEY_HYPHENATION] ?: true,
+            showClock = p[KEY_SHOW_CLOCK] ?: true,
+            showStatus = p[KEY_SHOW_STATUS] ?: true,
+            showProgress = p[KEY_SHOW_PROGRESS] ?: true,
         )
     }
 
@@ -85,6 +91,18 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_HYPHENATION] = enabled }
     }
 
+    suspend fun updateShowClock(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_SHOW_CLOCK] = enabled }
+    }
+
+    suspend fun updateShowStatus(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_SHOW_STATUS] = enabled }
+    }
+
+    suspend fun updateShowProgress(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_SHOW_PROGRESS] = enabled }
+    }
+
     fun progress(bookId: String): Flow<ReadingProgress?> = context.readerDataStore.data.map { p ->
         p[progressKey(bookId)]?.let { ReadingProgress(bookId, it) }
     }
@@ -114,6 +132,9 @@ class SettingsStore(private val context: Context) {
         val KEY_FONT = stringPreferencesKey("font")
         val KEY_ALIGN = stringPreferencesKey("text_align")
         val KEY_HYPHENATION = booleanPreferencesKey("hyphenation")
+        val KEY_SHOW_CLOCK = booleanPreferencesKey("show_clock")
+        val KEY_SHOW_STATUS = booleanPreferencesKey("show_status")
+        val KEY_SHOW_PROGRESS = booleanPreferencesKey("show_progress")
     }
 }
 

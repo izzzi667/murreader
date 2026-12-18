@@ -1,9 +1,14 @@
 package com.reader.app.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,13 +53,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -72,6 +77,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -85,6 +91,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
@@ -100,6 +109,8 @@ import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 // ---------- Элементы режима прокрутки ----------
@@ -140,8 +151,13 @@ private fun BookPosition.itemIndex(items: List<ReaderItem>): Int {
 
 /** Индекс страницы для позиции заметки: по смещению абзаца в тексте главы. */
 private fun BookPosition.pageIndex(pages: List<ReaderPage>, layouts: List<ChapterLayout>): Int {
-    if (pages.isEmpty()) return 0
     val offset = layouts.getOrNull(chapterIndex)?.paragraphStarts?.getOrNull(paragraphIndex) ?: 0
+    return pageAt(pages, chapterIndex, offset)
+}
+
+/** Страница, в которую попадает смещение [offset] текста главы [chapterIndex]. */
+private fun pageAt(pages: List<ReaderPage>, chapterIndex: Int, offset: Int): Int {
+    if (pages.isEmpty()) return 0
     var found = -1
     for (index in pages.indices) {
         val page = pages[index]
@@ -172,6 +188,59 @@ private fun previewText(text: String, limit: Int = 140): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ")
         .take(limit)
+
+// ---------- Кнопки громкости ----------
+
+/**
+ * Мост между Activity и читалкой: в постраничном режиме громкость листает страницы.
+ * Обработчик живёт, пока читалка на экране; Activity отдаёт ему события первыми.
+ */
+object ReaderVolumeKeys {
+    var handler: ((KeyEvent) -> Boolean)? = null
+}
+
+// ---------- Служебные элементы ----------
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Скрывает или показывает системные строки состояния и навигации. */
+@Composable
+private fun SystemBarsVisible(visible: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(visible) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (controller != null) {
+            if (visible) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
+
+/** Текущее время для строки состояния, обновляется раз в минуту. */
+@Composable
+private fun rememberClock(): String {
+    var time by remember { mutableStateOf(LocalTime.now().format(clockFormat)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000)
+            time = LocalTime.now().format(clockFormat)
+        }
+    }
+    return time
+}
 
 // ---------- Экран ----------
 
@@ -248,6 +317,8 @@ private fun ScrolledReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var restored by remember(items) { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
+    val clock = rememberClock()
 
     // Выделение живёт в пределах одного абзаца: диапазон символов + номер элемента.
     var selection by remember { mutableStateOf<IntRange?>(null) }
@@ -304,62 +375,89 @@ private fun ScrolledReader(
 
     val percent = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
 
+    SystemBarsVisible(chromeVisible)
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                ReaderTopBar(
-                    title = title,
-                    hasContent = items.isNotEmpty(),
-                    bookmarked = currentBookmarked,
-                    onBack = ::saveAndBack,
-                    onSearch = { showSearch = true },
-                    onToggleBookmark = {
-                        currentPosition?.let { position ->
-                            viewModel.toggleBookmark(position, previewText(currentItem?.text.orEmpty()))
-                        }
-                    },
-                    onChapters = { showChapters = true },
-                    onNotes = { showNotes = true },
-                    onSettings = { showSettings = true },
-                )
+                if (chromeVisible) {
+                    ReaderTopBar(
+                        title = title,
+                        hasContent = items.isNotEmpty(),
+                        bookmarked = currentBookmarked,
+                        clock = clock,
+                        status = "${(percent * 100).toInt()}%",
+                        progress = percent,
+                        showClock = settings.showClock,
+                        showStatus = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        onBack = ::saveAndBack,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            currentPosition?.let { position ->
+                                viewModel.toggleBookmark(position, previewText(currentItem?.text.orEmpty()))
+                            }
+                        },
+                        onChapters = { showChapters = true },
+                        onNotes = { showNotes = true },
+                        onSettings = { showSettings = true },
+                    )
+                }
             },
-            bottomBar = { if (items.isNotEmpty()) ReaderProgressBar(percent) },
         ) { padding ->
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
+            Box(
+                Modifier
                     .padding(padding)
                     .fillMaxSize()
-                    .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            // Долгое нажатие выделяет текст, а не считаетcя тапом.
+                            onLongPress = {},
+                            onTap = { offset ->
+                                if (selection != null) {
+                                    clearSelection()
+                                } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
+                                    chromeVisible = !chromeVisible
+                                }
+                            },
+                        )
+                    },
             ) {
-                items(items.size) { index ->
-                    val item = items[index]
-                    when (item.kind) {
-                        ItemKind.Paragraph -> SelectableReaderText(
-                            text = AnnotatedString(item.text),
-                            style = textStyle,
-                            modifier = Modifier
-                                .padding(vertical = 4.dp)
-                                .fillMaxWidth(),
-                            searchQuery = searchState.query,
-                            selection = if (selectionItem == index) selection else null,
-                            onSelectionStart = { range ->
-                                selectionItem = index
-                                selection = range
-                            },
-                            onSelectionChange = { range ->
-                                if (selectionItem == index) selection = range
-                            },
-                        )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                ) {
+                    items(items.size) { index ->
+                        val item = items[index]
+                        when (item.kind) {
+                            ItemKind.Paragraph -> SelectableReaderText(
+                                text = AnnotatedString(item.text),
+                                style = textStyle,
+                                modifier = Modifier
+                                    .padding(vertical = 4.dp)
+                                    .fillMaxWidth(),
+                                searchQuery = searchState.query,
+                                selection = if (selectionItem == index) selection else null,
+                                onSelectionStart = { range ->
+                                    selectionItem = index
+                                    selection = range
+                                },
+                                onSelectionChange = { range ->
+                                    if (selectionItem == index) selection = range
+                                },
+                            )
 
-                        ItemKind.Heading -> Text(
-                            item.text,
-                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = settings.font.family),
-                            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
-                        )
+                            ItemKind.Heading -> Text(
+                                item.text,
+                                style = MaterialTheme.typography.titleLarge.copy(fontFamily = settings.font.family),
+                                modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
+                            )
 
-                        ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
+                            ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
+                        }
                     }
                 }
             }
@@ -507,10 +605,14 @@ private fun PagedReader(
     var showChapters by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
+    val clock = rememberClock()
 
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
     val pagerState = rememberPagerState { pages.size }
     var restored by remember { mutableStateOf(false) }
+    // Куда вернуться после пересчёта страниц (смена шрифта, скрытие панелей).
+    var pendingAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     val layouts = remember(parsed) { layoutBook(parsed) }
 
@@ -520,6 +622,12 @@ private fun PagedReader(
     LaunchedEffect(pagerState.currentPage) {
         selection = null
         selectionPage = null
+    }
+
+    fun turnPage(delta: Int) {
+        if (pages.isEmpty()) return
+        val target = (pagerState.currentPage + delta).coerceIn(0, pages.lastIndex)
+        if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
     }
 
     val currentPage = pages.getOrNull(pagerState.currentPage)
@@ -558,6 +666,39 @@ private fun PagedReader(
         }
     }
 
+    // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
+    LaunchedEffect(pendingAnchor, pages) {
+        val anchor = pendingAnchor ?: return@LaunchedEffect
+        if (pages.isNotEmpty()) {
+            pagerState.scrollToPage(pageAt(pages, anchor.first, anchor.second))
+            pendingAnchor = null
+        }
+    }
+
+    // Кнопки громкости листают страницы, пока не открыта ни одна шторка.
+    val sheetOpen = showSettings || showChapters || showNotes || showSearch
+    DisposableEffect(sheetOpen) {
+        if (!sheetOpen) {
+            ReaderVolumeKeys.handler = { event ->
+                when {
+                    event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+                        event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN -> false
+
+                    event.action == KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            turnPage(if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) -1 else 1)
+                        }
+                        true
+                    }
+
+                    event.action == KeyEvent.ACTION_UP -> true
+                    else -> false
+                }
+            }
+        }
+        onDispose { ReaderVolumeKeys.handler = null }
+    }
+
     fun saveAndBack() {
         if (pages.isNotEmpty()) viewModel.savePage(pagerState.currentPage)
         onBack()
@@ -565,27 +706,37 @@ private fun PagedReader(
     BackHandler(onBack = ::saveAndBack)
 
     val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
+    val status = if (pages.isEmpty()) "" else "${pagerState.currentPage + 1} / ${pages.size}"
+
+    SystemBarsVisible(chromeVisible)
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                ReaderTopBar(
-                    title = title,
-                    hasContent = pages.isNotEmpty(),
-                    bookmarked = currentBookmarked,
-                    onBack = ::saveAndBack,
-                    onSearch = { showSearch = true },
-                    onToggleBookmark = {
-                        currentPosition?.let { position ->
-                            viewModel.toggleBookmark(position, previewText(currentPage?.content?.text.orEmpty()))
-                        }
-                    },
-                    onChapters = { showChapters = true },
-                    onNotes = { showNotes = true },
-                    onSettings = { showSettings = true },
-                )
+                if (chromeVisible) {
+                    ReaderTopBar(
+                        title = title,
+                        hasContent = pages.isNotEmpty(),
+                        bookmarked = currentBookmarked,
+                        clock = clock,
+                        status = status,
+                        progress = percent,
+                        showClock = settings.showClock,
+                        showStatus = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        onBack = ::saveAndBack,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            currentPosition?.let { position ->
+                                viewModel.toggleBookmark(position, previewText(currentPage?.content?.text.orEmpty()))
+                            }
+                        },
+                        onChapters = { showChapters = true },
+                        onNotes = { showNotes = true },
+                        onSettings = { showSettings = true },
+                    )
+                }
             },
-            bottomBar = { if (pages.isNotEmpty()) ReaderProgressBar(percent) },
         ) { padding ->
             BoxWithConstraints(
                 Modifier
@@ -607,7 +758,16 @@ private fun PagedReader(
                 ) {
                     paginateBook(parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize)
                 }
-                SideEffect { if (computed != pages) pages = computed }
+                SideEffect {
+                    if (computed != pages) {
+                        if (restored) {
+                            pages.getOrNull(pagerState.currentPage)?.let { current ->
+                                pendingAnchor = current.chapterIndex to current.chapterOffset
+                            }
+                        }
+                        pages = computed
+                    }
+                }
 
                 val position by remember {
                     derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
@@ -617,6 +777,23 @@ private fun PagedReader(
                     Box(
                         Modifier
                             .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    // Долгое нажатие выделяет текст, а не считаетcя тапом.
+                                    onLongPress = {},
+                                    onTap = { offset ->
+                                        if (selection != null) {
+                                            clearSelection()
+                                        } else {
+                                            when {
+                                                offset.x < size.width * 0.3f -> turnPage(-1)
+                                                offset.x > size.width * 0.7f -> turnPage(1)
+                                                else -> chromeVisible = !chromeVisible
+                                            }
+                                        }
+                                    },
+                                )
+                            }
                             .graphicsLayer {
                                 if (settings.pageTurn == PageTurn.Flip) {
                                     val turned = position - page
@@ -729,6 +906,12 @@ private fun ReaderTopBar(
     title: String,
     hasContent: Boolean,
     bookmarked: Boolean,
+    clock: String,
+    status: String,
+    progress: Float,
+    showClock: Boolean,
+    showStatus: Boolean,
+    showProgress: Boolean,
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -737,71 +920,86 @@ private fun ReaderTopBar(
     onSettings: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    TopAppBar(
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-            }
-        },
-        actions = {
-            if (hasContent) {
-                IconButton(onClick = onSearch) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
-                }
-                IconButton(onClick = onToggleBookmark) {
-                    Icon(
-                        if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                        contentDescription = stringResource(
-                            if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
-                        ),
+    Column {
+        TopAppBar(
+            title = {
+                Column {
+                    Text(
+                        title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.contents)) },
-                            leadingIcon = { Icon(Icons.Filled.Menu, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onChapters()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.notes)) },
-                            leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onNotes()
-                            },
-                        )
+                    if (showClock || showStatus) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val statusStyle = MaterialTheme.typography.labelSmall
+                            val statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (showClock) {
+                                Text(clock, style = statusStyle, color = statusColor)
+                            }
+                            if (showClock && showStatus) {
+                                Text("·", style = statusStyle, color = statusColor)
+                            }
+                            if (showStatus) {
+                                Text(status, style = statusStyle, color = statusColor)
+                            }
+                        }
                     }
                 }
-            }
-            TextButton(onClick = onSettings) {
-                Text("Aa", style = MaterialTheme.typography.titleMedium)
-            }
-        },
-    )
-}
-
-@Composable
-private fun ReaderProgressBar(percent: Float) {
-    Surface {
-        Column(
-            Modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-        ) {
-            LinearProgressIndicator(progress = { percent }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${(percent * 100).toInt()}%",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                }
+            },
+            actions = {
+                if (hasContent) {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+                    }
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                            contentDescription = stringResource(
+                                if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
+                            ),
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.contents)) },
+                                leadingIcon = { Icon(Icons.Filled.Menu, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onChapters()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.notes)) },
+                                leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onNotes()
+                                },
+                            )
+                        }
+                    }
+                }
+                TextButton(onClick = onSettings) {
+                    Text("Aa", style = MaterialTheme.typography.titleMedium)
+                }
+            },
+        )
+        if (showProgress) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
             )
         }
     }
@@ -819,6 +1017,7 @@ private fun SettingsSheet(settings: ReaderSettings, viewModel: ReaderViewModel, 
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text("Настройки чтения", style = MaterialTheme.typography.headlineSmall)
             Text("Режим чтения", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReadingMode.entries.forEach { mode ->
@@ -842,6 +1041,27 @@ private fun SettingsSheet(settings: ReaderSettings, viewModel: ReaderViewModel, 
                     }
                 }
             }
+
+            HorizontalDivider()
+            Text(stringResource(R.string.status_bar), style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.status_clock), Modifier.weight(1f))
+                Switch(checked = settings.showClock, onCheckedChange = viewModel::setShowClock)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.status_counter), Modifier.weight(1f))
+                Switch(checked = settings.showStatus, onCheckedChange = viewModel::setShowStatus)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.status_progress), Modifier.weight(1f))
+                Switch(checked = settings.showProgress, onCheckedChange = viewModel::setShowProgress)
+            }
+            Text(
+                stringResource(R.string.status_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
 
             Text("Фон", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
