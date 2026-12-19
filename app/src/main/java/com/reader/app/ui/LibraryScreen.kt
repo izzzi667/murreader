@@ -92,6 +92,7 @@ fun LibraryScreen(
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsTab by rememberSaveable { mutableStateOf(0) }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -185,7 +186,13 @@ fun LibraryScreen(
     }
 
     if (showSettings) {
-        SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
+        SettingsSheet(
+            settings,
+            viewModel,
+            onDismiss = { showSettings = false },
+            tab = settingsTab,
+            onTabChange = { settingsTab = it },
+        )
     }
 }
 

@@ -21,8 +21,8 @@ private fun DrawScope.drawTexture(texture: PaperTexture, color: Color) {
             for (i in 0 until count) {
                 val x = pseudoRandom(i * 3 + 1) * size.width
                 val y = pseudoRandom(i * 3 + 2) * size.height
-                val radius = 0.5f + pseudoRandom(i * 3 + 3) * 1.2f
-                drawCircle(color.copy(alpha = 0.03f), radius = radius, center = Offset(x, y))
+                val radius = 0.6f + pseudoRandom(i * 3 + 3) * 1.4f
+                drawCircle(color.copy(alpha = 0.07f), radius = radius, center = Offset(x, y))
             }
         }
 
@@ -32,8 +32,8 @@ private fun DrawScope.drawTexture(texture: PaperTexture, color: Color) {
             for (i in 0 until count) {
                 val x = pseudoRandom(i * 3 + 11) * size.width
                 val y = pseudoRandom(i * 3 + 12) * size.height
-                val radius = 1.2f + pseudoRandom(i * 3 + 13) * 2.2f
-                drawCircle(color.copy(alpha = 0.05f), radius = radius, center = Offset(x, y))
+                val radius = 1.4f + pseudoRandom(i * 3 + 13) * 2.4f
+                drawCircle(color.copy(alpha = 0.1f), radius = radius, center = Offset(x, y))
             }
         }
 
@@ -42,12 +42,12 @@ private fun DrawScope.drawTexture(texture: PaperTexture, color: Color) {
             val step = 9f * density
             var x = 0f
             while (x < size.width) {
-                drawLine(color.copy(alpha = 0.02f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                drawLine(color.copy(alpha = 0.05f), Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
                 x += step
             }
             var y = 0f
             while (y < size.height) {
-                drawLine(color.copy(alpha = 0.02f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                drawLine(color.copy(alpha = 0.05f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 y += step
             }
         }

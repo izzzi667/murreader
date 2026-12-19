@@ -8,6 +8,7 @@ import android.content.Intent
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -53,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -371,13 +373,18 @@ private fun ScrolledReader(
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val flat = remember(parsed) { flatten(parsed) }
     val items = flat.first
     val ranges = flat.second
+    // Сразу открываем список на нужной позиции: без кадра с началом книги.
+    val startIndex = remember(items) {
+        state.initialPosition?.itemIndex(items)
+            ?: state.initialParagraph.coerceIn(0, items.lastIndex.coerceAtLeast(0))
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
     val textStyle = bodyTextStyle(settings)
     val bookmarkTint = MaterialTheme.colorScheme.tertiary
 
@@ -391,6 +398,7 @@ private fun ScrolledReader(
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var restored by remember(items) { mutableStateOf(false) }
+    var settingsTab by rememberSaveable { mutableStateOf(0) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
@@ -736,7 +744,13 @@ private fun ScrolledReader(
         )
     }
     if (showSettings) {
-        SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
+        SettingsSheet(
+            settings,
+            viewModel,
+            onDismiss = { showSettings = false },
+            tab = settingsTab,
+            onTabChange = { settingsTab = it },
+        )
     }
     if (showChapters) {
         ChaptersSheet(
@@ -958,6 +972,7 @@ private fun PagedReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
+    var settingsTab by rememberSaveable { mutableStateOf(0) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
@@ -1384,6 +1399,19 @@ private fun PagedReader(
                     }
                 }
 
+                // Пока восстанавливаем позицию (закладка или последнее место), начало книги
+                // не показываем: честнее кружок загрузки.
+                if (!restored && (state.initialPagePosition != null || state.initialPage > 0)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
                 if (paginating) {
                     // Разбивка идёт в фоне: показываем, что книга ещё обрабатывается.
                     LinearProgressIndicator(
@@ -1434,10 +1462,32 @@ private fun PagedReader(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
             )
         }
+
+        if (!chromeVisible) {
+            ReaderFullscreenOverlay(
+                progress = percent,
+                ticks = ticks,
+                clock = clock.takeIf { settings.fullscreenClock },
+                percent = percentText.takeIf { settings.fullscreenProgress },
+                showProgress = settings.fullscreenProgress,
+                onSeek = ::seek,
+                bookmarkTicks = bookmarkTicks,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 
     if (showSettings) {
-        SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
+        SettingsSheet(
+            settings,
+            viewModel,
+            onDismiss = { showSettings = false },
+            tab = settingsTab,
+            onTabChange = { settingsTab = it },
+        )
+    }
+    if (showFonts) {
+        FontSheet(settings, viewModel, onDismiss = { showFonts = false })
     }
     if (showChapters) {
         ChaptersSheet(
@@ -1535,6 +1585,9 @@ private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.t
     lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,
     fontFamily = settings.font.family,
     textAlign = settings.align.textAlign(),
+    // Ненулевой letterSpacing ломает выравнивание по ширине на Android 15:
+    // строки не доходят до правого края. Для текста книги он и не нужен.
+    letterSpacing = 0.sp,
     lineBreak = if (settings.hyphenation) LineBreak.Paragraph else LineBreak.Simple,
     // В постраничном режиме красную строку даёт сам текст главы (layoutChapter),
     // иначе она сдвигала бы первую строку каждой страницы-продолжения.

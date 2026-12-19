@@ -100,10 +100,15 @@ interface SettingsActions {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsSheet(settings: ReaderSettings, actions: SettingsActions, onDismiss: () -> Unit) {
+fun SettingsSheet(
+    settings: ReaderSettings,
+    actions: SettingsActions,
+    onDismiss: () -> Unit,
+    tab: Int = 0,
+    onTabChange: (Int) -> Unit = {},
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) }
     var editingColor by remember { mutableStateOf<QuoteColor?>(null) }
     var colorName by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
@@ -132,7 +137,7 @@ fun SettingsSheet(settings: ReaderSettings, actions: SettingsActions, onDismiss:
                     .forEachIndexed { index, title ->
                         Tab(
                             selected = tab == index,
-                            onClick = { tab = index },
+                            onClick = { onTabChange(index) },
                             text = { Text(stringResource(title)) },
                         )
                     }
