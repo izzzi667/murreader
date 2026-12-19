@@ -19,32 +19,38 @@ fun ParsedBook.withNoteDisplay(display: NoteDisplay): ParsedBook {
             } else {
                 val paragraphs = chapter.paragraphs.toMutableList()
                 val links = mutableListOf<NoteLink>()
-                // С конца текста к началу: правка не сдвигает ещё не обработанные ссылки.
+                // По порядку от начала абзаца: правка текста сдвигает только то,
+                // что правее, и этот сдвиг учитывает [shift].
                 val ordered = chapter.noteLinks.sortedWith(
-                    compareByDescending<NoteLink> { it.paragraphIndex }.thenByDescending { it.start },
+                    compareBy<NoteLink> { it.paragraphIndex }.thenBy { it.start },
                 )
+                var shift = 0
+                var shiftParagraph = -1
                 for (link in ordered) {
+                    if (link.paragraphIndex != shiftParagraph) {
+                        shift = 0
+                        shiftParagraph = link.paragraphIndex
+                    }
                     val paragraph = paragraphs.getOrNull(link.paragraphIndex) ?: continue
-                    val start = link.start.coerceIn(0, paragraph.length)
-                    val end = link.end.coerceIn(start, paragraph.length)
+                    val start = (link.start + shift).coerceIn(0, paragraph.length)
+                    val end = (link.end + shift).coerceIn(start, paragraph.length)
                     when (display) {
                         NoteDisplay.Brackets -> {
                             val marker = paragraph.substring(start, end)
                             paragraphs[link.paragraphIndex] = paragraph.replaceRange(start, end, "[$marker]")
                             links += link.copy(start = start, end = end + 2)
+                            shift += 2
                         }
 
                         NoteDisplay.Hidden -> {
                             paragraphs[link.paragraphIndex] = paragraph.removeRange(start, end)
+                            shift -= end - start
                         }
 
                         NoteDisplay.Superscript -> Unit
                     }
                 }
-                chapter.copy(
-                    paragraphs = paragraphs,
-                    noteLinks = links.sortedWith(compareBy({ it.paragraphIndex }, { it.start })),
-                )
+                chapter.copy(paragraphs = paragraphs, noteLinks = links)
             }
         },
     )

@@ -137,22 +137,45 @@ class NotesTest {
                 )
             }
         }
+
+        // В режиме скобок каждый диапазон обнимает ровно «[маркер]».
+        val styled = book.withNoteDisplay(NoteDisplay.Brackets)
+        styled.chapters.forEach { chapter ->
+            chapter.noteLinks.forEach { link ->
+                val marker = chapter.paragraphs[link.paragraphIndex].substring(link.start, link.end)
+                assertTrue(
+                    "маркер «$marker» в главе «${chapter.title}»",
+                    marker.length >= 3 && marker.startsWith("[") && marker.endsWith("]"),
+                )
+            }
+        }
     }
 
     @Test
     fun `вид сносок - скобки расширяют ссылку, скрытие убирает маркер`() {
+        // Две сноски в одном абзаце: правка первой не должна ломать диапазон второй.
+        val twoNotes = fb2
+            .replace(
+                "<p>Текст с примечанием<a l:href=\"#n1\">1</a> и продолжением.</p>",
+                "<p>Текст с примечанием<a l:href=\"#n1\">1</a> и ещё<a l:href=\"#n2\">2</a>.</p>",
+            )
+            .replace(
+                "<section id=\"n1\">",
+                "<section id=\"n2\"><title><p>2</p></title><p>Второе примечание.</p></section>\n    <section id=\"n1\">",
+            )
         val file = File.createTempFile("notes", ".fb2")
-        file.writeText(fb2)
+        file.writeText(twoNotes)
         val book = Fb2Parser.parse(file)
 
         val bracketed = book.withNoteDisplay(NoteDisplay.Brackets)
         val chapter = bracketed.chapters.single()
-        val link = chapter.noteLinks.single()
-        assertEquals("[1]", chapter.paragraphs[0].substring(link.start, link.end))
-        assertTrue(chapter.paragraphs[0].contains("примечанием[1] и продолжением"))
+        assertEquals(2, chapter.noteLinks.size)
+        assertEquals("[1]", chapter.paragraphs[0].substring(chapter.noteLinks[0].start, chapter.noteLinks[0].end))
+        assertEquals("[2]", chapter.paragraphs[0].substring(chapter.noteLinks[1].start, chapter.noteLinks[1].end))
+        assertTrue(chapter.paragraphs[0].contains("примечанием[1] и ещё[2]."))
 
         val hidden = book.withNoteDisplay(NoteDisplay.Hidden)
-        assertEquals("Текст с примечанием и продолжением.", hidden.chapters.single().paragraphs[0])
+        assertEquals("Текст с примечанием и ещё.", hidden.chapters.single().paragraphs[0])
         assertTrue(hidden.chapters.single().noteLinks.isEmpty())
 
         // Верхний индекс текст не меняет: он рисуется стилем.
