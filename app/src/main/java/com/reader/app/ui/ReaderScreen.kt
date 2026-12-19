@@ -1153,6 +1153,7 @@ private fun PagedReader(
                         showProgress = settings.showProgress,
                         bookmarked = currentBookmarked,
                         bookmarkTicks = bookmarkTicks,
+                        progressLoading = paginating,
                         onSeek = ::seek,
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
@@ -1401,9 +1402,12 @@ private fun PagedReader(
                     }
                 }
 
-                // Пока восстанавливаем позицию (закладка или последнее место), начало книги
-                // не показываем: честнее кружок загрузки.
-                if (!restored && (state.initialPagePosition != null || state.initialPage > 0)) {
+                // Пока идёт пересборка страниц, старые нарезки под другую высоту
+                // показывать нельзя: текст залезает под панель или оставляет поле снизу.
+                // На первой загрузке новой книги страницы показываем постепенно.
+                val waitingForPages = paginating &&
+                    (restored || state.initialPagePosition != null || state.initialPage > 0)
+                if (waitingForPages) {
                     Box(
                         Modifier
                             .fillMaxSize()

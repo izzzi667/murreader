@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,7 @@ internal fun ReaderTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 if (!author.isNullOrBlank()) {
                     Text(
@@ -77,7 +79,7 @@ internal fun ReaderTopBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                     )
                 }
             }
@@ -121,6 +123,8 @@ internal fun ReaderBottomBar(
     onChapters: () -> Unit,
     onFonts: () -> Unit,
     bookmarkTicks: List<Float> = emptyList(),
+    /** Идёт пересборка страниц: показываем только трек, без заполнения. */
+    progressLoading: Boolean = false,
 ) {
     Surface {
         Column(
@@ -128,14 +132,44 @@ internal fun ReaderBottomBar(
                 .navigationBarsPadding()
                 .padding(top = 2.dp, bottom = 6.dp),
         ) {
-            if (showClock || showPercent) {
-                ReaderStatusLine(
-                    clock = clock.takeIf { showClock },
-                    percent = percent.takeIf { showPercent },
-                )
-            }
-            if (showProgress) {
-                ReaderProgressBar(progress = progress, ticks = ticks, onSeek = onSeek, bookmarkTicks = bookmarkTicks)
+            // Время и процент справа от полосы, сама полоса уже.
+            // Высота строки постоянна: скрытие полосы не должно менять вёрстку,
+            // иначе пересчёт страниц зациклится на собственной перестройке.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .heightIn(min = 28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showProgress) {
+                    ReaderProgressBar(
+                        progress = progress,
+                        ticks = ticks,
+                        onSeek = onSeek,
+                        bookmarkTicks = bookmarkTicks,
+                        modifier = Modifier.weight(1f),
+                        loading = progressLoading,
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (showClock && clock != null) {
+                    Text(
+                        clock,
+                        Modifier.padding(start = 10.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (showPercent && percent != null) {
+                    Text(
+                        percent,
+                        Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             Row(
                 Modifier
@@ -186,33 +220,6 @@ internal fun ReaderBottomBar(
     }
 }
 
-/** Часы и процент в одну линию. */
-@Composable
-internal fun ReaderStatusLine(clock: String?, percent: String?, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (clock != null) {
-            Text(
-                clock,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        if (percent != null) {
-            Text(
-                percent,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
 /**
  * Полоса прогресса с засечками глав.
  *
@@ -226,6 +233,7 @@ internal fun ReaderProgressBar(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
     bookmarkTicks: List<Float> = emptyList(),
+    loading: Boolean = false,
 ) {
     var seeking by remember { mutableStateOf(false) }
     var target by remember(progress) { mutableStateOf(progress.coerceIn(0f, 1f)) }
@@ -273,39 +281,43 @@ internal fun ReaderProgressBar(
             Canvas(
                 Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 8.dp),
             ) {
                 val centerY = size.height / 2
                 val stroke = 3.dp.toPx()
                 drawLine(track, Offset(0f, centerY), Offset(size.width, centerY), stroke, StrokeCap.Round)
 
-                // Засечки глав: слишком близкие пропускаем, чтобы не было «штрихкода».
-                val minGap = 6.dp.toPx()
-                var lastX = -minGap
-                ticks.forEach { tick ->
-                    val x = size.width * tick.fraction.coerceIn(0f, 1f)
-                    if (x - lastX < minGap) return@forEach
-                    lastX = x
-                    drawLine(
-                        tickColor.copy(alpha = 0.5f),
-                        Offset(x, centerY - 4.dp.toPx()),
-                        Offset(x, centerY + 4.dp.toPx()),
-                        1.dp.toPx(),
-                    )
-                }
+                // Пока страницы пересобираются, заполнение и засечки скачут:
+                // оставляем только трек и рисуем прогресс, когда он готов.
+                if (!loading) {
+                    // Засечки глав: слишком близкие пропускаем, чтобы не было «штрихкода».
+                    val minGap = 6.dp.toPx()
+                    var lastX = -minGap
+                    ticks.forEach { tick ->
+                        val x = size.width * tick.fraction.coerceIn(0f, 1f)
+                        if (x - lastX < minGap) return@forEach
+                        lastX = x
+                        drawLine(
+                            tickColor.copy(alpha = 0.5f),
+                            Offset(x, centerY - 4.dp.toPx()),
+                            Offset(x, centerY + 4.dp.toPx()),
+                            1.dp.toPx(),
+                        )
+                    }
 
-                // Заливка прогресса поверх засечек.
-                val filled = size.width * progress.coerceIn(0f, 1f)
-                drawLine(fill, Offset(0f, centerY), Offset(filled, centerY), stroke, StrokeCap.Round)
-                drawCircle(fill, radius = 3.dp.toPx(), center = Offset(filled, centerY))
+                    // Заливка прогресса поверх засечек.
+                    val filled = size.width * progress.coerceIn(0f, 1f)
+                    drawLine(fill, Offset(0f, centerY), Offset(filled, centerY), stroke, StrokeCap.Round)
+                    drawCircle(fill, radius = 3.dp.toPx(), center = Offset(filled, centerY))
 
-                // Закладки: точки под полосой, чтобы их было видно и без текста.
-                bookmarkTicks.forEach { fraction ->
-                    drawCircle(
-                        bookmarkColor,
-                        radius = 2.5.dp.toPx(),
-                        center = Offset(size.width * fraction.coerceIn(0f, 1f), centerY + 7.dp.toPx()),
-                    )
+                    // Закладки: точки под полосой, чтобы их было видно и без текста.
+                    bookmarkTicks.forEach { fraction ->
+                        drawCircle(
+                            bookmarkColor,
+                            radius = 2.5.dp.toPx(),
+                            center = Offset(size.width * fraction.coerceIn(0f, 1f), centerY + 7.dp.toPx()),
+                        )
+                    }
                 }
             }
         }
@@ -325,15 +337,37 @@ internal fun ReaderFullscreenOverlay(
     bookmarkTicks: List<Float> = emptyList(),
 ) {
     if (clock == null && percent == null && !showProgress) return
-    Column(modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-        ReaderStatusLine(clock = clock, percent = percent)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (showProgress) {
             ReaderProgressBar(
                 progress = progress,
                 ticks = ticks,
                 onSeek = onSeek,
-                modifier = Modifier.padding(bottom = 2.dp),
                 bookmarkTicks = bookmarkTicks,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        clock?.let {
+            Text(
+                it,
+                Modifier.padding(start = 10.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        percent?.let {
+            Text(
+                it,
+                Modifier.padding(start = 8.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }

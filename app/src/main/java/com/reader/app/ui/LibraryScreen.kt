@@ -104,7 +104,12 @@ fun LibraryScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.library)) },
+                    title = {
+                        Text(
+                            stringResource(R.string.library),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
                             Icon(
