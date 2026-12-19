@@ -42,7 +42,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -280,9 +279,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 private fun SystemBarsVisible(visible: Boolean) {
     val view = LocalView.current
-    DisposableEffect(visible) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+    val controller = remember(view) {
+        view.context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
+    }
+    // При уходе с экрана чтения возвращаем системные панели.
+    DisposableEffect(controller) {
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    LaunchedEffect(controller, visible) {
         if (controller != null) {
             if (visible) {
                 controller.show(WindowInsetsCompat.Type.systemBars())
@@ -292,7 +296,6 @@ private fun SystemBarsVisible(visible: Boolean) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
 }
 
@@ -400,7 +403,9 @@ private fun ScrolledReader(
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf(0) }
-    var chromeVisible by remember { mutableStateOf(true) }
+    // Читалка открывается в полноэкранном режиме: панели — временный оверлей,
+    // поэтому их появление не меняет вёрстку текста.
+    var chromeVisible by remember { mutableStateOf(false) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
@@ -501,67 +506,25 @@ private fun ScrolledReader(
     SystemBarsVisible(chromeVisible)
 
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                if (chromeVisible) {
-                    ReaderTopBar(
-                        title = title,
-                        author = state.book?.author,
-                        onLibrary = ::saveAndBack,
-                        onSettings = { showSettings = true },
-                    )
-                }
-            },
-            bottomBar = {
-                if (chromeVisible && items.isNotEmpty()) {
-                    ReaderBottomBar(
-                        progress = fraction,
-                        ticks = ticks,
-                        clock = clock,
-                        percent = percentText,
-                        showClock = settings.showClock,
-                        showPercent = settings.showStatus,
-                        showProgress = settings.showProgress,
-                        bookmarked = currentBookmarked,
-                        bookmarkTicks = bookmarkTicks,
-                        onSeek = ::seek,
-                        onSearch = { showSearch = true },
-                        onToggleBookmark = {
-                            val existing = visibleBookmark
-                            if (existing != null) {
-                                viewModel.deleteBookmark(existing.id)
-                            } else {
-                                currentPosition?.let { position ->
-                                    val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
-                                    pendingBookmark = position to preview
-                                }
+        // Текст занимает весь экран и не зависит от панелей: включение и выключение
+        // полноэкранного режима не пересчитывает вёрстку и не сдвигает страницу.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        // Долгое нажатие выделяет текст, а не считаетcя тапом.
+                        onLongPress = {},
+                        onTap = { offset ->
+                            if (selection != null) {
+                                clearSelection()
+                            } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
+                                chromeVisible = !chromeVisible
                             }
                         },
-                        onNotes = { showNotes = true },
-                        onChapters = { showChapters = true },
-                        onFonts = { showFonts = true },
                     )
-                }
-            },
-        ) { padding ->
-            Box(
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            // Долгое нажатие выделяет текст, а не считаетcя тапом.
-                            onLongPress = {},
-                            onTap = { offset ->
-                                if (selection != null) {
-                                    clearSelection()
-                                } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
-                                    chromeVisible = !chromeVisible
-                                }
-                            },
-                        )
-                    },
-            ) {
+                },
+        ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -668,6 +631,58 @@ private fun ScrolledReader(
                             }
                         }
                     }
+                }
+            }
+
+        if (chromeVisible) {
+            // Панели лежат поверх текста, не меняя его геометрию.
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                ReaderTopBar(
+                    title = title,
+                    author = state.book?.author,
+                    onLibrary = ::saveAndBack,
+                    onSettings = { showSettings = true },
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                if (items.isNotEmpty()) {
+                    ReaderBottomBar(
+                        progress = fraction,
+                        ticks = ticks,
+                        clock = clock,
+                        percent = percentText,
+                        showClock = settings.showClock,
+                        showPercent = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        bookmarked = currentBookmarked,
+                        bookmarkTicks = bookmarkTicks,
+                        onSeek = ::seek,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            val existing = visibleBookmark
+                            if (existing != null) {
+                                viewModel.deleteBookmark(existing.id)
+                            } else {
+                                currentPosition?.let { position ->
+                                    val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
+                            }
+                        },
+                        onNotes = { showNotes = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
+                    )
                 }
             }
         }
@@ -971,7 +986,9 @@ private fun PagedReader(
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf(0) }
-    var chromeVisible by remember { mutableStateOf(true) }
+    // Читалка открывается в полноэкранном режиме: панели — временный оверлей,
+    // поэтому их появление не меняет вёрстку текста.
+    var chromeVisible by remember { mutableStateOf(false) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
@@ -1134,57 +1151,9 @@ private fun PagedReader(
     SystemBarsVisible(chromeVisible)
 
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                if (chromeVisible) {
-                    ReaderTopBar(
-                        title = title,
-                        author = state.book?.author,
-                        onLibrary = ::saveAndBack,
-                        onSettings = { showSettings = true },
-                    )
-                }
-            },
-            bottomBar = {
-                if (chromeVisible && pages.isNotEmpty()) {
-                    ReaderBottomBar(
-                        progress = percent,
-                        ticks = ticks,
-                        clock = clock,
-                        percent = percentText,
-                        showClock = settings.showClock,
-                        showPercent = settings.showStatus,
-                        showProgress = settings.showProgress,
-                        bookmarked = currentBookmarked,
-                        bookmarkTicks = bookmarkTicks,
-                        progressLoading = paginating,
-                        onSeek = ::seek,
-                        onSearch = { showSearch = true },
-                        onToggleBookmark = {
-                            val existing = currentPageBookmark
-                            if (existing != null) {
-                                viewModel.deleteBookmark(existing.id)
-                            } else {
-                                currentPosition?.let { position ->
-                                    val preview = currentPage?.let { page ->
-                                        page.image?.alt ?: previewText(page.content.text)
-                                    }.orEmpty()
-                                    pendingBookmark = position to preview
-                                }
-                            }
-                        },
-                        onNotes = { showNotes = true },
-                        onChapters = { showChapters = true },
-                        onFonts = { showFonts = true },
-                    )
-                }
-            },
-        ) { padding ->
-            BoxWithConstraints(
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-            ) {
+        // Страница занимает весь экран: панели лишь накладываются сверху, поэтому
+        // переход в полноэкранный режим не меняет геометрию и не запускает переразбивку.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
                 val widthPx = with(screenDensity) {
                     (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx().toInt()
                 }
@@ -1430,6 +1399,61 @@ private fun PagedReader(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth(),
+                    )
+                }
+            }
+
+        if (chromeVisible) {
+            // Панели лежат поверх текста, не меняя его геометрию.
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                ReaderTopBar(
+                    title = title,
+                    author = state.book?.author,
+                    onLibrary = ::saveAndBack,
+                    onSettings = { showSettings = true },
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                if (pages.isNotEmpty()) {
+                    ReaderBottomBar(
+                        progress = percent,
+                        ticks = ticks,
+                        clock = clock,
+                        percent = percentText,
+                        showClock = settings.showClock,
+                        showPercent = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        bookmarked = currentBookmarked,
+                        bookmarkTicks = bookmarkTicks,
+                        progressLoading = paginating,
+                        onSeek = ::seek,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            val existing = currentPageBookmark
+                            if (existing != null) {
+                                viewModel.deleteBookmark(existing.id)
+                            } else {
+                                currentPosition?.let { position ->
+                                    val preview = currentPage?.let { page ->
+                                        page.image?.alt ?: previewText(page.content.text)
+                                    }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
+                            }
+                        },
+                        onNotes = { showNotes = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
                     )
                 }
             }

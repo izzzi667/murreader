@@ -340,6 +340,7 @@ internal fun ReaderFullscreenOverlay(
     Row(
         modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
