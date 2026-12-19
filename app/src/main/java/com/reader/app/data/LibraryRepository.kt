@@ -17,6 +17,7 @@ class LibraryRepository(private val context: Context) {
     private val booksDir: File = File(context.filesDir, "books").apply { mkdirs() }
     private val coversDir: File = File(context.filesDir, "covers").apply { mkdirs() }
     private val indexFile = File(context.filesDir, "library.json")
+    private val backupFile = File(context.filesDir, "library.json.bak")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
 
@@ -46,7 +47,8 @@ class LibraryRepository(private val context: Context) {
         mutex.withLock {
             val books = readIndex().toMutableList()
             for (uri in uris) {
-                val book = importOne(uri, books) ?: continue
+                // Повреждённый или отозванный URI не должен срывать импорт остальных книг.
+                val book = runCatching { importOne(uri, books) }.getOrNull() ?: continue
                 books += book
                 added += book
             }
@@ -67,18 +69,27 @@ class LibraryRepository(private val context: Context) {
                 if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
             }
         }
-        val name = displayName ?: uri.lastPathSegment ?: return null
+        val rawName = displayName ?: uri.lastPathSegment ?: return null
+        val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
+        if (name.isBlank()) return null
         val format = BookFormat.fromFileName(name) ?: return null
-        if (existing.any { it.fileName.endsWith("_$name") && it.sizeBytes == size }) return null
+        // Размер провайдер может не сообщать (0) — тогда дедуплицируем по имени.
+        if (existing.any { it.sourceFileName == name && (size <= 0L || it.sizeBytes == size) }) return null
 
         val target = File(booksDir, "${UUID.randomUUID()}_$name")
-        resolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
+        val copied = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } != null
+        }.getOrDefault(false)
+        if (!copied) {
+            target.delete()
+            return null
+        }
 
         return Book(
             id = UUID.randomUUID().toString(),
-            title = name.substringBeforeLast('.'),
+            title = Book.defaultTitleOf(name),
             fileName = target.name,
             format = format,
             sizeBytes = target.length(),
@@ -100,11 +111,65 @@ class LibraryRepository(private val context: Context) {
         }
     }
 
-    private fun readIndex(): List<Book> = runCatching {
-        if (indexFile.exists()) json.decodeFromString<List<Book>>(indexFile.readText()) else emptyList()
-    }.getOrDefault(emptyList())
+    /**
+     * Читает индекс. Если основной файл повреждён, берёт резервную копию, а если
+     * и её нет — восстанавливает список по файлам в books/, чтобы книги не «исчезли».
+     */
+    private fun readIndex(): List<Book> {
+        readIndexFile(indexFile)?.let { return it }
+        readIndexFile(backupFile)?.let { return it }
+        return rebuildIndex()
+    }
 
+    private fun readIndexFile(file: File): List<Book>? {
+        if (!file.exists()) return null
+        return runCatching { json.decodeFromString<List<Book>>(file.readText()) }.getOrNull()
+    }
+
+    /** Восстанавливает индекс по реально лежащим книгам (имя, формат, размер). */
+    private fun rebuildIndex(): List<Book> {
+        val files = booksDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        val recovered = files.mapNotNull { file ->
+            val format = BookFormat.fromFileName(file.name) ?: return@mapNotNull null
+            Book(
+                id = UUID.nameUUIDFromBytes(file.name.toByteArray()).toString(),
+                title = Book.defaultTitleOf(Book.sourceFileNameOf(file.name)),
+                fileName = file.name,
+                format = format,
+                sizeBytes = file.length(),
+                addedAt = file.lastModified(),
+            )
+        }
+        return recovered
+    }
+
+    /** Атомарная запись: сначала во временный файл, затем переименование поверх индекса. */
     private fun writeIndex(books: List<Book>) {
-        indexFile.writeText(json.encodeToString(books))
+        val text = json.encodeToString(books)
+        val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
+        tmp.writeText(text)
+        // Предыдущая версия остаётся запасной на случай повреждения основной,
+        // но копируем только заведомо читаемый индекс — битый не затирает хорошую копию.
+        if (indexFile.exists() && readIndexFile(indexFile) != null) {
+            runCatching { indexFile.copyTo(backupFile, overwrite = true) }
+        }
+        if (tmp.renameTo(indexFile)) return
+        // На некоторых ФС rename поверх существующего файла не работает.
+        indexFile.delete()
+        if (!tmp.renameTo(indexFile)) {
+            indexFile.writeText(text)
+            tmp.delete()
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var shared: LibraryRepository? = null
+
+        /** Один экземпляр на процесс: общий Mutex защищает индекс от гонок ViewModel. */
+        fun get(context: Context): LibraryRepository =
+            shared ?: synchronized(this) {
+                shared ?: LibraryRepository(context.applicationContext).also { shared = it }
+            }
     }
 }

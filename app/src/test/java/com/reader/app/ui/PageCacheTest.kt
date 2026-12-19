@@ -79,6 +79,8 @@ class PageCacheTest {
         assertNotEquals(base, pageFingerprint("book", 10, 20, ReaderSettings(fontSizeSp = 20f), 400, 800))
         assertNotEquals(base, pageFingerprint("book", 10, 20, ReaderSettings(), 401, 800))
         assertNotEquals(base, pageFingerprint("book", 10, 20, ReaderSettings(hyphenation = false), 400, 800))
+        assertNotEquals(base, pageFingerprint("book", 10, 20, ReaderSettings(paragraphGap = 2), 400, 800))
+        assertNotEquals(base, pageFingerprint("book", 10, 20, ReaderSettings(firstLineIndent = true), 400, 800))
     }
 
     @Test

@@ -12,7 +12,7 @@ object EpubParser {
     /** Ограничение на одну картинку, чтобы не вычитывать в память гигантские файлы. */
     private const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
 
-    fun parse(file: File): ParsedBook {
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook {
         ZipFile(file).use { zip ->
             val opfPath = findOpfPath(zip) ?: error("В EPUB не найден OPF-файл")
             val opfDir = opfPath.substringBeforeLast('/', "")
@@ -82,7 +82,7 @@ object EpubParser {
             }
 
             return ParsedBook(
-                title = title ?: file.nameWithoutExtension,
+                title = title ?: fallbackTitle ?: file.nameWithoutExtension,
                 author = author,
                 chapters = chapters,
             )

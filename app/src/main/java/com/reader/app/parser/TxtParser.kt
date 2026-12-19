@@ -8,7 +8,7 @@ import java.nio.charset.CodingErrorAction
 
 object TxtParser {
 
-    fun parse(file: File): ParsedBook {
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook {
         val text = decode(file.readBytes())
         val paragraphs = mutableListOf<String>()
         val buffer = StringBuilder()
@@ -30,7 +30,7 @@ object TxtParser {
         flush()
 
         return ParsedBook(
-            title = file.nameWithoutExtension,
+            title = fallbackTitle ?: file.nameWithoutExtension,
             author = null,
             chapters = listOf(ParsedBook.Chapter(title = null, paragraphs = paragraphs)),
         )

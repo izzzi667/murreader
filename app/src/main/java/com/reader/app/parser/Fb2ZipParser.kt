@@ -6,14 +6,15 @@ import java.util.zip.ZipFile
 /** FB2, упакованный в zip-архив (расширение .fb2.zip). */
 object Fb2ZipParser {
 
-    fun parse(file: File): ParsedBook {
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook {
         ZipFile(file).use { zip ->
             val entry = zip.entries().asSequence()
                 .firstOrNull { it.name.lowercase().endsWith(".fb2") }
                 ?: error("В архиве нет FB2-файла")
-            val fallbackTitle = entry.name.substringAfterLast('/').substringBeforeLast('.')
+            val fallback = fallbackTitle
+                ?: entry.name.substringAfterLast('/').substringBeforeLast('.')
             return zip.getInputStream(entry).use { input ->
-                Fb2Parser.parseStream(input, fallbackTitle)
+                Fb2Parser.parseStream(input, fallback)
             }
         }
     }

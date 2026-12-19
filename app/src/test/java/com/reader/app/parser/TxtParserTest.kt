@@ -45,4 +45,13 @@ class TxtParserTest {
         assertTrue(book.chapters.single().paragraphs.isEmpty())
         file.delete()
     }
+
+    @Test
+    fun `uses fallback title instead of technical file name`() {
+        val file = File.createTempFile("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6b_", "_pushkin.txt")
+        file.writeText("Текст")
+        val book = TxtParser.parse(file, "Евгений Онегин")
+        assertEquals("Евгений Онегин", book.title)
+        file.delete()
+    }
 }

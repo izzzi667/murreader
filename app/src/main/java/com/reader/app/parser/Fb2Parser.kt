@@ -15,8 +15,8 @@ object Fb2Parser {
         val binaryId: String,
     )
 
-    fun parse(file: File): ParsedBook =
-        file.inputStream().use { parseStream(it, file.nameWithoutExtension) }
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook =
+        file.inputStream().use { parseStream(it, fallbackTitle ?: file.nameWithoutExtension) }
 
     fun parseStream(stream: InputStream, fallbackTitle: String): ParsedBook {
         val parser = XmlPullParserFactory.newInstance().newPullParser()

@@ -40,7 +40,7 @@ data class LibraryUiState(
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application), SettingsActions {
 
-    private val repository = LibraryRepository(application)
+    private val repository = LibraryRepository.get(application)
     override val settingsStore = SettingsStore(application)
     override val settingsScope: CoroutineScope get() = viewModelScope
     private val annotationsStore = AnnotationsStore(application)
@@ -90,9 +90,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (missing.isEmpty()) return
         val updated = withContext(Dispatchers.IO) {
             missing.mapNotNull { book ->
-                val bytes = CoverExtractor.extract(repository.booksFile(book), book.format)
-                    ?: return@mapNotNull null
-                repository.saveCover(book, bytes)
+                // Битая или неподдерживаемая книга не должна ронять загрузку библиотеки.
+                val bytes = runCatching {
+                    CoverExtractor.extract(repository.booksFile(book), book.format)
+                }.getOrNull() ?: return@mapNotNull null
+                runCatching { repository.saveCover(book, bytes) }.getOrNull()
             }
         }
         if (updated.isNotEmpty()) {
@@ -109,8 +111,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val added = repository.importBooks(uris)
             withContext(Dispatchers.IO) {
                 added.forEach { book ->
-                    CoverExtractor.extract(repository.booksFile(book), book.format)
-                        ?.let { repository.saveCover(book, it) }
+                    runCatching {
+                        CoverExtractor.extract(repository.booksFile(book), book.format)
+                            ?.let { repository.saveCover(book, it) }
+                    }
                 }
             }
             val skipped = uris.size - added.size

@@ -18,7 +18,8 @@ object MobiParser {
     private const val COMPRESSION_PALMDOC = 2
     private const val COMPRESSION_HUFFCDIC = 17480
 
-    fun parse(file: File): ParsedBook = parse(file.readBytes(), file.nameWithoutExtension)
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook =
+        parse(file.readBytes(), fallbackTitle ?: file.nameWithoutExtension)
 
     fun parse(bytes: ByteArray, fallbackTitle: String): ParsedBook {
         val records = splitRecords(bytes)

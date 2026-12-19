@@ -16,6 +16,7 @@ import com.reader.app.data.LibraryRepository
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
@@ -65,7 +66,7 @@ class ReaderViewModel(
     private val startPosition: BookPosition? = null,
 ) : AndroidViewModel(application), SettingsActions {
 
-    private val repository = LibraryRepository(application)
+    private val repository = LibraryRepository.get(application)
     override val settingsStore = SettingsStore(application)
     override val settingsScope: CoroutineScope get() = viewModelScope
     private val annotationsStore = AnnotationsStore(application)
@@ -128,7 +129,7 @@ class ReaderViewModel(
             val cached = withContext(Dispatchers.IO) { textCache.read(bookId, fingerprint) }
             var parseError: Throwable? = null
             val parsed = cached ?: runCatching {
-                withContext(Dispatchers.IO) { BookParser.parse(file, book.format) }
+                withContext(Dispatchers.IO) { BookParser.parse(file, book.format, book.defaultTitle) }
             }.onFailure { parseError = it }.getOrNull()?.also { fresh ->
                 withContext(Dispatchers.IO) { textCache.write(bookId, fingerprint, fresh) }
             }
@@ -260,11 +261,28 @@ class ReaderViewModel(
 
     // ---------- Прогресс ----------
 
+    /**
+     * Последняя позиция в текущем сеансе чтения. Нужна при смене режима: в новом
+     * режиме читатель открывается там, где остановился в старом, а не там, где
+     * книга была открыта (позиции прокрутки и страниц хранятся раздельно).
+     */
+    private var lastPosition: BookPosition? = null
+
+    /** Стартовая позиция для режима: свежая из сеанса или сохранённая при открытии. */
+    fun startPosition(mode: ReadingMode): BookPosition? = lastPosition
+        ?: if (mode == ReadingMode.Pages) {
+            state.value.initialPagePosition ?: state.value.initialPosition
+        } else {
+            state.value.initialPosition ?: state.value.initialPagePosition
+        }
+
     fun savePosition(position: BookPosition, percent: Float) {
+        lastPosition = position
         viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
     }
 
     fun savePagePosition(position: BookPosition, percent: Float) {
+        lastPosition = position
         viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
     }
 

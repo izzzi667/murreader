@@ -34,4 +34,35 @@ data class Book(
     val addedAt: Long = 0L,
     /** Имя файла обложки в files/covers, если она уже извлечена. */
     val coverFileName: String? = null,
-)
+) {
+    /** Исходное имя файла книги без префикса `<uuid>_`, под которым он лежит в files/books. */
+    val sourceFileName: String
+        get() = sourceFileNameOf(fileName)
+
+    /** Заголовок по исходному имени файла — запасной вариант, если в книге нет метаданных. */
+    val defaultTitle: String
+        get() = defaultTitleOf(sourceFileName)
+
+    companion object {
+        private val UUID_PREFIX =
+            Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+        fun sourceFileNameOf(fileName: String): String {
+            val prefix = fileName.take(37)
+            return if (prefix.length == 37 && prefix[36] == '_' && UUID_PREFIX.matches(prefix.take(36))) {
+                fileName.substring(37)
+            } else {
+                fileName
+            }
+        }
+
+        fun defaultTitleOf(name: String): String {
+            val lower = name.lowercase()
+            return if (lower.endsWith(".fb2.zip")) {
+                name.dropLast(".fb2.zip".length)
+            } else {
+                name.substringBeforeLast('.')
+            }
+        }
+    }
+}

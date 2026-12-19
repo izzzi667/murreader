@@ -383,7 +383,7 @@ private fun ScrolledReader(
     val ranges = flat.second
     // Сразу открываем список на нужной позиции: без кадра с началом книги.
     val startIndex = remember(items) {
-        state.initialPosition?.itemIndex(items)
+        viewModel.startPosition(ReadingMode.Scroll)?.itemIndex(items)
             ?: state.initialParagraph.coerceIn(0, items.lastIndex.coerceAtLeast(0))
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIndex)
@@ -399,7 +399,6 @@ private fun ScrolledReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
-    var restored by remember(items) { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf(0) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
@@ -455,25 +454,21 @@ private fun ScrolledReader(
         }
     }
 
-    LaunchedEffect(items) {
-        if (!restored && items.isNotEmpty()) {
-            val target = state.initialPosition?.itemIndex(items)
-                ?: state.initialParagraph.coerceIn(0, items.lastIndex)
-            listState.scrollToItem(target)
-            restored = true
-        }
-    }
+    // Якорь позиции: при пересборке списка (например, смена вида сносок) возвращаемся
+    // к тому же абзацу, а не к месту открытия книги.
+    var anchor by remember { mutableStateOf(viewModel.startPosition(ReadingMode.Scroll)) }
 
     LaunchedEffect(items) {
         if (items.isEmpty()) return@LaunchedEffect
+        val target = anchor?.itemIndex(items)
+            ?: state.initialParagraph.coerceIn(0, items.lastIndex)
+        listState.scrollToItem(target)
         snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { index ->
+            val item = items.getOrNull(index) ?: return@collectLatest
+            val position = BookPosition(item.chapterIndex, item.paragraphIndex)
+            anchor = position
             delay(700)
-            items.getOrNull(index)?.let {
-                viewModel.savePosition(
-                    BookPosition(it.chapterIndex, it.paragraphIndex),
-                    (index + 1).toFloat() / items.size,
-                )
-            }
+            viewModel.savePosition(position, (index + 1).toFloat() / items.size)
         }
     }
 
@@ -1058,10 +1053,13 @@ private fun PagedReader(
 
     LaunchedEffect(pages, paginating) {
         if (!restored && !paginating && pages.isNotEmpty()) {
-            val target = state.initialPagePosition?.let { position ->
-                if (position.offset > 0) pageAt(pages, position.chapterIndex, position.offset)
-                else position.pageIndex(pages, layouts)
-            } ?: state.initialPage.coerceIn(0, pages.lastIndex)
+            val start = viewModel.startPosition(ReadingMode.Pages)
+            val target = if (start != null) {
+                if (start.offset > 0) pageAt(pages, start.chapterIndex, start.offset)
+                else start.pageIndex(pages, layouts)
+            } else {
+                state.initialPage.coerceIn(0, pages.lastIndex)
+            }
             pagerState.scrollToPage(target)
             restored = true
         }
@@ -1078,7 +1076,8 @@ private fun PagedReader(
     // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
     // Сама разбивка идёт в фоне: на большой книге она занимает заметное время.
     // Кнопки громкости листают страницы, пока не открыта ни одна шторка.
-    val sheetOpen = showSettings || showChapters || showNotes || showSearch
+    val sheetOpen = showSettings || showChapters || showNotes || showSearch ||
+        showFonts || shownNote != null || pendingBookmark != null
     DisposableEffect(sheetOpen) {
         if (!sheetOpen) {
             ReaderVolumeKeys.handler = { event ->
@@ -1198,6 +1197,8 @@ private fun PagedReader(
                     settings.font,
                     settings.align,
                     settings.hyphenation,
+                    settings.paragraphGap,
+                    settings.firstLineIndent,
                     widthPx,
                     heightPx,
                 ) {

@@ -5,9 +5,9 @@ import java.io.File
 
 object HtmlParser {
 
-    fun parse(file: File): ParsedBook {
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook {
         val doc = file.inputStream().use { Jsoup.parse(it, null, "") }
-        val title = doc.title().trim().ifBlank { file.nameWithoutExtension }
+        val title = doc.title().trim().ifBlank { fallbackTitle ?: file.nameWithoutExtension }
         val body = doc.body()
             ?: return ParsedBook(title, null, emptyList())
 
