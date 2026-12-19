@@ -2,10 +2,12 @@ package com.reader.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.reader.app.data.AccentColor
 import com.reader.app.data.ReaderTheme
 
@@ -21,7 +23,7 @@ private val LightScheme = lightColorScheme(
     onSurface = Color(0xFF201A15),
     surfaceVariant = Color(0xFFEFE4D8),
     onSurfaceVariant = Color(0xFF4E453C),
-)
+).withDerivedSurfaces()
 
 private val SepiaScheme = lightColorScheme(
     primary = Color(0xFF8B5E34),
@@ -35,7 +37,7 @@ private val SepiaScheme = lightColorScheme(
     onSurface = Color(0xFF3B2F22),
     surfaceVariant = Color(0xFFE7DCC6),
     onSurfaceVariant = Color(0xFF5A4C3B),
-)
+).withDerivedSurfaces()
 
 private val DarkScheme = darkColorScheme(
     primary = Color(0xFFD9BE9F),
@@ -49,7 +51,7 @@ private val DarkScheme = darkColorScheme(
     onSurface = Color(0xFFE6E1D9),
     surfaceVariant = Color(0xFF2A2622),
     onSurfaceVariant = Color(0xFFCFC5B8),
-)
+).withDerivedSurfaces()
 
 /** Чистый чёрный для OLED: экономит батарею и не светит фоном. */
 private val OledScheme = darkColorScheme(
@@ -64,7 +66,7 @@ private val OledScheme = darkColorScheme(
     onSurface = Color(0xFFE6E1D9),
     surfaceVariant = Color(0xFF1C1A18),
     onSurfaceVariant = Color(0xFFCFC5B8),
-)
+).withDerivedSurfaces()
 
 /** Ночь: тёмно-синие тона для чтения при выключенном свете. */
 private val NightScheme = darkColorScheme(
@@ -79,7 +81,7 @@ private val NightScheme = darkColorScheme(
     onSurface = Color(0xFFDCE6F2),
     surfaceVariant = Color(0xFF1E2A3D),
     onSurfaceVariant = Color(0xFFB8C6D9),
-)
+).withDerivedSurfaces()
 
 /** Какао: тёплый коричневый вариант тёмной темы. */
 private val CocoaScheme = darkColorScheme(
@@ -94,7 +96,27 @@ private val CocoaScheme = darkColorScheme(
     onSurface = Color(0xFFF0E0D2),
     surfaceVariant = Color(0xFF3A2A20),
     onSurfaceVariant = Color(0xFFD9C2AF),
-)
+).withDerivedSurfaces()
+
+/**
+ * Дополняет схему поверхностями, выведенными из фона и цвета текста.
+ * Без этого шторки, меню и диалоги остаются серыми по умолчанию Material
+ * и не следуют выбранной теме (например, в OLED-теме светятся фоном).
+ */
+private fun ColorScheme.withDerivedSurfaces(): ColorScheme {
+    fun mix(fraction: Float): Color = lerp(background, onBackground, fraction)
+    return copy(
+        surfaceContainerLowest = background,
+        surfaceContainerLow = mix(0.03f),
+        surfaceContainer = mix(0.05f),
+        surfaceContainerHigh = mix(0.08f),
+        surfaceContainerHighest = mix(0.11f),
+        surfaceDim = mix(0.02f),
+        surfaceBright = mix(0.10f),
+        outline = mix(0.55f),
+        outlineVariant = mix(0.25f),
+    )
+}
 
 /** Оттенок акцента для превью в настройках. */
 internal val AccentColor.swatch: Color get() = light

@@ -75,7 +75,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
@@ -1589,6 +1591,10 @@ private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.t
     // строки не доходят до правого края. Для текста книги он и не нужен.
     letterSpacing = 0.sp,
     lineBreak = if (settings.hyphenation) LineBreak.Paragraph else LineBreak.Simple,
+    // Переносы считает системный движок по правилам языка: русские книги
+    // переносятся по-русски, а вставки на других языках остаются целиком.
+    hyphens = if (settings.hyphenation) Hyphens.Auto else Hyphens.None,
+    localeList = LocaleList("ru"),
     // В постраничном режиме красную строку даёт сам текст главы (layoutChapter),
     // иначе она сдвигала бы первую строку каждой страницы-продолжения.
     textIndent = if (settings.firstLineIndent && settings.mode == ReadingMode.Scroll) {

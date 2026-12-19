@@ -258,7 +258,13 @@ fun NotesSheet(
                                 supportingContent = {
                                     Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
                                 },
-                                leadingContent = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Filled.Bookmark,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
                                 trailingContent = {
                                     IconButton(onClick = { onDeleteBookmark(bookmark.id) }) {
                                         Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
@@ -592,12 +598,22 @@ fun SelectionActionBar(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                     Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp), maxLines = 1)
                 }
                 Box {
                     TextButton(onClick = { paletteOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Icon(Icons.Filled.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Filled.FormatQuote,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                         Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp), maxLines = 1)
                     }
                     // Цвета-метки выбираются при сохранении: их может быть несколько.
@@ -624,7 +640,12 @@ fun SelectionActionBar(
                     }
                 }
                 TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                     Text(stringResource(R.string.share), Modifier.padding(start = 6.dp), maxLines = 1)
                 }
                 Spacer(Modifier.weight(1f))

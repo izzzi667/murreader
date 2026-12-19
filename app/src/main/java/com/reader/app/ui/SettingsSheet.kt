@@ -491,7 +491,11 @@ private fun NotesTab(
                     .padding(start = 8.dp),
             )
             IconButton(onClick = { onEditColor(color) }) {
-                Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.quote_color_name))
+                Icon(
+                    Icons.Filled.Edit,
+                    contentDescription = stringResource(R.string.quote_color_name),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

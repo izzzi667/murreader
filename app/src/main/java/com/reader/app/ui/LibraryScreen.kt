@@ -107,7 +107,11 @@ fun LibraryScreen(
                     title = { Text(stringResource(R.string.library)) },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
+                            Icon(
+                                Icons.Filled.Settings,
+                                contentDescription = stringResource(R.string.settings),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     },
                 )
@@ -131,7 +135,11 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (tab == 0) {
-                FloatingActionButton(onClick = { launcher.launch(arrayOf("*/*")) }) {
+                FloatingActionButton(
+                    onClick = { launcher.launch(arrayOf("*/*")) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
                     Icon(Icons.Filled.Add, contentDescription = "Добавить книги")
                 }
             }
@@ -375,7 +383,13 @@ private fun BookmarksTab(
                             ),
                         )
                     },
-                    leadingContent = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
                     trailingContent = {
                         IconButton(onClick = { onDelete(bookId, bookmark.id) }) {
                             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))

@@ -87,12 +87,17 @@ internal fun ReaderTopBar(
                 Icon(
                     Icons.Filled.Home,
                     contentDescription = stringResource(R.string.library),
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         },
         actions = {
             IconButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.settings),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         },
     )
@@ -140,7 +145,11 @@ internal fun ReaderBottomBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onSearch) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.search),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 IconButton(onClick = onToggleBookmark) {
                     Icon(
@@ -148,16 +157,29 @@ internal fun ReaderBottomBar(
                         contentDescription = stringResource(
                             if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
                         ),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = onNotes) {
-                    Icon(Icons.Filled.EditNote, contentDescription = stringResource(R.string.notes))
+                    Icon(
+                        Icons.Filled.EditNote,
+                        contentDescription = stringResource(R.string.notes),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 IconButton(onClick = onChapters) {
-                    Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = stringResource(R.string.contents))
+                    Icon(
+                        Icons.AutoMirrored.Filled.Toc,
+                        contentDescription = stringResource(R.string.contents),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 TextButton(onClick = onFonts) {
-                    Text("Aa", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Aa",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
