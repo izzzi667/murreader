@@ -7,6 +7,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
@@ -50,7 +51,11 @@ fun AnnotatedString.withHighlights(ranges: List<IntRange>, background: Color): A
 }
 
 /** Копия строки со стилем ссылки на [ranges] — примечания в тексте. */
-fun AnnotatedString.withLinks(ranges: List<Pair<IntRange, NoteLink>>, color: Color): AnnotatedString {
+fun AnnotatedString.withLinks(
+    ranges: List<Pair<IntRange, NoteLink>>,
+    color: Color,
+    superscript: Boolean = false,
+): AnnotatedString {
     if (ranges.isEmpty()) return this
     return buildAnnotatedString {
         append(this@withLinks)
@@ -59,7 +64,11 @@ fun AnnotatedString.withLinks(ranges: List<Pair<IntRange, NoteLink>>, color: Col
             val end = (range.last + 1).coerceIn(start, length)
             if (start < end) {
                 addStyle(
-                    SpanStyle(color = color, textDecoration = TextDecoration.Underline),
+                    SpanStyle(
+                        color = color,
+                        textDecoration = TextDecoration.Underline,
+                        baselineShift = if (superscript) BaselineShift.Superscript else null,
+                    ),
                     start,
                     end,
                 )

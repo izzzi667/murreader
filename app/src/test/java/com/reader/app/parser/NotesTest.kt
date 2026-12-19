@@ -1,6 +1,7 @@
 package com.reader.app.parser
 
 import com.reader.app.data.BookFormat
+import com.reader.app.data.NoteDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -136,6 +137,27 @@ class NotesTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `вид сносок - скобки расширяют ссылку, скрытие убирает маркер`() {
+        val file = File.createTempFile("notes", ".fb2")
+        file.writeText(fb2)
+        val book = Fb2Parser.parse(file)
+
+        val bracketed = book.withNoteDisplay(NoteDisplay.Brackets)
+        val chapter = bracketed.chapters.single()
+        val link = chapter.noteLinks.single()
+        assertEquals("[1]", chapter.paragraphs[0].substring(link.start, link.end))
+        assertTrue(chapter.paragraphs[0].contains("примечанием[1] и продолжением"))
+
+        val hidden = book.withNoteDisplay(NoteDisplay.Hidden)
+        assertEquals("Текст с примечанием и продолжением.", hidden.chapters.single().paragraphs[0])
+        assertTrue(hidden.chapters.single().noteLinks.isEmpty())
+
+        // Верхний индекс текст не меняет: он рисуется стилем.
+        assertEquals(book, book.withNoteDisplay(NoteDisplay.Superscript))
+        file.delete()
     }
 
     @Test

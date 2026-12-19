@@ -54,7 +54,7 @@ internal fun pageFingerprint(
         PAGE_CACHE_VERSION, bookId, fileSize, fileModified,
         settings.fontSizeSp, settings.lineHeight, settings.font.name,
         settings.align.name, settings.hyphenation, width, height,
-        settings.paragraphGap, settings.firstLineIndent,
+        settings.paragraphGap, settings.firstLineIndent, settings.noteDisplay.name,
     ).joinToString("|")
     return MessageDigest.getInstance("MD5")
         .digest(raw.toByteArray())

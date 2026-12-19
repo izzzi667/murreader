@@ -11,6 +11,7 @@ import com.reader.app.data.BookPosition
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
 import com.reader.app.data.Quote
@@ -24,6 +25,7 @@ import com.reader.app.data.StartScreen
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
+import com.reader.app.parser.withNoteDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,7 +33,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -87,8 +91,21 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
 
     private var searchJob: Job? = null
 
+    /** Книга как разобрана, без оформления маркеров: пересобирается при смене настройки. */
+    private var rawParsed: ParsedBook? = null
+
     init {
         load()
+        viewModelScope.launch {
+            settings
+                .map { it.noteDisplay }
+                .distinctUntilChanged()
+                .collect { display ->
+                    val raw = rawParsed ?: return@collect
+                    val shown = withContext(Dispatchers.Default) { raw.withNoteDisplay(display) }
+                    _state.update { it.copy(parsed = shown) }
+                }
+        }
     }
 
     private fun load() {
@@ -120,11 +137,15 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
                 return@launch
             }
 
+            rawParsed = parsed
+            val shown = withContext(Dispatchers.Default) {
+                parsed.withNoteDisplay(settings.value.noteDisplay)
+            }
             _state.update {
                 it.copy(
                     book = book,
                     bookFile = file,
-                    parsed = parsed,
+                    parsed = shown,
                     loading = false,
                     initialParagraph = paragraph,
                     initialPage = page,
@@ -287,6 +308,10 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
 
     fun setStartScreen(value: StartScreen) {
         viewModelScope.launch { settingsStore.updateStartScreen(value) }
+    }
+
+    fun setNoteDisplay(value: NoteDisplay) {
+        viewModelScope.launch { settingsStore.updateNoteDisplay(value) }
     }
 }
 

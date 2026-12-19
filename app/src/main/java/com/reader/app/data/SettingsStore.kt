@@ -17,6 +17,9 @@ enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
 
+/** Как показывать маркеры примечаний в тексте. */
+enum class NoteDisplay { Superscript, Brackets, Hidden }
+
 data class ReaderSettings(
     val fontSizeSp: Float = 18f,
     val lineHeight: Float = 1.5f,
@@ -39,6 +42,8 @@ data class ReaderSettings(
     val paragraphGap: Int = 1,
     val firstLineIndent: Boolean = false,
     val startScreen: StartScreen = StartScreen.Library,
+    /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
+    val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
 )
 
 data class ReadingProgress(
@@ -69,6 +74,7 @@ class SettingsStore(private val context: Context) {
             paragraphGap = p[KEY_PARAGRAPH_GAP] ?: 1,
             firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
             startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
+            noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
         )
     }
 
@@ -146,6 +152,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateStartScreen(value: StartScreen) {
         context.readerDataStore.edit { it[KEY_START_SCREEN] = value.name }
+    }
+
+    suspend fun updateNoteDisplay(value: NoteDisplay) {
+        context.readerDataStore.edit { it[KEY_NOTE_DISPLAY] = value.name }
     }
 
     /** Последняя открытая книга: для запуска сразу в неё. */
@@ -244,6 +254,7 @@ class SettingsStore(private val context: Context) {
         val KEY_PARAGRAPH_GAP = intPreferencesKey("paragraph_gap")
         val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
         val KEY_START_SCREEN = stringPreferencesKey("start_screen")
+        val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         const val PERCENT_PREFIX = "percent_"
     }

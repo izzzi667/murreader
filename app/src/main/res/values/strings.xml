@@ -37,6 +37,12 @@
     <string name="bookmark_name">Название</string>
     <string name="save">Сохранить</string>
 
+    <!-- Сноски -->
+    <string name="note_display">Сноски</string>
+    <string name="note_display_superscript">Верхний индекс</string>
+    <string name="note_display_brackets">Квадратные скобки</string>
+    <string name="note_display_hidden">Скрывать</string>
+
     <!-- Строка состояния читалки -->
     <string name="status_bar">Строка состояния</string>
     <string name="status_clock">Часы</string>

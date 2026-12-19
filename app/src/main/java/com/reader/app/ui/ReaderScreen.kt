@@ -101,6 +101,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
 import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
+import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
 import com.reader.app.data.ReaderAlign
@@ -567,6 +568,7 @@ private fun ScrolledReader(
                                 searchQuery = searchState.query,
                                 selection = if (selectionItem == index) selection else null,
                                 linkRanges = item.noteLinks.map { it.range to it },
+                                noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
                                 onSelectionStart = { range ->
                                     selectionItem = index
                                     selection = range
@@ -722,6 +724,7 @@ private fun SelectableReaderText(
     searchQuery: String,
     selection: IntRange?,
     linkRanges: List<Pair<IntRange, NoteLink>> = emptyList(),
+    noteSuperscript: Boolean = false,
     onSelectionStart: (IntRange) -> Unit,
     onSelectionChange: (IntRange) -> Unit,
     onTap: ((offset: Int, position: Offset, note: String?) -> Unit)? = null,
@@ -738,10 +741,10 @@ private fun SelectableReaderText(
     val currentOnSelectionStart by rememberUpdatedState(onSelectionStart)
     val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
 
-    val displayed = remember(text, searchQuery, selection, linkRanges, searchColor, selectionColor, linkColor) {
+    val displayed = remember(text, searchQuery, selection, linkRanges, noteSuperscript, searchColor, selectionColor, linkColor) {
         text
             .withHighlights(highlightRanges(text.text, searchQuery), searchColor)
-            .withLinks(linkRanges, linkColor)
+            .withLinks(linkRanges, linkColor, noteSuperscript)
             .withHighlights(selection?.let { listOf(it) } ?: emptyList(), selectionColor)
     }
 
@@ -1169,6 +1172,7 @@ private fun PagedReader(
                                 searchQuery = searchState.query,
                                 selection = if (selectionPage == page) selection else null,
                                 linkRanges = linksOnPage,
+                                noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
                                 onSelectionStart = { range ->
                                     selectionPage = page
                                     selection = range
@@ -1390,6 +1394,28 @@ private fun SettingsSheet(settings: ReaderSettings, viewModel: ReaderViewModel, 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Красная строка", Modifier.weight(1f))
                 Switch(checked = settings.firstLineIndent, onCheckedChange = viewModel::setFirstLineIndent)
+            }
+
+            Text(
+                stringResource(R.string.note_display),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NoteDisplay.entries.forEach { display ->
+                    FilterChip(
+                        selected = settings.noteDisplay == display,
+                        onClick = { viewModel.setNoteDisplay(display) },
+                        label = {
+                            Text(
+                                when (display) {
+                                    NoteDisplay.Superscript -> stringResource(R.string.note_display_superscript)
+                                    NoteDisplay.Brackets -> stringResource(R.string.note_display_brackets)
+                                    NoteDisplay.Hidden -> stringResource(R.string.note_display_hidden)
+                                },
+                            )
+                        },
+                    )
+                }
             }
             HorizontalDivider()
 
