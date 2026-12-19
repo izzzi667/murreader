@@ -9,13 +9,16 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-enum class ReaderTheme { System, Light, Sepia, Dark }
+enum class ReaderTheme { System, Light, Sepia, Dark, Oled, Night, Cocoa }
 enum class ReadingMode { Scroll, Pages }
 enum class PageTurn { Slide, Flip }
 enum class ReaderFont { Sans, Serif, Mono }
 enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
+
+/** Акцентный цвет интерфейса поверх выбранной темы. */
+enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
 
 /** Как показывать маркеры примечаний в тексте. */
 enum class NoteDisplay { Superscript, Brackets, Hidden }
@@ -24,6 +27,8 @@ data class ReaderSettings(
     val fontSizeSp: Float = 18f,
     val lineHeight: Float = 1.5f,
     val theme: ReaderTheme = ReaderTheme.System,
+    /** Акцентный цвет элементов поверх темы. */
+    val accent: AccentColor = AccentColor.Default,
     val mode: ReadingMode = ReadingMode.Scroll,
     val pageTurn: PageTurn = PageTurn.Slide,
     val texture: PaperTexture = PaperTexture.None,
@@ -60,6 +65,7 @@ class SettingsStore(private val context: Context) {
             fontSizeSp = p[KEY_FONT_SIZE] ?: 18f,
             lineHeight = p[KEY_LINE_HEIGHT] ?: 1.5f,
             theme = p[KEY_THEME].toEnum(ReaderTheme.System),
+            accent = p[KEY_ACCENT].toEnum(AccentColor.Default),
             mode = p[KEY_MODE].toEnum(ReadingMode.Scroll),
             pageTurn = p[KEY_PAGE_TURN].toEnum(PageTurn.Slide),
             texture = p[KEY_TEXTURE].toEnum(PaperTexture.None),
@@ -93,6 +99,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateTheme(theme: ReaderTheme) {
         context.readerDataStore.edit { it[KEY_THEME] = theme.name }
+    }
+
+    suspend fun updateAccent(accent: AccentColor) {
+        context.readerDataStore.edit { it[KEY_ACCENT] = accent.name }
     }
 
     suspend fun updateMode(mode: ReadingMode) {
@@ -252,6 +262,7 @@ class SettingsStore(private val context: Context) {
         val KEY_FONT_SIZE = floatPreferencesKey("font_size")
         val KEY_LINE_HEIGHT = floatPreferencesKey("line_height")
         val KEY_THEME = stringPreferencesKey("theme")
+        val KEY_ACCENT = stringPreferencesKey("accent")
         val KEY_MODE = stringPreferencesKey("reading_mode")
         val KEY_PAGE_TURN = stringPreferencesKey("page_turn")
         val KEY_TEXTURE = stringPreferencesKey("texture")

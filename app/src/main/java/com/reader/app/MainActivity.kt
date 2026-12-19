@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
-            ReaderAppTheme(settings.theme) {
+            ReaderAppTheme(settings.theme, settings.accent) {
                 val destination = startDestination ?: return@ReaderAppTheme
                 val navController = rememberNavController()
                 NavHost(navController = navController, startDestination = destination) {

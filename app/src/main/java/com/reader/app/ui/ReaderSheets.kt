@@ -576,7 +576,6 @@ fun SelectionActionBar(
     colorNames: Map<QuoteColor, String> = emptyMap(),
 ) {
     var paletteOpen by remember { mutableStateOf(false) }
-    var picked by remember { mutableStateOf(emptyList<QuoteColor>()) }
     Surface(
         shape = RoundedCornerShape(20.dp),
         tonalElevation = 6.dp,
@@ -604,7 +603,6 @@ fun SelectionActionBar(
                     // Цвета-метки выбираются при сохранении: их может быть несколько.
                     DropdownMenu(expanded = paletteOpen, onDismissRequest = { paletteOpen = false }) {
                         QuoteColor.entries.forEach { color ->
-                            val selected = color in picked
                             DropdownMenuItem(
                                 text = { Text(color.label(colorNames)) },
                                 leadingIcon = {
@@ -614,26 +612,15 @@ fun SelectionActionBar(
                                             .background(color.uiColor(), CircleShape),
                                     )
                                 },
-                                trailingIcon = {
-                                    if (selected) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }
-                                },
                                 onClick = {
-                                    picked = if (selected) picked - color else picked + color
+                                    // Один тап по цвету сохраняет цитату: лишний шаг
+                                    // подтверждения легко пропустить. Несколько цветов
+                                    // можно назначить потом в списке заметок.
+                                    paletteOpen = false
+                                    onQuote(listOf(color))
                                 },
                             )
                         }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.save_quote)) },
-                            leadingIcon = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
-                            onClick = {
-                                paletteOpen = false
-                                onQuote(picked.ifEmpty { listOf(QuoteColor.Default) })
-                                picked = emptyList()
-                            },
-                        )
                     }
                 }
                 TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {

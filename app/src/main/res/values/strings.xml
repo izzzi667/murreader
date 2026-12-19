@@ -25,7 +25,6 @@
     <string name="quote_colors">Цвета цитат</string>
     <string name="quote_color_name">Название цвета</string>
     <string name="quote_colors_hint">Цвета можно переименовать под себя: они становятся метками цитат, и одна цитата может попасть сразу в несколько.</string>
-    <string name="save_quote">Сохранить цитату</string>
     <string name="quote_position">Глава %1$d · абзац %2$d</string>
     <plurals name="quote_count">
         <item quantity="one">%1$d цитата</item>
@@ -42,6 +41,7 @@
     <string name="settings_tab_reading">Чтение</string>
     <string name="settings_tab_screen">Экран</string>
     <string name="settings_tab_notes">Заметки</string>
+    <string name="settings_tab_backup">Копия</string>
     <string name="deleted_book">Книга удалена</string>
     <string name="backup">Резервная копия</string>
     <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги и их файлы не копируются.</string>

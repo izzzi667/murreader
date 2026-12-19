@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,9 +48,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.reader.app.R
+import com.reader.app.data.AccentColor
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -59,6 +65,7 @@ import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
+import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -73,6 +80,7 @@ interface SettingsActions {
     fun setFontSize(size: Float) { settingsScope.launch { settingsStore.updateFontSize(size) } }
     fun setLineHeight(value: Float) { settingsScope.launch { settingsStore.updateLineHeight(value) } }
     fun setTheme(theme: ReaderTheme) { settingsScope.launch { settingsStore.updateTheme(theme) } }
+    fun setAccent(accent: AccentColor) { settingsScope.launch { settingsStore.updateAccent(accent) } }
     fun setMode(mode: ReadingMode) { settingsScope.launch { settingsStore.updateMode(mode) } }
     fun setPageTurn(turn: PageTurn) { settingsScope.launch { settingsStore.updatePageTurn(turn) } }
     fun setTexture(texture: PaperTexture) { settingsScope.launch { settingsStore.updateTexture(texture) } }
@@ -133,7 +141,12 @@ fun SettingsSheet(
         ) {
             Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall)
             TabRow(selectedTabIndex = tab) {
-                listOf(R.string.settings_tab_reading, R.string.settings_tab_screen, R.string.settings_tab_notes)
+                listOf(
+                    R.string.settings_tab_reading,
+                    R.string.settings_tab_screen,
+                    R.string.settings_tab_notes,
+                    R.string.settings_tab_backup,
+                )
                     .forEachIndexed { index, title ->
                         Tab(
                             selected = tab == index,
@@ -152,14 +165,16 @@ fun SettingsSheet(
                 when (tab) {
                     0 -> ReadingTab(settings, actions)
                     1 -> ScreenTab(settings, actions)
-                    else -> NotesTab(
+                    2 -> NotesTab(
                         settings = settings,
                         actions = actions,
-                        backupMessage = backupMessage,
                         onEditColor = { color ->
                             editingColor = color
                             colorName = settings.quoteColorNames[color].orEmpty()
                         },
+                    )
+                    else -> BackupTab(
+                        backupMessage = backupMessage,
                         onExport = { exportLauncher.launch("murreader-backup.json") },
                         onImport = { importLauncher.launch(arrayOf("*/*")) },
                     )
@@ -341,6 +356,42 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
         }
     }
 
+    Text("Акцентный цвет", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        AccentColor.entries.forEach { accent ->
+            val selected = settings.accent == accent
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(accent.swatch)
+                    .clickable { actions.setAccent(accent) }
+                    .then(
+                        if (selected) {
+                            Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = accent.label(),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+    Text(
+        "«По теме» оставляет цвет, задуманный для каждой темы.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
     Text("Фон", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PaperTexture.entries.forEach { texture ->
@@ -403,10 +454,7 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
 private fun NotesTab(
     settings: ReaderSettings,
     actions: SettingsActions,
-    backupMessage: String?,
     onEditColor: (QuoteColor) -> Unit,
-    onExport: () -> Unit,
-    onImport: () -> Unit,
 ) {
     Text(stringResource(R.string.note_display), style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -452,8 +500,15 @@ private fun NotesTab(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
 
-    HorizontalDivider()
+/** Отдельная вкладка: резервная копия настроек, заметок и прогресса. */
+@Composable
+private fun BackupTab(
+    backupMessage: String?,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
     Text(stringResource(R.string.backup), style = MaterialTheme.typography.titleMedium)
     Text(
         stringResource(R.string.backup_hint),
@@ -476,6 +531,18 @@ internal fun ReaderTheme.label(): String = when (this) {
     ReaderTheme.Light -> "Светлая"
     ReaderTheme.Sepia -> "Сепия"
     ReaderTheme.Dark -> "Тёмная"
+    ReaderTheme.Oled -> "OLED"
+    ReaderTheme.Night -> "Ночь"
+    ReaderTheme.Cocoa -> "Какао"
+}
+
+internal fun AccentColor.label(): String = when (this) {
+    AccentColor.Default -> "По теме"
+    AccentColor.Amber -> "Янтарь"
+    AccentColor.Rose -> "Роза"
+    AccentColor.Sage -> "Шалфей"
+    AccentColor.Sky -> "Небо"
+    AccentColor.Lilac -> "Сирень"
 }
 
 internal fun ReadingMode.label(): String = when (this) {

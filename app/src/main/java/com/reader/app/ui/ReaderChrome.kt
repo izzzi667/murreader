@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -85,7 +85,7 @@ internal fun ReaderTopBar(
         navigationIcon = {
             IconButton(onClick = onLibrary) {
                 Icon(
-                    Icons.AutoMirrored.Filled.LibraryBooks,
+                    Icons.Filled.Home,
                     contentDescription = stringResource(R.string.library),
                 )
             }
