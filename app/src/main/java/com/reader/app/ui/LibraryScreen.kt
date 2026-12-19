@@ -282,7 +282,7 @@ fun LibraryScreen(
                 openingProgress.snapTo(0f)
                 openingProgress.animateTo(
                     1f,
-                    tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                    tween(durationMillis = 1100, easing = FastOutSlowInEasing),
                 )
                 openingBook = null
                 onOpenBook(book.id)
