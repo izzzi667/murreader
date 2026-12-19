@@ -17,6 +17,7 @@ enum class ReaderFont { Sans, Serif, Mono }
 enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
+enum class LibraryViewMode { List, Grid, Shelf }
 
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
@@ -48,6 +49,8 @@ data class ReaderSettings(
     val paragraphGap: Int = 1,
     val firstLineIndent: Boolean = false,
     val startScreen: StartScreen = StartScreen.Library,
+    /** Как показывать библиотеку: списком, обложками или полкой с корешками. */
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.Grid,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
@@ -83,6 +86,7 @@ class SettingsStore(private val context: Context) {
             paragraphGap = p[KEY_PARAGRAPH_GAP] ?: 1,
             firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
             startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
+            libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
@@ -168,6 +172,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateStartScreen(value: StartScreen) {
         context.readerDataStore.edit { it[KEY_START_SCREEN] = value.name }
+    }
+
+    suspend fun updateLibraryViewMode(value: LibraryViewMode) {
+        context.readerDataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = value.name }
     }
 
     suspend fun updateNoteDisplay(value: NoteDisplay) {
@@ -293,6 +301,7 @@ class SettingsStore(private val context: Context) {
         val KEY_PARAGRAPH_GAP = intPreferencesKey("paragraph_gap")
         val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
         val KEY_START_SCREEN = stringPreferencesKey("start_screen")
+        val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         const val PERCENT_PREFIX = "percent_"

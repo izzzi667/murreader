@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -47,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +123,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var editingColor by remember { mutableStateOf<QuoteColor?>(null) }
     var colorName by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
@@ -132,6 +138,14 @@ fun SettingsSheet(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) pendingImport = uri }
 
+    val tabs = listOf(
+        R.string.settings_tab_reading,
+        R.string.settings_tab_screen,
+        R.string.settings_tab_notes,
+        R.string.settings_tab_sources,
+        R.string.settings_tab_backup,
+    )
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -139,60 +153,69 @@ fun SettingsSheet(
         Surface(Modifier.fillMaxSize()) {
             Scaffold(
                 topBar = {
-                    TopAppBar(
-                        title = { Text(stringResource(R.string.settings)) },
-                        navigationIcon = {
-                            IconButton(onClick = onDismiss) {
-                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                    Column {
+                        TopAppBar(
+                            title = { Text(stringResource(R.string.settings)) },
+                            navigationIcon = {
+                                IconButton(onClick = onDismiss) {
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                                }
+                            },
+                        )
+                        LazyRow(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(tabs) { index, titleRes ->
+                                PillButton(
+                                    text = stringResource(titleRes),
+                                    selected = tab == index,
+                                    onClick = { tab = index },
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
                 },
             ) { padding ->
-                // Все разделы идут подряд: до нужного пункта можно долистать.
-                LazyColumn(
-                    Modifier
-                        .padding(padding)
-                        .fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "reading") {
-                        SettingsSection(stringResource(R.string.settings_tab_reading)) {
-                            ReadingTab(settings, actions)
-                        }
+                val contentModifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                when (tab) {
+                    0 -> SettingsTabScroll(contentModifier) {
+                        ReadingTab(settings, actions)
                     }
-                    item(key = "screen") {
-                        SettingsSection(stringResource(R.string.settings_tab_screen)) {
-                            ScreenTab(settings, actions)
-                        }
+
+                    1 -> SettingsTabScroll(contentModifier) {
+                        ScreenTab(settings, actions)
                     }
-                    item(key = "notes") {
-                        SettingsSection(stringResource(R.string.settings_tab_notes)) {
-                            NotesTab(
-                                settings = settings,
-                                actions = actions,
-                                onEditColor = { color ->
-                                    editingColor = color
-                                    colorName = settings.quoteColorNames[color].orEmpty()
-                                },
-                            )
-                        }
+
+                    2 -> SettingsTabScroll(contentModifier) {
+                        NotesTab(
+                            settings = settings,
+                            actions = actions,
+                            onEditColor = { color ->
+                                editingColor = color
+                                colorName = settings.quoteColorNames[color].orEmpty()
+                            },
+                        )
                     }
-                    item(key = "backup") {
-                        SettingsSection(stringResource(R.string.settings_tab_backup)) {
-                            BackupTab(
-                                backupMessage = backupMessage,
-                                onExport = { exportLauncher.launch("murreader-backup.json") },
-                                onImport = { importLauncher.launch(arrayOf("*/*")) },
-                            )
-                        }
+
+                    3 -> SettingsTabScroll(contentModifier) {
+                        OpdsCatalogsTab()
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        KosyncSettingsTab()
                     }
-                    item(key = "opds") { OpdsCatalogsTab() }
-                    item(key = "kosync") { KosyncSettingsTab() }
-                    // Диалог рисуется поверх системной панели навигации, а её отступ
-                    // до Compose в этом окне не доходит: оставляем место сами.
-                    item(key = "bottom-inset") { Spacer(Modifier.height(56.dp)) }
+
+                    else -> SettingsTabScroll(contentModifier) {
+                        BackupTab(
+                            backupMessage = backupMessage,
+                            onExport = { exportLauncher.launch("murreader-backup.json") },
+                            onImport = { importLauncher.launch(arrayOf("*/*")) },
+                        )
+                    }
                 }
             }
         }
@@ -244,17 +267,19 @@ fun SettingsSheet(
     }
 }
 
+/** Прокручиваемая страница выбранной вкладки настроек. */
 @Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        HorizontalDivider()
-        content()
-    }
+private fun SettingsTabScroll(
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 72.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
