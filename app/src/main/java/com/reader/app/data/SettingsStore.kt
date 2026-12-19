@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -211,7 +212,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun savePosition(bookId: String, position: BookPosition, percent: Float? = null) {
         context.readerDataStore.edit {
-            it[positionKey(bookId)] = encodePosition(position)
+            val key = positionKey(bookId)
+            val encoded = encodePosition(position)
+            // Время меняем только при реальном переходе: открытие книги не делает её «свежей».
+            if (it[key] != encoded) it[progressTimeKey(bookId)] = System.currentTimeMillis()
+            it[key] = encoded
             if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
         }
     }
@@ -222,9 +227,17 @@ class SettingsStore(private val context: Context) {
 
     suspend fun savePagePosition(bookId: String, position: BookPosition, percent: Float? = null) {
         context.readerDataStore.edit {
-            it[pagePositionKey(bookId)] = encodePosition(position)
+            val key = pagePositionKey(bookId)
+            val encoded = encodePosition(position)
+            if (it[key] != encoded) it[progressTimeKey(bookId)] = System.currentTimeMillis()
+            it[key] = encoded
             if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
         }
+    }
+
+    /** Когда позиция книги последний раз сохранялась: для выбора «самой свежей» версии. */
+    fun progressTime(bookId: String): Flow<Long?> = context.readerDataStore.data.map { p ->
+        p[progressTimeKey(bookId)]
     }
 
     /** Доли прочитанного по всем книгам — для полосок прогресса на полке. */
@@ -242,6 +255,7 @@ class SettingsStore(private val context: Context) {
     private fun pageKey(bookId: String) = intPreferencesKey("page_$bookId")
     private fun positionKey(bookId: String) = stringPreferencesKey("position_$bookId")
     private fun pagePositionKey(bookId: String) = stringPreferencesKey("page_position_$bookId")
+    private fun progressTimeKey(bookId: String) = longPreferencesKey("progress_time_$bookId")
     private fun percentKey(bookId: String) = floatPreferencesKey("$PERCENT_PREFIX$bookId")
 
     private fun colorNameKey(color: QuoteColor) = stringPreferencesKey("quote_color_name_${color.name}")

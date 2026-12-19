@@ -116,6 +116,40 @@
     <string name="opds_show_password">Показать пароль</string>
     <string name="opds_hide_password">Скрыть пароль</string>
 
+    <!-- Синхронизация KOReader (KOSync) -->
+    <string name="kosync">Синхронизация KOReader</string>
+    <string name="kosync_hint">Прогресс чтения хранится на сервере KOSync и подтягивается на других устройствах, включая KOReader.</string>
+    <string name="kosync_server">Адрес сервера</string>
+    <string name="kosync_login">Логин</string>
+    <string name="kosync_password">Пароль</string>
+    <string name="kosync_show_password">Показать пароль</string>
+    <string name="kosync_hide_password">Скрыть пароль</string>
+    <string name="kosync_enabled">Синхронизация включена</string>
+    <string name="kosync_enabled_hint">Выключенная синхронизация ничего не получает и не отправляет автоматически; кнопка в читалке синхронизирует по требованию.</string>
+    <string name="kosync_conflict">При конфликте</string>
+    <string name="kosync_conflict_newest">Самая свежая</string>
+    <string name="kosync_conflict_ask">Спрашивать</string>
+    <string name="kosync_conflict_hint">«Самая свежая» оставляет версию с более поздним временем записи, «Спрашивать» показывает выбор при каждой разнице.</string>
+    <string name="kosync_conflict_title">Позиция чтения отличается</string>
+    <string name="kosync_conflict_text">На сервере: %1$d%% (%2$s)\nЗдесь: %3$d%%</string>
+    <string name="kosync_keep_server">С сервера</string>
+    <string name="kosync_keep_local">Локальную</string>
+    <string name="kosync_other_device">другое устройство</string>
+    <string name="kosync_sync_now">Синхронизировать сейчас</string>
+    <string name="kosync_not_configured">Заполните адрес, логин и пароль в настройках</string>
+    <string name="kosync_checksum">Опознание книги на сервере</string>
+    <string name="kosync_checksum_content">По содержимому</string>
+    <string name="kosync_checksum_filename">По имени файла</string>
+    <string name="kosync_checksum_hint">Способ должен совпадать с настройкой сервера. «По содержимому» подходит для KOReader и Grimmory/Booklore: приложение проверяет оба варианта хэша файла. «По имени файла» нужно только серверам, которые опознают книгу по имени.</string>
+    <string name="kosync_check">Проверить подключение</string>
+    <string name="kosync_connected">Подключение работает: %1$s</string>
+    <string name="kosync_saved">Настройки сохранены</string>
+    <string name="kosync_error_not_configured">Заполните адрес, логин и пароль</string>
+    <string name="kosync_error_unauthorized">Неверный логин или пароль</string>
+    <string name="kosync_error_not_found">Книга не найдена на сервере</string>
+    <string name="kosync_error_server">Ошибка сервера: %1$s</string>
+    <string name="kosync_error_network">Не удалось связаться с сервером</string>
+
     <!-- Импорт книг -->
     <string name="add_book">Добавить книгу</string>
     <string name="add_local">Локально</string>

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
@@ -121,6 +122,7 @@ internal fun ReaderBottomBar(
     onToggleBookmark: () -> Unit,
     onNotes: () -> Unit,
     onChapters: () -> Unit,
+    onSync: () -> Unit,
     onFonts: () -> Unit,
     bookmarkTicks: List<Float> = emptyList(),
     /** Идёт пересборка страниц: показываем только трек, без заполнения. */
@@ -205,6 +207,13 @@ internal fun ReaderBottomBar(
                     Icon(
                         Icons.AutoMirrored.Filled.Toc,
                         contentDescription = stringResource(R.string.contents),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onSync) {
+                    Icon(
+                        Icons.Filled.CloudSync,
+                        contentDescription = stringResource(R.string.kosync),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }

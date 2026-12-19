@@ -327,6 +327,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val viewModel: ReaderViewModel = viewModel(key = "reader-$bookId", factory = factory)
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
+    var showSync by remember { mutableStateOf(false) }
 
     val parsed = state.parsed
     val error = state.error
@@ -346,9 +348,30 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                 if (book != null && file != null) ReaderAssets(book.id, file, book.format) else null
             }
             if (settings.mode == ReadingMode.Pages) {
-                PagedReader(title, parsed, settings, state, assets, viewModel, onBack)
+                PagedReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
             } else {
-                ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack)
+                ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+            }
+
+            state.syncConflict?.let { conflict ->
+                KosyncConflictDialog(
+                    conflict = conflict,
+                    onUseServer = { viewModel.resolveSyncConflict(true) },
+                    onUseLocal = { viewModel.resolveSyncConflict(false) },
+                )
+            }
+            if (showSync && state.syncConflict == null) {
+                KosyncSyncDialog(
+                    settings = kosyncSettings,
+                    syncing = state.syncing,
+                    message = state.syncMessage,
+                    onToggle = viewModel::setKosyncEnabled,
+                    onSync = viewModel::syncNow,
+                    onDismiss = {
+                        showSync = false
+                        viewModel.dismissSyncMessage()
+                    },
+                )
             }
         }
     }
@@ -381,6 +404,7 @@ private fun ScrolledReader(
     assets: ReaderAssets?,
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
+    onSync: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -479,6 +503,16 @@ private fun ScrolledReader(
         }
     }
 
+    // Переход к позиции с сервера после выбора в конфликте.
+    LaunchedEffect(state.jumpTarget, items) {
+        val target = state.jumpTarget ?: return@LaunchedEffect
+        if (items.isEmpty()) return@LaunchedEffect
+        anchor = target
+        clearSelection()
+        listState.scrollToItem(target.itemIndex(items))
+        viewModel.jumpHandled()
+    }
+
     fun saveAndBack() {
         val index = listState.firstVisibleItemIndex
         items.getOrNull(index)?.let {
@@ -554,6 +588,7 @@ private fun ScrolledReader(
                         },
                         onNotes = { showNotes = true },
                         onChapters = { showChapters = true },
+                        onSync = onSync,
                         onFonts = { showFonts = true },
                     )
                 }
@@ -965,6 +1000,7 @@ private fun PagedReader(
     assets: ReaderAssets?,
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
+    onSync: () -> Unit,
 ) {
     val screenDensity = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -1091,6 +1127,20 @@ private fun PagedReader(
         }
     }
 
+    // Переход к позиции с сервера после выбора в конфликте.
+    LaunchedEffect(state.jumpTarget, pages) {
+        val target = state.jumpTarget ?: return@LaunchedEffect
+        if (pages.isEmpty()) return@LaunchedEffect
+        clearSelection()
+        val page = if (target.offset > 0) {
+            pageAt(pages, target.chapterIndex, target.offset)
+        } else {
+            target.pageIndex(pages, layouts)
+        }
+        pagerState.scrollToPage(page)
+        viewModel.jumpHandled()
+    }
+
     // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
     // Сама разбивка идёт в фоне: на большой книге она занимает заметное время.
     // Кнопки громкости листают страницы, пока не открыта ни одна шторка.
@@ -1197,6 +1247,7 @@ private fun PagedReader(
                         },
                         onNotes = { showNotes = true },
                         onChapters = { showChapters = true },
+                        onSync = onSync,
                         onFonts = { showFonts = true },
                     )
                 }

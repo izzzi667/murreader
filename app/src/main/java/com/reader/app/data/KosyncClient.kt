@@ -1,0 +1,158 @@
+package com.reader.app.data
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Ответ KOSync-сервера с ошибкой: код нужен, чтобы UI подсказал причину. */
+class KosyncHttpException(val code: Int, val detail: String? = null) : IOException("HTTP $code")
+
+/** Сообщение сервера из тела ошибки (`{"message": "..."}`), если оно есть. */
+fun kosyncServerMessage(detail: String?): String? = detail?.let { raw ->
+    runCatching {
+        val obj = Json.parseToJsonElement(raw) as? JsonObject
+        (obj?.get("message") as? JsonPrimitive)?.content
+    }.getOrNull()
+}
+
+/**
+ * Клиент протокола KOSync (KOReader sync server): HTTP и JSON без Android.
+ *
+ * Запросы подписываются заголовками `X-Auth-User` и `X-Auth-Key` (MD5 пароля).
+ * Адреса: `/users/auth`, `/syncs/progress` (PUT), `/syncs/progress/<document>` (GET).
+ */
+class KosyncClient(
+    private val connectTimeoutMs: Int = 10_000,
+    private val readTimeoutMs: Int = 20_000,
+) {
+
+    /** Проверка логина и пароля; возвращает имя пользователя с сервера. */
+    fun authorize(serverUrl: String, username: String, userKey: String): String {
+        val text = request(serverUrl, "/users/auth", "GET", username, userKey)
+        return jsonObject(text)?.text("username")?.takeIf { it.isNotBlank() } ?: username
+    }
+
+    /** Прогресс книги с сервера; null — для этой книги на сервере ничего нет. */
+    fun getProgress(
+        serverUrl: String,
+        username: String,
+        userKey: String,
+        document: String,
+    ): KosyncProgress? = try {
+        val text = request(serverUrl, "/syncs/progress/$document", "GET", username, userKey)
+        parseProgress(text, document)
+    } catch (e: KosyncHttpException) {
+        if (e.code == 404) null else throw e
+    }
+
+    /** Отправляет прогресс и возвращает сохранённое сервером состояние. */
+    fun updateProgress(
+        serverUrl: String,
+        username: String,
+        userKey: String,
+        document: String,
+        progress: String,
+        percentage: Float,
+        device: String,
+        deviceId: String,
+    ): KosyncProgress {
+        val body = buildJsonObject {
+            put("document", document)
+            put("progress", progress)
+            put("percentage", percentage)
+            put("device", device)
+            put("device_id", deviceId)
+        }.toString()
+        val text = request(serverUrl, "/syncs/progress", "PUT", username, userKey, body)
+        return parseProgress(text, document).copy(
+            progress = jsonObject(text)?.text("progress") ?: progress,
+            percentage = jsonObject(text)?.number("percentage")?.toFloat() ?: percentage,
+        )
+    }
+
+    private fun request(
+        serverUrl: String,
+        path: String,
+        method: String,
+        username: String,
+        userKey: String,
+        body: String? = null,
+    ): String {
+        val base = normalizeServerUrl(serverUrl)
+        if (base.isBlank()) throw IOException("Не указан адрес сервера")
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
+            connection.requestMethod = method
+            connection.setRequestProperty("Accept", ACCEPT)
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("X-Auth-User", username)
+            connection.setRequestProperty("X-Auth-Key", userKey)
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val detail = runCatching {
+                    connection.errorStream?.bufferedReader()?.use { it.readText().take(300) }
+                }.getOrNull()
+                throw KosyncHttpException(code, detail)
+            }
+            return connection.inputStream.use { it.bufferedReader().readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Разбор ответа с прогрессом: поля могут быть строками или числами. */
+    private fun parseProgress(text: String, fallbackDocument: String): KosyncProgress {
+        val obj = jsonObject(text)
+        return KosyncProgress(
+            document = obj?.text("document") ?: fallbackDocument,
+            progress = obj?.text("progress").orEmpty(),
+            percentage = obj?.number("percentage")?.toFloat() ?: 0f,
+            device = obj?.text("device"),
+            deviceId = obj?.text("device_id"),
+            timestamp = obj?.number("timestamp")?.toLong(),
+        )
+    }
+
+    private fun jsonObject(text: String): JsonObject? =
+        runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
+    private fun JsonObject.text(name: String): String? =
+        (this[name] as? JsonPrimitive)?.takeIf { it.isString || it.content != "null" }?.content
+
+    private fun JsonObject.number(name: String): Double? = text(name)?.toDoubleOrNull()
+
+    companion object {
+        private const val USER_AGENT = "MurReader/0.1 (Android)"
+        private const val ACCEPT = "application/vnd.koreader.v1+json"
+    }
+}
+
+/** Адрес сервера без хвостового слэша; без схемы считаем, что это https. */
+fun normalizeServerUrl(url: String): String {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return ""
+    val scheme = when {
+        trimmed.startsWith("http://") -> "http://"
+        trimmed.startsWith("https://") -> "https://"
+        else -> "https://"
+    }
+    val rest = (if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        trimmed.substringAfter("://")
+    } else {
+        trimmed
+    }).trimEnd('/')
+    if (rest.isBlank()) return ""
+    return scheme + rest
+}

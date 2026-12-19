@@ -1,0 +1,210 @@
+package com.reader.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.math.roundToInt
+
+/** Настройки KOSync и идентификатор устройства в общем DataStore. */
+class KosyncSettingsStore(private val context: Context) {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    val settings: Flow<KosyncSettings> = context.readerDataStore.data.map { prefs ->
+        prefs[KEY_SETTINGS]
+            ?.let { runCatching { json.decodeFromString<KosyncSettings>(it) }.getOrNull() }
+            ?: KosyncSettings()
+    }
+
+    suspend fun save(settings: KosyncSettings) {
+        val normalized = settings.copy(
+            serverUrl = normalizeServerUrl(settings.serverUrl),
+            username = settings.username.trim(),
+        )
+        context.readerDataStore.edit { prefs ->
+            prefs[KEY_SETTINGS] = json.encodeToString(normalized)
+        }
+    }
+
+    /** Постоянный идентификатор устройства: сервер различает по нему источники прогресса. */
+    suspend fun deviceId(): String {
+        context.readerDataStore.data.first()[KEY_DEVICE_ID]?.let { return it }
+        val created = UUID.randomUUID().toString()
+        context.readerDataStore.edit { it[KEY_DEVICE_ID] = created }
+        return created
+    }
+
+    companion object {
+        val KEY_SETTINGS = stringPreferencesKey("kosync_settings")
+        val KEY_DEVICE_ID = stringPreferencesKey("kosync_device_id")
+    }
+}
+
+/**
+ * Синхронизация прогресса с KOSync-сервером (протокол KOReader).
+ *
+ * Один экземпляр на процесс: отправка прогресса идёт в собственной области
+ * корутин, поэтому последняя позиция успевает уйти, даже если читалка уже закрыта.
+ */
+class KosyncRepository private constructor(private val context: Context) {
+
+    private val store = KosyncSettingsStore(context)
+    private val client = KosyncClient()
+    private val library = LibraryRepository.get(context)
+
+    /** Собственная область: не зависит от ViewModel и живёт весь процесс. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private data class PendingPush(
+        val book: Book,
+        val position: BookPosition,
+        val percentage: Float,
+    )
+
+    private val lock = Any()
+    private val pending = mutableMapOf<String, PendingPush>()
+    private val workers = mutableMapOf<String, Job>()
+
+    /** Идентификатор, под которым сервер уже нашёл книгу: не перебираем варианты каждый раз. */
+    private val matchedDocuments = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    val settings: Flow<KosyncSettings> = store.settings
+
+    suspend fun saveSettings(settings: KosyncSettings) = store.save(settings)
+
+    /** Быстрый переключатель синхронизации из читалки. */
+    suspend fun setEnabled(enabled: Boolean) {
+        val current = settings.first()
+        store.save(current.copy(enabled = enabled))
+    }
+
+    /** Проверяет адрес и учётные данные; возвращает имя пользователя с сервера. */
+    suspend fun checkConnection(): String = withContext(Dispatchers.IO) {
+        val current = settings.first()
+        require(current.configured) { "Заполните адрес, логин и пароль" }
+        client.authorize(current.serverUrl, current.username, current.userKey)
+    }
+
+    /** Прогресс книги с сервера; null — синхронизация не настроена или записи нет. */
+    suspend fun pull(book: Book): KosyncProgress? = withContext(Dispatchers.IO) {
+        val current = settings.first()
+        if (!current.configured) return@withContext null
+        for (document in candidates(book, current)) {
+            val progress = client.getProgress(
+                serverUrl = current.serverUrl,
+                username = current.username,
+                userKey = current.userKey,
+                document = document,
+            ) ?: continue
+            matchedDocuments[book.id] = document
+            return@withContext progress
+        }
+        null
+    }
+
+    /**
+     * Ставит прогресс в очередь на отправку. Запросы к серверу для одной книги
+     * идут не чаще раза в [PUSH_INTERVAL_MS], уходит всегда самая свежая позиция.
+     */
+    fun enqueuePush(book: Book, position: BookPosition, percentage: Float) {
+        synchronized(lock) {
+            pending[book.id] = PendingPush(book, position, percentage)
+            if (workers[book.id] == null) startWorker(book.id)
+        }
+    }
+
+    /** Запускает отправку книги; вызывается под [lock], чтобы не было двух работников. */
+    private fun startWorker(bookId: String) {
+        val job = scope.launch { drain(bookId) }
+        workers[bookId] = job
+        // Пока работник завершался, могла прийти новая позиция: тогда запускаем его снова.
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                if (workers[bookId] === job) workers.remove(bookId)
+                if (pending[bookId] != null && workers[bookId] == null) startWorker(bookId)
+            }
+        }
+    }
+
+    private suspend fun drain(bookId: String) {
+        while (true) {
+            val item = synchronized(lock) { pending[bookId] } ?: return
+            val sent = runCatching { push(item, automatic = true) }.isSuccess
+            synchronized(lock) {
+                if (pending[bookId] == item) pending.remove(bookId)
+            }
+            // Ошибку сети не повторяем сразу: следующая позиция запустит отправку заново.
+            if (!sent) return
+            delay(PUSH_INTERVAL_MS)
+        }
+    }
+
+    /** Принудительная отправка позиции: выполняется сразу, даже если синхронизация выключена. */
+    suspend fun pushNow(book: Book, position: BookPosition, percentage: Float) = withContext(Dispatchers.IO) {
+        push(PendingPush(book, position, percentage), automatic = false)
+    }
+
+    private suspend fun push(item: PendingPush, automatic: Boolean) {
+        val current = settings.first()
+        if (!current.configured) return
+        if (automatic && !current.enabled) return
+        var notFound: KosyncHttpException? = null
+        for (document in candidates(item.book, current)) {
+            try {
+                client.updateProgress(
+                    serverUrl = current.serverUrl,
+                    username = current.username,
+                    userKey = current.userKey,
+                    document = document,
+                    progress = KosyncDocument.encodeProgress(item.position),
+                    percentage = roundPercent(item.percentage),
+                    device = DEVICE_NAME,
+                    deviceId = store.deviceId(),
+                )
+                matchedDocuments[item.book.id] = document
+                return
+            } catch (e: KosyncHttpException) {
+                // 404 — сервер не знает этот вариант хэша: пробуем следующий.
+                if (e.code != 404) throw e
+                notFound = e
+            }
+        }
+        throw notFound ?: IllegalStateException("Нет идентификатора книги")
+    }
+
+    /** Варианты идентификатора книги: сначала уже известный серверу, потом остальные. */
+    private fun candidates(book: Book, settings: KosyncSettings): List<String> {
+        val ids = KosyncDocument.documentIds(book, library.booksFile(book), settings.checksum)
+        val known = matchedDocuments[book.id]?.takeIf { it in ids }
+        return if (known == null) ids else listOf(known) + ids.filter { it != known }
+    }
+
+    private fun roundPercent(value: Float): Float =
+        (value.coerceIn(0f, 1f) * 10_000).roundToInt() / 10_000f
+
+    companion object {
+        private const val DEVICE_NAME = "MurReader"
+        private const val PUSH_INTERVAL_MS = 10_000L
+
+        @Volatile
+        private var shared: KosyncRepository? = null
+
+        fun get(context: Context): KosyncRepository =
+            shared ?: synchronized(this) {
+                shared ?: KosyncRepository(context.applicationContext).also { shared = it }
+            }
+    }
+}
