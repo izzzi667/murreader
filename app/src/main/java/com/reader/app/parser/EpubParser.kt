@@ -64,7 +64,18 @@ object EpubParser {
                 val chapterTitle = html.selectFirst("h1, h2, h3")?.text()?.trim()?.ifBlank { null }
                     ?: html.getElementsByTag("title").firstOrNull()?.text()?.trim()?.ifBlank { null }
 
-                HtmlTextExtractor.dropDuplicateHeading(paragraphs, chapterTitle)
+                if (HtmlTextExtractor.dropDuplicateHeading(paragraphs, chapterTitle)) {
+                    // Абзац удалили — якоря картинок и примечаний сдвигаются на один.
+                    val shiftedImages = images.map { it.copy(afterParagraph = (it.afterParagraph - 1).coerceAtLeast(0)) }
+                    images.clear()
+                    images.addAll(shiftedImages)
+
+                    val shiftedLinks = noteLinks
+                        .map { it.copy(paragraphIndex = it.paragraphIndex - 1) }
+                        .filter { it.paragraphIndex >= 0 }
+                    noteLinks.clear()
+                    noteLinks.addAll(shiftedLinks)
+                }
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
                 chapters += ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks)

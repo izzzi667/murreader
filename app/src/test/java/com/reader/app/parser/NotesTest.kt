@@ -110,6 +110,35 @@ class NotesTest {
     }
 
     @Test
+    fun `epub Война и мир - все сноски указывают на маркер и находятся`() {
+        val file = com.reader.app.ui.sampleFile("voina-i-mir.epub")
+        org.junit.Assume.assumeTrue("Нет файла samples/voina-i-mir.epub", file.exists())
+        val book = EpubParser.parse(file)
+
+        val links = book.chapters.flatMap { chapter ->
+            chapter.noteLinks.map { link ->
+                val marker = chapter.paragraphs.getOrNull(link.paragraphIndex)
+                    ?.substring(link.start, link.end)
+                Triple(link, marker, chapter.title)
+            }
+        }
+        assertTrue("сносок: ${links.size}", links.size > 100)
+        links.forEach { (link, marker, chapterTitle) ->
+            assertTrue(
+                "пустой маркер в главе «$chapterTitle» ($link)",
+                marker != null && marker.isNotEmpty(),
+            )
+            // Ссылки с числовым маркером — сноски: текст примечания обязан найтись.
+            if (marker!!.all { it.isDigit() }) {
+                org.junit.Assert.assertNotNull(
+                    "нет текста для ${link.target} (глава «$chapterTitle»)",
+                    BookNotes.load(file, BookFormat.EPUB, link.target),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `html достаёт примечание по якорю`() {
         val file = File.createTempFile("notes", ".html")
         file.writeText(

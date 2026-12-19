@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -382,11 +384,55 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Абзацы", Modifier.weight(1f))
+                listOf(0 to "Плотно", 1 to "Обычно", 2 to "Свободно").forEach { (value, label) ->
+                    FilterChip(
+                        selected = settings.paragraphGap == value,
+                        onClick = { viewModel.setParagraphGap(value) },
+                        label = { Text(label) },
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Красная строка", Modifier.weight(1f))
+                Switch(checked = settings.firstLineIndent, onCheckedChange = viewModel::setFirstLineIndent)
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Переносы слов", Modifier.weight(1f))
                 Switch(checked = settings.hyphenation, onCheckedChange = viewModel::setHyphenation)
             }
         }
     }
+}
+
+// ---------- Имя закладки ----------
+
+@Composable
+fun BookmarkNameDialog(defaultName: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(defaultName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.new_bookmark)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text(stringResource(R.string.bookmark_name)) },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.trim().ifBlank { defaultName }) }) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 // ---------- Панель действий при выделении ----------

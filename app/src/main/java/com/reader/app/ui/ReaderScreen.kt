@@ -65,6 +65,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +108,7 @@ import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.StartScreen
 import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
@@ -221,19 +224,19 @@ private fun previewText(text: String, limit: Int = 140): String =
 
 /** Открывает примечание: текст может быть уже извлечён или достаётся из книги. */
 private fun CoroutineScope.openNote(
-    link: NoteLink,
+    note: String,
     assets: ReaderAssets?,
     notFound: String,
     onText: (String) -> Unit,
 ) {
-    val inline = link.noteText
-    if (inline != null) {
+    val (target, inline) = decodeNote(note)
+    if (inline.isNotEmpty()) {
         onText(inline)
         return
     }
     val book = assets ?: return
     launch {
-        val text = withContext(Dispatchers.IO) { BookNotes.load(book.file, book.format, link.target) }
+        val text = withContext(Dispatchers.IO) { BookNotes.load(book.file, book.format, target) }
         onText(text ?: notFound)
     }
 }
@@ -393,6 +396,7 @@ private fun ScrolledReader(
     var restored by remember(items) { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
+    var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
     val noteNotFound = stringResource(R.string.note_not_found)
 
@@ -442,21 +446,25 @@ private fun ScrolledReader(
         snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { index ->
             delay(700)
             items.getOrNull(index)?.let {
-                viewModel.savePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+                viewModel.savePosition(
+                    BookPosition(it.chapterIndex, it.paragraphIndex),
+                    (index + 1).toFloat() / items.size,
+                )
             }
         }
     }
 
     fun saveAndBack() {
-        items.getOrNull(listState.firstVisibleItemIndex)?.let {
-            viewModel.savePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+        val index = listState.firstVisibleItemIndex
+        items.getOrNull(index)?.let {
+            viewModel.savePosition(BookPosition(it.chapterIndex, it.paragraphIndex), (index + 1).toFloat() / items.size)
         }
         onBack()
     }
     BackHandler(onBack = ::saveAndBack)
 
     val fraction = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
-    val percent = (fraction * 100).toInt()
+    val percentText = formatPercent(fraction)
     val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
         chapter.title ?: stringResource(R.string.chapter_number, index + 1)
     }
@@ -479,6 +487,7 @@ private fun ScrolledReader(
                 if (chromeVisible) {
                     ReaderTopBar(
                         title = title,
+                        author = state.book?.author,
                         onLibrary = ::saveAndBack,
                         onSettings = { showSettings = true },
                     )
@@ -490,7 +499,7 @@ private fun ScrolledReader(
                         progress = fraction,
                         ticks = ticks,
                         clock = clock,
-                        percent = percent,
+                        percent = percentText,
                         showClock = settings.showClock,
                         showPercent = settings.showStatus,
                         showProgress = settings.showProgress,
@@ -499,8 +508,13 @@ private fun ScrolledReader(
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
-                                val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
-                                viewModel.toggleBookmark(position, preview)
+                                val existing = bookmarks.firstOrNull { it.position == position }
+                                if (existing != null) {
+                                    viewModel.deleteBookmark(existing.id)
+                                } else {
+                                    val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
                             }
                         },
                         onNotes = { showNotes = true },
@@ -533,7 +547,10 @@ private fun ScrolledReader(
                     modifier = Modifier
                         .fillMaxSize()
                         .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = settings.pageMarginHorizontal.dp,
+                        vertical = settings.pageMarginVertical.dp,
+                    ),
                 ) {
                     items(items.size) { index ->
                         val item = items[index]
@@ -542,11 +559,14 @@ private fun ScrolledReader(
                                 text = AnnotatedString(item.text),
                                 style = textStyle,
                                 modifier = Modifier
-                                    .padding(vertical = 4.dp)
+                                    .padding(
+                                        vertical = (settings.fontSizeSp * settings.lineHeight *
+                                            settings.paragraphGap / 2).dp,
+                                    )
                                     .fillMaxWidth(),
                                 searchQuery = searchState.query,
                                 selection = if (selectionItem == index) selection else null,
-                                linkRanges = item.noteLinks.map { it.range },
+                                linkRanges = item.noteLinks.map { it.range to it },
                                 onSelectionStart = { range ->
                                     selectionItem = index
                                     selection = range
@@ -554,10 +574,9 @@ private fun ScrolledReader(
                                 onSelectionChange = { range ->
                                     if (selectionItem == index) selection = range
                                 },
-                                onTap = { offset, _ ->
-                                    val link = item.noteLinks.firstOrNull { it.contains(offset) }
+                                onTap = { _, _, note ->
                                     when {
-                                        link != null -> scope.openNote(link, assets, noteNotFound) { shownNote = it }
+                                        note != null -> scope.openNote(note, assets, noteNotFound) { shownNote = it }
                                         selection != null -> clearSelection()
                                         else -> chromeVisible = !chromeVisible
                                     }
@@ -628,7 +647,7 @@ private fun ScrolledReader(
                 progress = fraction,
                 ticks = ticks,
                 clock = clock.takeIf { settings.fullscreenClock },
-                percent = percent.takeIf { settings.fullscreenProgress },
+                percent = percentText.takeIf { settings.fullscreenProgress },
                 showProgress = settings.fullscreenProgress,
                 onSeek = ::seek,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -640,6 +659,16 @@ private fun ScrolledReader(
         FontSheet(settings, viewModel, onDismiss = { showFonts = false })
     }
     shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
+    pendingBookmark?.let { (position, defaultName) ->
+        BookmarkNameDialog(
+            defaultName = defaultName,
+            onConfirm = { name ->
+                viewModel.toggleBookmark(position, name)
+                pendingBookmark = null
+            },
+            onDismiss = { pendingBookmark = null },
+        )
+    }
     if (showSettings) {
         SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
     }
@@ -692,15 +721,22 @@ private fun SelectableReaderText(
     modifier: Modifier = Modifier,
     searchQuery: String,
     selection: IntRange?,
-    linkRanges: List<IntRange> = emptyList(),
+    linkRanges: List<Pair<IntRange, NoteLink>> = emptyList(),
     onSelectionStart: (IntRange) -> Unit,
     onSelectionChange: (IntRange) -> Unit,
-    onTap: ((offset: Int, position: Offset) -> Unit)? = null,
+    onTap: ((offset: Int, position: Offset, note: String?) -> Unit)? = null,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
     val linkColor = MaterialTheme.colorScheme.primary
+
+    // Жесты живут дольше одной композиции: внутри pointerInput нельзя читать
+    // устаревшие захваченные значения (колбэк меняется при пересчёте страниц),
+    // поэтому держим его в rememberUpdatedState.
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnSelectionStart by rememberUpdatedState(onSelectionStart)
+    val currentOnSelectionChange by rememberUpdatedState(onSelectionChange)
 
     val displayed = remember(text, searchQuery, selection, linkRanges, searchColor, selectionColor, linkColor) {
         text
@@ -722,26 +758,38 @@ private fun SelectableReaderText(
                         val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
                         val word = result.getWordBoundary(offset)
                         anchor = word.start
-                        if (word.length > 0) onSelectionStart(word.start until word.end)
+                        if (word.length > 0) currentOnSelectionStart(word.start until word.end)
                     },
                     onDrag = { change, _ ->
                         val result = layout ?: return@detectDragGesturesAfterLongPress
                         val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
                         val from = minOf(anchor, offset)
                         val to = maxOf(anchor, offset)
-                        if (to > from) onSelectionChange(from until to)
+                        if (to > from) currentOnSelectionChange(from until to)
                     },
                 )
             }
             .then(
-                if (onTap != null && linkRanges.isNotEmpty()) {
-                    Modifier.pointerInput(text.text, linkRanges) {
+                if (onTap != null) {
+                    Modifier.pointerInput(text.text) {
                         detectTapGestures(
                             // Долгое нажатие уже обрабатывает выделение.
                             onLongPress = {},
                             onTap = { position ->
                                 val result = layout ?: return@detectTapGestures
-                                onTap(result.getOffsetForPosition(position), position)
+                                val offset = result.getOffsetForPosition(position)
+                                // Аннотацию берём из самого нарисованного текста:
+                                // она всегда совпадает с видимой ссылкой. У края глифа
+                                // getOffsetForPosition может вернуть соседний символ,
+                                // поэтому заглядываем на один в обе стороны.
+                                val annotations = result.layoutInput.text
+                                val note = listOf(offset, offset - 1, offset + 1)
+                                    .firstNotNullOfOrNull { o ->
+                                        annotations.getStringAnnotations(NOTE_ANNOTATION_TAG, o, o)
+                                            .firstOrNull()
+                                            ?.item
+                                    }
+                                currentOnTap?.invoke(offset, position, note)
                             },
                         )
                     }
@@ -784,6 +832,7 @@ private fun PagedReader(
     var showFonts by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
+    var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
     val noteNotFound = stringResource(R.string.note_not_found)
 
@@ -794,9 +843,13 @@ private fun PagedReader(
     // Защита от устаревших результатов, если разбивка перезапустилась.
     val paginationRun = remember { AtomicInteger() }
 
-    val layouts = remember(parsed) { layoutBook(parsed) }
-    val chapterTexts = remember(parsed, headingSize) {
-        parsed.chapters.map { layoutChapter(it).toAnnotatedString(headingSize) }
+    val layouts = remember(parsed, settings.paragraphGap, settings.firstLineIndent) {
+        layoutBook(parsed, indentFor(settings), settings.paragraphGap)
+    }
+    val chapterTexts = remember(parsed, headingSize, settings.paragraphGap, settings.firstLineIndent) {
+        parsed.chapters.map {
+            layoutChapter(it, indentFor(settings), settings.paragraphGap).toAnnotatedString(headingSize)
+        }
     }
 
     var selection by remember { mutableStateOf<IntRange?>(null) }
@@ -817,7 +870,10 @@ private fun PagedReader(
     fun saveCurrentPage(page: Int = pagerState.currentPage) {
         pages.getOrNull(page)?.let { p ->
             val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
-            viewModel.savePagePosition(BookPosition(p.chapterIndex, paragraph, p.chapterOffset))
+            viewModel.savePagePosition(
+                BookPosition(p.chapterIndex, paragraph, p.chapterOffset),
+                (page + 1).toFloat() / pages.size,
+            )
         }
     }
 
@@ -894,7 +950,7 @@ private fun PagedReader(
     BackHandler(onBack = ::saveAndBack)
 
     val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
-    val percentText = (percent * 100).toInt()
+    val percentText = formatPercent(percent)
     val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
         chapter.title ?: stringResource(R.string.chapter_number, index + 1)
     }
@@ -921,6 +977,7 @@ private fun PagedReader(
                 if (chromeVisible) {
                     ReaderTopBar(
                         title = title,
+                        author = state.book?.author,
                         onLibrary = ::saveAndBack,
                         onSettings = { showSettings = true },
                     )
@@ -941,10 +998,15 @@ private fun PagedReader(
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
-                                val preview = currentPage?.let { page ->
-                                    page.image?.alt ?: previewText(page.content.text)
-                                }.orEmpty()
-                                viewModel.toggleBookmark(position, preview)
+                                val existing = bookmarks.firstOrNull { it.position == position }
+                                if (existing != null) {
+                                    viewModel.deleteBookmark(existing.id)
+                                } else {
+                                    val preview = currentPage?.let { page ->
+                                        page.image?.alt ?: previewText(page.content.text)
+                                    }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
                             }
                         },
                         onNotes = { showNotes = true },
@@ -959,9 +1021,15 @@ private fun PagedReader(
                     .padding(padding)
                     .fillMaxSize(),
             ) {
-                val widthPx = with(screenDensity) { (maxWidth - 44.dp).toPx().toInt() }
-                val heightPx = with(screenDensity) { (maxHeight - 32.dp).toPx().toInt() }
-                val textWidthPx = with(screenDensity) { (maxWidth - 44.dp).toPx() }
+                val widthPx = with(screenDensity) {
+                    (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx().toInt()
+                }
+                val heightPx = with(screenDensity) {
+                    (maxHeight - (settings.pageMarginVertical * 2).dp).toPx().toInt()
+                }
+                val textWidthPx = with(screenDensity) {
+                    (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx()
+                }
 
                 LaunchedEffect(
                     parsed,
@@ -1011,6 +1079,8 @@ private fun PagedReader(
                     val result = withContext(Dispatchers.Default) {
                         paginateBook(
                             parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize,
+                            indent = indentFor(settings),
+                            paragraphGap = settings.paragraphGap,
                         ) { partial ->
                             // Постепенно показываем только первую разбивку: при пересчёте
                             // нельзя подменять текст под читателем, ждём готового результата.
@@ -1065,7 +1135,10 @@ private fun PagedReader(
                                 }
                             }
                             .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
-                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                            .padding(
+                                horizontal = settings.pageMarginHorizontal.dp,
+                                vertical = settings.pageMarginVertical.dp,
+                            ),
                     ) {
                         val pageData = pages.getOrNull(page)
                         val image = pageData?.image
@@ -1086,18 +1159,16 @@ private fun PagedReader(
                                 )
                             }
                         } else {
-                            val linksOnPage = remember(pageData, layouts, parsed) {
-                                pageData?.let {
-                                    pageLinks(it, layouts, parsed.chapters.getOrNull(it.chapterIndex))
-                                } ?: emptyList()
-                            }
+                            val linksOnPage = pageData?.let {
+                                pageLinks(it, layouts, parsed.chapters.getOrNull(it.chapterIndex))
+                            } ?: emptyList()
                             SelectableReaderText(
                                 text = pageData?.content ?: AnnotatedString(""),
                                 style = textStyle,
                                 modifier = Modifier.fillMaxWidth(),
                                 searchQuery = searchState.query,
                                 selection = if (selectionPage == page) selection else null,
-                                linkRanges = linksOnPage.map { it.first },
+                                linkRanges = linksOnPage,
                                 onSelectionStart = { range ->
                                     selectionPage = page
                                     selection = range
@@ -1105,10 +1176,9 @@ private fun PagedReader(
                                 onSelectionChange = { range ->
                                     if (selectionPage == page) selection = range
                                 },
-                                onTap = { offset, position ->
-                                    val link = linksOnPage.firstOrNull { offset >= it.first.first && offset <= it.first.last + 1 }?.second
+                                onTap = { _, position, note ->
                                     when {
-                                        link != null -> scope.openNote(link, assets, noteNotFound) { shownNote = it }
+                                        note != null -> scope.openNote(note, assets, noteNotFound) { shownNote = it }
                                         position.x < textWidthPx * 0.3f -> turnPage(-1)
                                         position.x > textWidthPx * 0.7f -> turnPage(1)
                                         else -> chromeVisible = !chromeVisible
@@ -1196,6 +1266,16 @@ private fun PagedReader(
         )
     }
     shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
+    pendingBookmark?.let { (position, defaultName) ->
+        BookmarkNameDialog(
+            defaultName = defaultName,
+            onConfirm = { name ->
+                viewModel.toggleBookmark(position, name)
+                pendingBookmark = null
+            },
+            onDismiss = { pendingBookmark = null },
+        )
+    }
 }
 
 // ---------- Общие части ----------
@@ -1275,6 +1355,56 @@ private fun SettingsSheet(settings: ReaderSettings, viewModel: ReaderViewModel, 
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            HorizontalDivider()
+
+            Text("Поля страницы", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Слева и справа", Modifier.weight(1f))
+                Slider(
+                    value = settings.pageMarginHorizontal,
+                    onValueChange = viewModel::setPageMarginHorizontal,
+                    valueRange = 8f..40f,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Сверху и снизу", Modifier.weight(1f))
+                Slider(
+                    value = settings.pageMarginVertical,
+                    onValueChange = viewModel::setPageMarginVertical,
+                    valueRange = 8f..40f,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+
+            Text("Абзацы", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Плотно", 1 to "Обычно", 2 to "Свободно").forEach { (value, label) ->
+                    FilterChip(
+                        selected = settings.paragraphGap == value,
+                        onClick = { viewModel.setParagraphGap(value) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Красная строка", Modifier.weight(1f))
+                Switch(checked = settings.firstLineIndent, onCheckedChange = viewModel::setFirstLineIndent)
+            }
+            HorizontalDivider()
+
+            Text("При запуске открывать", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StartScreen.entries.forEach { screen ->
+                    FilterChip(
+                        selected = settings.startScreen == screen,
+                        onClick = { viewModel.setStartScreen(screen) },
+                        label = {
+                            Text(if (screen == StartScreen.Library) "Библиотеку" else "Последнюю книгу")
+                        },
+                    )
+                }
+            }
             HorizontalDivider()
 
             Text("Фон", style = MaterialTheme.typography.titleMedium)
@@ -1372,6 +1502,10 @@ private fun ChaptersSheet(titles: List<String?>, onSelect: (Int) -> Unit, onDism
 
 // ---------- Стили ----------
 
+/** Отступ красной строки для постраничного текста (2 em). */
+private fun indentFor(settings: ReaderSettings): String =
+    if (settings.firstLineIndent) "\u2003\u2003" else ""
+
 @Composable
 private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.typography.bodyLarge.copy(
     fontSize = settings.fontSizeSp.sp,
@@ -1379,6 +1513,13 @@ private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.t
     fontFamily = settings.font.family,
     textAlign = settings.align.textAlign(),
     lineBreak = if (settings.hyphenation) LineBreak.Paragraph else LineBreak.Simple,
+    // В постраничном режиме красную строку даёт сам текст главы (layoutChapter),
+    // иначе она сдвигала бы первую строку каждой страницы-продолжения.
+    textIndent = if (settings.firstLineIndent && settings.mode == ReadingMode.Scroll) {
+        TextIndent(firstLine = (settings.fontSizeSp * 2f).sp)
+    } else {
+        TextIndent.None
+    },
 )
 
 private val ReaderFont.family: FontFamily

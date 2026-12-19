@@ -80,6 +80,21 @@ class LargeBookTest {
     }
 
     @Test
+    fun `ссылки на примечания попадают в текст абзацев`() {
+        var checked = 0
+        book.chapters.forEach { chapter ->
+            chapter.noteLinks.forEach { link ->
+                val paragraph = chapter.paragraphs.getOrNull(link.paragraphIndex)
+                assertTrue("абзац ${link.paragraphIndex} существует", paragraph != null)
+                assertTrue("диапазон ${link.start}..${link.end} в абзаце", link.end <= paragraph!!.length)
+                assertTrue("цель ссылки не пуста", link.target.isNotBlank())
+                checked++
+            }
+        }
+        assertTrue("ссылок: $checked", checked > 0)
+    }
+
+    @Test
     fun `иллюстрации из epub извлекаются с размерами`() {
         val images = book.chapters.flatMap { it.images }
         assertTrue("картинок: ${images.size}", images.isNotEmpty())

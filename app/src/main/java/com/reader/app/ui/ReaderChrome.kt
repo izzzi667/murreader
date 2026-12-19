@@ -47,22 +47,40 @@ import com.reader.app.R
 /** Засечка главы на полосе прогресса. */
 internal data class ChapterTick(val fraction: Float, val title: String)
 
+/** Процент чтения: у начала большой книги честнее показать «<1%», чем «0%». */
+internal fun formatPercent(fraction: Float): String {
+    val value = fraction.coerceIn(0f, 1f) * 100f
+    return if (value > 0f && value < 1f) "<1%" else "${value.toInt()}%"
+}
+
 /** Верхняя строка: книга, переход в библиотеку и общие настройки. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReaderTopBar(
     title: String,
+    author: String?,
     onLibrary: () -> Unit,
     onSettings: () -> Unit,
 ) {
     TopAppBar(
         title = {
-            Text(
-                title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Column {
+                Text(
+                    title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (!author.isNullOrBlank()) {
+                    Text(
+                        author,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         },
         navigationIcon = {
             IconButton(onClick = onLibrary) {
@@ -86,7 +104,7 @@ internal fun ReaderBottomBar(
     progress: Float,
     ticks: List<ChapterTick>,
     clock: String?,
-    percent: Int?,
+    percent: String?,
     showClock: Boolean,
     showPercent: Boolean,
     showProgress: Boolean,
@@ -147,7 +165,7 @@ internal fun ReaderBottomBar(
 
 /** Часы и процент в одну линию. */
 @Composable
-internal fun ReaderStatusLine(clock: String?, percent: Int?, modifier: Modifier = Modifier) {
+internal fun ReaderStatusLine(clock: String?, percent: String?, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
@@ -164,7 +182,7 @@ internal fun ReaderStatusLine(clock: String?, percent: Int?, modifier: Modifier 
         Spacer(Modifier.weight(1f))
         if (percent != null) {
             Text(
-                "$percent%",
+                percent,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -198,7 +216,7 @@ internal fun ReaderProgressBar(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium,
                 )
-                Text("${(target * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                Text(formatPercent(target), style = MaterialTheme.typography.labelMedium)
             }
             Slider(value = target, onValueChange = { target = it }, valueRange = 0f..1f)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -266,7 +284,7 @@ internal fun ReaderFullscreenOverlay(
     progress: Float,
     ticks: List<ChapterTick>,
     clock: String?,
-    percent: Int?,
+    percent: String?,
     showProgress: Boolean,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,

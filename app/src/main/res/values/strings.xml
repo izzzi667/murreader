@@ -33,6 +33,9 @@
     <string name="fullscreen_elements">В полноэкранном режиме</string>
     <string name="note">Примечание</string>
     <string name="note_not_found">Примечание не найдено</string>
+    <string name="new_bookmark">Новая закладка</string>
+    <string name="bookmark_name">Название</string>
+    <string name="save">Сохранить</string>
 
     <!-- Строка состояния читалки -->
     <string name="status_bar">Строка состояния</string>

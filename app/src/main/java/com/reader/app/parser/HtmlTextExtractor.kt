@@ -98,9 +98,12 @@ internal object HtmlTextExtractor {
         }
     }
 
-    /** Убирает первый абзац, если он повторяет заголовок главы. */
-    fun dropDuplicateHeading(paragraphs: MutableList<String>, heading: String?): MutableList<String> {
-        if (heading != null && paragraphs.firstOrNull() == heading) paragraphs.removeAt(0)
-        return paragraphs
+    /** Убирает первый абзац, если он повторяет заголовок главы. Возвращает true, если убрали. */
+    fun dropDuplicateHeading(paragraphs: MutableList<String>, heading: String?): Boolean {
+        if (heading != null && paragraphs.firstOrNull() == heading) {
+            paragraphs.removeAt(0)
+            return true
+        }
+        return false
     }
 }

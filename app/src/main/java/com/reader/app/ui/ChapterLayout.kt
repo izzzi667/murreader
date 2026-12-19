@@ -26,8 +26,16 @@ class ChapterLayout(
 /**
  * Раскладывает главу в строку ровно так, как она рисуется читалкой:
  * заголовок, пустая строка, абзацы через пустую строку.
+ *
+ * [indent] добавляется перед каждым абзацем (красная строка), но в
+ * [paragraphStarts] попадает уже позиция после него — смещения внутри
+ * абзацев не меняются. [paragraphGap] задаёт число пустых строк между абзацами.
  */
-fun layoutChapter(chapter: ParsedBook.Chapter): ChapterLayout {
+fun layoutChapter(
+    chapter: ParsedBook.Chapter,
+    indent: String = "",
+    paragraphGap: Int = 1,
+): ChapterLayout {
     val builder = StringBuilder()
     val starts = IntArray(chapter.paragraphs.size)
     var titleLength = 0
@@ -36,16 +44,22 @@ fun layoutChapter(chapter: ParsedBook.Chapter): ChapterLayout {
         builder.append(title).append("\n\n")
         titleLength = title.length
     }
+    val separator = "\n".repeat(1 + paragraphGap.coerceIn(0, 2))
     chapter.paragraphs.forEachIndexed { index, paragraph ->
+        if (paragraph.isNotBlank() && indent.isNotEmpty()) builder.append(indent)
         starts[index] = builder.length
         if (paragraph.isBlank()) {
             builder.append("\n")
         } else {
             builder.append(paragraph)
-            if (index != chapter.paragraphs.lastIndex) builder.append("\n\n")
+            if (index != chapter.paragraphs.lastIndex) builder.append(separator)
         }
     }
     return ChapterLayout(builder.toString(), titleLength, starts)
 }
 
-fun layoutBook(book: ParsedBook): List<ChapterLayout> = book.chapters.map { layoutChapter(it) }
+fun layoutBook(
+    book: ParsedBook,
+    indent: String = "",
+    paragraphGap: Int = 1,
+): List<ChapterLayout> = book.chapters.map { layoutChapter(it, indent, paragraphGap) }

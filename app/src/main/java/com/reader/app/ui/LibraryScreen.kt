@@ -29,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -106,6 +107,7 @@ fun LibraryScreen(
                         BookRow(
                             book = book,
                             coverFile = viewModel.coverFile(book),
+                            progress = state.progress[book.id],
                             onClick = { onOpenBook(book.id) },
                             onDelete = { bookToDelete = book },
                         )
@@ -134,7 +136,13 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun BookRow(book: Book, coverFile: File?, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun BookRow(
+    book: Book,
+    coverFile: File?,
+    progress: Float?,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(12.dp),
@@ -163,6 +171,22 @@ private fun BookRow(book: Book, coverFile: File?, onClick: () -> Unit, onDelete:
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                progress?.takeIf { it > 0f }?.let { value ->
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(
+                            progress = { value },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp),
+                        )
+                        Text(
+                            " ${formatPercent(value)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Filled.Delete, contentDescription = "Удалить")

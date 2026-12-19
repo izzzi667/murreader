@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.reader.app.data.Book
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.SettingsStore
 import com.reader.app.parser.CoverExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,8 @@ import java.io.File
 
 data class LibraryUiState(
     val books: List<Book> = emptyList(),
+    /** Доля прочитанного по книгам для полосок на полке. */
+    val progress: Map<String, Float> = emptyMap(),
     val loading: Boolean = true,
     val message: String? = null,
 )
@@ -26,6 +29,7 @@ data class LibraryUiState(
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val settingsStore = SettingsStore(application)
     private val textCache = BookTextCache(File(application.filesDir, "cache/text"))
     private val pageCache = PageCache(File(application.filesDir, "cache/pages"))
     private val _state = MutableStateFlow(LibraryUiState())
@@ -36,6 +40,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refresh()
+        viewModelScope.launch {
+            settingsStore.bookPercents().collect { percents ->
+                _state.update { it.copy(progress = percents) }
+            }
+        }
     }
 
     fun refresh() {

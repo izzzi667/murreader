@@ -15,6 +15,7 @@ enum class PageTurn { Slide, Flip }
 enum class ReaderFont { Sans, Serif, Mono }
 enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
+enum class StartScreen { Library, LastBook }
 
 data class ReaderSettings(
     val fontSizeSp: Float = 18f,
@@ -31,6 +32,13 @@ data class ReaderSettings(
     val showProgress: Boolean = true,
     val fullscreenClock: Boolean = false,
     val fullscreenProgress: Boolean = false,
+    /** Поля страницы в dp. */
+    val pageMarginHorizontal: Float = 22f,
+    val pageMarginVertical: Float = 16f,
+    /** Пустых строк между абзацами: 0 — плотно, 1 — обычно, 2 — свободно. */
+    val paragraphGap: Int = 1,
+    val firstLineIndent: Boolean = false,
+    val startScreen: StartScreen = StartScreen.Library,
 )
 
 data class ReadingProgress(
@@ -56,6 +64,11 @@ class SettingsStore(private val context: Context) {
             showProgress = p[KEY_SHOW_PROGRESS] ?: true,
             fullscreenClock = p[KEY_FULLSCREEN_CLOCK] ?: false,
             fullscreenProgress = p[KEY_FULLSCREEN_PROGRESS] ?: false,
+            pageMarginHorizontal = p[KEY_MARGIN_H] ?: 22f,
+            pageMarginVertical = p[KEY_MARGIN_V] ?: 16f,
+            paragraphGap = p[KEY_PARAGRAPH_GAP] ?: 1,
+            firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
+            startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
         )
     }
 
@@ -115,6 +128,33 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_FULLSCREEN_PROGRESS] = enabled }
     }
 
+    suspend fun updatePageMarginHorizontal(value: Float) {
+        context.readerDataStore.edit { it[KEY_MARGIN_H] = value.coerceIn(0f, 48f) }
+    }
+
+    suspend fun updatePageMarginVertical(value: Float) {
+        context.readerDataStore.edit { it[KEY_MARGIN_V] = value.coerceIn(0f, 48f) }
+    }
+
+    suspend fun updateParagraphGap(value: Int) {
+        context.readerDataStore.edit { it[KEY_PARAGRAPH_GAP] = value.coerceIn(0, 2) }
+    }
+
+    suspend fun updateFirstLineIndent(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_FIRST_LINE_INDENT] = enabled }
+    }
+
+    suspend fun updateStartScreen(value: StartScreen) {
+        context.readerDataStore.edit { it[KEY_START_SCREEN] = value.name }
+    }
+
+    /** Последняя открытая книга: для запуска сразу в неё. */
+    fun lastBookId(): Flow<String?> = context.readerDataStore.data.map { it[KEY_LAST_BOOK] }
+
+    suspend fun saveLastBookId(bookId: String) {
+        context.readerDataStore.edit { it[KEY_LAST_BOOK] = bookId }
+    }
+
     fun progress(bookId: String): Flow<ReadingProgress?> = context.readerDataStore.data.map { p ->
         p[progressKey(bookId)]?.let { ReadingProgress(bookId, it) }
     }
@@ -137,22 +177,40 @@ class SettingsStore(private val context: Context) {
         p[positionKey(bookId)]?.let(::decodePosition)
     }
 
-    suspend fun savePosition(bookId: String, position: BookPosition) {
-        context.readerDataStore.edit { it[positionKey(bookId)] = encodePosition(position) }
+    suspend fun savePosition(bookId: String, position: BookPosition, percent: Float? = null) {
+        context.readerDataStore.edit {
+            it[positionKey(bookId)] = encodePosition(position)
+            if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
+        }
     }
 
     fun pagePosition(bookId: String): Flow<BookPosition?> = context.readerDataStore.data.map { p ->
         p[pagePositionKey(bookId)]?.let(::decodePosition)
     }
 
-    suspend fun savePagePosition(bookId: String, position: BookPosition) {
-        context.readerDataStore.edit { it[pagePositionKey(bookId)] = encodePosition(position) }
+    suspend fun savePagePosition(bookId: String, position: BookPosition, percent: Float? = null) {
+        context.readerDataStore.edit {
+            it[pagePositionKey(bookId)] = encodePosition(position)
+            if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
+        }
+    }
+
+    /** Доли прочитанного по всем книгам — для полосок прогресса на полке. */
+    fun bookPercents(): Flow<Map<String, Float>> = context.readerDataStore.data.map { prefs ->
+        prefs.asMap().mapNotNull { (key, value) ->
+            if (key.name.startsWith(PERCENT_PREFIX) && value is Float) {
+                key.name.removePrefix(PERCENT_PREFIX) to value
+            } else {
+                null
+            }
+        }.toMap()
     }
 
     private fun progressKey(bookId: String) = intPreferencesKey("progress_$bookId")
     private fun pageKey(bookId: String) = intPreferencesKey("page_$bookId")
     private fun positionKey(bookId: String) = stringPreferencesKey("position_$bookId")
     private fun pagePositionKey(bookId: String) = stringPreferencesKey("page_position_$bookId")
+    private fun percentKey(bookId: String) = floatPreferencesKey("$PERCENT_PREFIX$bookId")
 
     private fun encodePosition(position: BookPosition): String =
         "${position.chapterIndex}:${position.paragraphIndex}:${position.offset}"
@@ -181,6 +239,13 @@ class SettingsStore(private val context: Context) {
         val KEY_SHOW_PROGRESS = booleanPreferencesKey("show_progress")
         val KEY_FULLSCREEN_CLOCK = booleanPreferencesKey("fullscreen_clock")
         val KEY_FULLSCREEN_PROGRESS = booleanPreferencesKey("fullscreen_progress")
+        val KEY_MARGIN_H = floatPreferencesKey("page_margin_h")
+        val KEY_MARGIN_V = floatPreferencesKey("page_margin_v")
+        val KEY_PARAGRAPH_GAP = intPreferencesKey("paragraph_gap")
+        val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
+        val KEY_START_SCREEN = stringPreferencesKey("start_screen")
+        val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
+        const val PERCENT_PREFIX = "percent_"
     }
 }
 

@@ -20,6 +20,7 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
+import com.reader.app.data.StartScreen
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
@@ -97,6 +98,7 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
                 _state.update { it.copy(loading = false, error = "Книга не найдена") }
                 return@launch
             }
+            settingsStore.saveLastBookId(bookId)
             val paragraph = settingsStore.progress(bookId).firstOrNull()?.paragraphIndex ?: 0
             val page = settingsStore.pageProgress(bookId).firstOrNull() ?: 0
             val position = settingsStore.position(bookId).firstOrNull()
@@ -201,12 +203,12 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
 
     // ---------- Прогресс ----------
 
-    fun savePosition(position: BookPosition) {
-        viewModelScope.launch { settingsStore.savePosition(bookId, position) }
+    fun savePosition(position: BookPosition, percent: Float) {
+        viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
     }
 
-    fun savePagePosition(position: BookPosition) {
-        viewModelScope.launch { settingsStore.savePagePosition(bookId, position) }
+    fun savePagePosition(position: BookPosition, percent: Float) {
+        viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
     }
 
     // ---------- Настройки ----------
@@ -265,6 +267,26 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
 
     fun setFullscreenProgress(enabled: Boolean) {
         viewModelScope.launch { settingsStore.updateFullscreenProgress(enabled) }
+    }
+
+    fun setPageMarginHorizontal(value: Float) {
+        viewModelScope.launch { settingsStore.updatePageMarginHorizontal(value) }
+    }
+
+    fun setPageMarginVertical(value: Float) {
+        viewModelScope.launch { settingsStore.updatePageMarginVertical(value) }
+    }
+
+    fun setParagraphGap(value: Int) {
+        viewModelScope.launch { settingsStore.updateParagraphGap(value) }
+    }
+
+    fun setFirstLineIndent(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateFirstLineIndent(enabled) }
+    }
+
+    fun setStartScreen(value: StartScreen) {
+        viewModelScope.launch { settingsStore.updateStartScreen(value) }
     }
 }
 

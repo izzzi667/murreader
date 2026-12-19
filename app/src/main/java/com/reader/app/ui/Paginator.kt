@@ -11,6 +11,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 
 /**
@@ -49,11 +50,11 @@ fun AnnotatedString.withHighlights(ranges: List<IntRange>, background: Color): A
 }
 
 /** Копия строки со стилем ссылки на [ranges] — примечания в тексте. */
-fun AnnotatedString.withLinks(ranges: List<IntRange>, color: Color): AnnotatedString {
+fun AnnotatedString.withLinks(ranges: List<Pair<IntRange, NoteLink>>, color: Color): AnnotatedString {
     if (ranges.isEmpty()) return this
     return buildAnnotatedString {
         append(this@withLinks)
-        for (range in ranges) {
+        for ((range, link) in ranges) {
             val start = range.first.coerceIn(0, length)
             val end = (range.last + 1).coerceIn(start, length)
             if (start < end) {
@@ -62,10 +63,25 @@ fun AnnotatedString.withLinks(ranges: List<IntRange>, color: Color): AnnotatedSt
                     start,
                     end,
                 )
+                // Цель примечания живёт в самой разметке текста: тап по подчёркнутому
+                // маркеру всегда попадёт в то, что нарисовано, без сверки по смещениям.
+                addStringAnnotation(NOTE_ANNOTATION_TAG, encodeNote(link), start, end)
             }
         }
     }
 }
+
+/** Тег StringAnnotation с данными примечания (см. [encodeNote]). */
+const val NOTE_ANNOTATION_TAG = "note"
+
+/** Кодирует примечание в строку аннотации: цель и готовый текст (если уже извлечён). */
+fun encodeNote(link: NoteLink): String = link.target + NOTE_FIELD_SEPARATOR + (link.noteText ?: "")
+
+/** Разбирает [encodeNote]: цель и текст примечания (может быть пустым). */
+fun decodeNote(value: String): Pair<String, String> =
+    value.substringBefore(NOTE_FIELD_SEPARATOR) to value.substringAfter(NOTE_FIELD_SEPARATOR)
+
+private const val NOTE_FIELD_SEPARATOR = "\u0001"
 
 /**
  * Разбивает книгу на страницы по фактической вёрстке текста.
@@ -85,6 +101,8 @@ fun paginateBook(
     height: Int,
     bodyStyle: TextStyle,
     headingSize: TextUnit,
+    indent: String = "",
+    paragraphGap: Int = 1,
     onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
     if (width <= 0 || height <= 0) return emptyList()
@@ -92,7 +110,7 @@ fun paginateBook(
     val pages = mutableListOf<ReaderPage>()
 
     chapters.forEachIndexed { chapterIndex, chapter ->
-        val layout = layoutChapter(chapter)
+        val layout = layoutChapter(chapter, indent, paragraphGap)
         val text = layout.toAnnotatedString(headingSize)
 
         if (text.isNotEmpty()) {

@@ -29,9 +29,6 @@ data class NoteLink(
     val noteText: String? = null,
 ) {
     val range: IntRange get() = start until end
-
-    /** Попадание тапа: край диапазона включён, чтобы легко попасть по мелкому маркеру. */
-    fun contains(offset: Int): Boolean = offset in start..end
 }
 
 /**
