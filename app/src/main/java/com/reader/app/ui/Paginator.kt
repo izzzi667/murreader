@@ -57,7 +57,8 @@ fun ChapterLayout.toAnnotatedString(
         if (end > start) {
             addStyle(
                 SpanStyle(
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = headingSize,
                     color = headingColor,
                 ),
                 start,

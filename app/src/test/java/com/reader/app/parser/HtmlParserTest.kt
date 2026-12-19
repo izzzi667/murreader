@@ -21,4 +21,22 @@ class HtmlParserTest {
         assertEquals(listOf("Привет, мир.", "Второй абзац."), book.chapters.single().paragraphs)
         file.delete()
     }
+
+    @Test
+    fun `marks headings from title classes as subheadings`() {
+        val html = """<html><body>
+            <p>Первый абзац.</p>
+            <div class="title3"><p class="p">За железный занавес</p></div>
+            <p>Второй абзац.</p>
+            <p class="subtitle">Подзаголовок</p>
+            </body></html>"""
+        val file = File.createTempFile("book", ".html")
+        file.writeText(html)
+
+        val chapter = HtmlParser.parse(file).chapters.single()
+
+        assertEquals(listOf("Первый абзац.", "За железный занавес", "Второй абзац.", "Подзаголовок"), chapter.paragraphs)
+        assertEquals(listOf(1, 3), chapter.headingParagraphs)
+        file.delete()
+    }
 }

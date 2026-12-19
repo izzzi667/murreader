@@ -487,14 +487,15 @@ private fun SubheadingText(
         Box(
             Modifier
                 .width(3.dp)
-                .height(18.dp)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(2.dp)),
+                .height(22.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f), RoundedCornerShape(2.dp)),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             text,
-            style = MaterialTheme.typography.titleMedium.copy(fontFamily = fontFamily),
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -530,8 +531,8 @@ private fun ChapterHeading(
             Spacer(Modifier.height(8.dp))
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily),
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = fontFamily),
+                fontWeight = FontWeight.ExtraBold,
             )
         }
         Spacer(Modifier.height(12.dp))

@@ -17,6 +17,11 @@ internal object HtmlTextExtractor {
     )
 
     private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+    private val HEADING_CLASS = Regex("^(title\\d*|subtitle\\d*|heading\\d*)$")
+
+    /** Классы вроде title1..title6/subtitle часто используют вместо h1–h6 в EPUB. */
+    private fun isHeadingClass(element: Element): Boolean =
+        element.classNames().any { HEADING_CLASS.matches(it.lowercase()) }
 
     fun extract(
         element: Element,
@@ -27,7 +32,7 @@ internal object HtmlTextExtractor {
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)? = null,
         headings: MutableList<Int>? = null,
     ): MutableList<String> {
-        walk(element, out, images, resolveImage, links, resolveLink, headings)
+        walk(element, out, images, resolveImage, links, resolveLink, headings, inheritedHeading = false)
         return out
     }
 
@@ -39,6 +44,7 @@ internal object HtmlTextExtractor {
         links: MutableList<NoteLink>,
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)?,
         headings: MutableList<Int>?,
+        inheritedHeading: Boolean,
     ) {
         val tag = element.normalName()
         if (tag == "img" || tag == "image") {
@@ -50,7 +56,9 @@ internal object HtmlTextExtractor {
             val text = element.text().trim().replace(Regex("\\s+"), " ")
             if (text.isNotEmpty()) {
                 val paragraphIndex = out.size
-                if (tag in HEADING_TAGS) headings?.add(paragraphIndex)
+                if (inheritedHeading || tag in HEADING_TAGS || isHeadingClass(element)) {
+                    headings?.add(paragraphIndex)
+                }
                 out += text
                 if (resolveLink != null) {
                     collectLinks(element, text).forEach { (anchor, start, end) ->
@@ -63,10 +71,16 @@ internal object HtmlTextExtractor {
         if (element.children().isEmpty()) {
             // Листовой элемент без вложенных тегов: забираем его собственный текст.
             val text = element.text().trim().replace(Regex("\\s+"), " ")
-            if (text.isNotEmpty()) out += text
+            if (text.isNotEmpty()) {
+                if (inheritedHeading || isHeadingClass(element)) headings?.add(out.size)
+                out += text
+            }
             return
         }
-        element.children().forEach { walk(it, out, images, resolveImage, links, resolveLink, headings) }
+        val childHeading = inheritedHeading || isHeadingClass(element)
+        element.children().forEach {
+            walk(it, out, images, resolveImage, links, resolveLink, headings, childHeading)
+        }
     }
 
     /** Ссылки внутри блока: текст ссылки ищем в уже нормализованном тексте абзаца. */
