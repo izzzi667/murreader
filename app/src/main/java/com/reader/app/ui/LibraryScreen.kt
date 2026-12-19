@@ -67,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -286,9 +288,15 @@ private fun QuotesTab(
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(QuotesSort.Date) }
     var sortMenu by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
     val deletedBookLabel = stringResource(R.string.deleted_book)
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) searchFocus.requestFocus()
+    }
 
     val groups = remember(quotes, byId, query, sort, deletedBookLabel) {
         val needle = query.trim()
@@ -338,31 +346,45 @@ private fun QuotesTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 8.dp, end = 8.dp),
+                .padding(start = if (searchOpen) 16.dp else 0.dp, top = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.quote_search_hint)) },
-                leadingIcon = {
-                    Icon(Icons.Filled.Search, contentDescription = null)
-                },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocus),
+                    placeholder = { Text(stringResource(R.string.quote_search_hint)) },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                query = ""
+                                searchOpen = false
+                            },
+                        ) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.search_clear),
                             )
                         }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
-            )
+                    },
+                    singleLine = true,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { searchOpen = true }) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = stringResource(R.string.search),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             Box {
                 IconButton(onClick = { sortMenu = true }) {
                     Icon(
