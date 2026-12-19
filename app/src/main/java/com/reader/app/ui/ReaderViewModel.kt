@@ -245,8 +245,13 @@ class ReaderViewModel(
                     syncConflict = conflict,
                 )
             }
-            if (parsed.title.isNotBlank() && (parsed.title != book.title || parsed.author != book.author)) {
-                repository.updateBook(book.copy(title = parsed.title, author = parsed.author ?: book.author))
+            val updatedBook = book.copy(
+                title = parsed.title.takeIf { it.isNotBlank() } ?: book.title,
+                author = parsed.author ?: book.author,
+                pageCount = parsed.estimatedPageCount(),
+            )
+            if (updatedBook != book) {
+                repository.updateBook(updatedBook)
             }
         }
     }

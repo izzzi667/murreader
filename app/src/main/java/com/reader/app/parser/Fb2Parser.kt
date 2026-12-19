@@ -37,11 +37,13 @@ object Fb2Parser {
         val chapters = mutableListOf<ParsedBook.Chapter>()
         var chapterTitle: String? = null
         var chapterParagraphs = mutableListOf<String>()
+        val chapterHeadings = mutableListOf<Int>()
 
         val titleBuf = StringBuilder()
         var inTitle = false
         val paraBuf = StringBuilder()
         var inParagraph = false
+        var paragraphIsHeading = false
         var sectionDepth = 0
         var inBody = false
         var coverpageDepth = 0
@@ -74,15 +76,23 @@ object Fb2Parser {
 
         fun flushChapter() {
             if (chapterParagraphs.isNotEmpty() || chapterTitle != null) {
-                chapters += ParsedBook.Chapter(chapterTitle, chapterParagraphs.toList())
+                chapters += ParsedBook.Chapter(
+                    title = chapterTitle,
+                    paragraphs = chapterParagraphs.toList(),
+                    headingParagraphs = chapterHeadings.toList(),
+                )
             }
             chapterTitle = null
             chapterParagraphs = mutableListOf()
+            chapterHeadings.clear()
         }
 
         fun flushParagraph() {
             val text = paraBuf.toString().trim().replace(Regex("\\s+"), " ")
-            if (text.isNotEmpty()) chapterParagraphs += text
+            if (text.isNotEmpty()) {
+                if (paragraphIsHeading) chapterHeadings += chapterParagraphs.size
+                chapterParagraphs += text
+            }
             paraBuf.setLength(0)
         }
 
@@ -129,6 +139,7 @@ object Fb2Parser {
                         }
                         "p", "v", "subtitle", "text-author" -> {
                             inParagraph = true
+                            paragraphIsHeading = parser.name == "subtitle"
                             paraBuf.setLength(0)
                         }
                         "empty-line" -> if (inBody) chapterParagraphs += ""
@@ -204,6 +215,7 @@ object Fb2Parser {
                                 if (chapterParagraphs.isEmpty() && chapterTitle == null) {
                                     chapterTitle = t
                                 } else {
+                                    chapterHeadings += chapterParagraphs.size
                                     chapterParagraphs += t
                                 }
                             }
@@ -211,6 +223,7 @@ object Fb2Parser {
                         "p", "v", "subtitle", "text-author" -> if (inParagraph) {
                             inParagraph = false
                             flushParagraph()
+                            paragraphIsHeading = false
                         }
                         "a" -> if (inAnchor) {
                             val href = anchorHref

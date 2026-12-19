@@ -54,11 +54,18 @@ object EpubParser {
                 val paragraphs = mutableListOf<String>()
                 val images = mutableListOf<ChapterImage>()
                 val noteLinks = mutableListOf<NoteLink>()
-                HtmlTextExtractor.extract(body, paragraphs, images, { img ->
-                    resolveEpubImage(zip, img, chapterDir, mediaTypes)
-                }, noteLinks) { anchor, paragraphIndex, start, end ->
-                    resolveEpubLink(anchor, chapterPath, chapterDir, paragraphIndex, start, end)
-                }
+                val headings = mutableListOf<Int>()
+                HtmlTextExtractor.extract(
+                    element = body,
+                    out = paragraphs,
+                    images = images,
+                    resolveImage = { img -> resolveEpubImage(zip, img, chapterDir, mediaTypes) },
+                    links = noteLinks,
+                    resolveLink = { anchor, paragraphIndex, start, end ->
+                        resolveEpubLink(anchor, chapterPath, chapterDir, paragraphIndex, start, end)
+                    },
+                    headings = headings,
+                )
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
                 val chapterTitle = html.selectFirst("h1, h2, h3")?.text()?.trim()?.ifBlank { null }
@@ -75,10 +82,20 @@ object EpubParser {
                         .filter { it.paragraphIndex >= 0 }
                     noteLinks.clear()
                     noteLinks.addAll(shiftedLinks)
+
+                    val shiftedHeadings = headings.map { it - 1 }.filter { it >= 0 }
+                    headings.clear()
+                    headings.addAll(shiftedHeadings)
                 }
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
-                chapters += ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks)
+                chapters += ParsedBook.Chapter(
+                    title = chapterTitle,
+                    paragraphs = paragraphs,
+                    images = images,
+                    noteLinks = noteLinks,
+                    headingParagraphs = headings.toList(),
+                )
             }
 
             return ParsedBook(

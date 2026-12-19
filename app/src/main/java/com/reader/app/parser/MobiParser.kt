@@ -91,13 +91,22 @@ object MobiParser {
         for (part in parts) {
             val doc = Jsoup.parse(part)
             val body = doc.body() ?: continue
-            val paragraphs = HtmlTextExtractor.extract(body)
+            val headings = mutableListOf<Int>()
+            val paragraphs = HtmlTextExtractor.extract(body, headings = headings)
             if (paragraphs.isEmpty()) continue
 
             val heading = doc.selectFirst("h1, h2, h3")?.text()?.trim()?.ifBlank { null }
-            HtmlTextExtractor.dropDuplicateHeading(paragraphs, heading)
+            if (HtmlTextExtractor.dropDuplicateHeading(paragraphs, heading)) {
+                val shifted = headings.map { it - 1 }.filter { it >= 0 }
+                headings.clear()
+                headings.addAll(shifted)
+            }
             if (paragraphs.isEmpty() && heading == null) continue
-            chapters += ParsedBook.Chapter(heading, paragraphs)
+            chapters += ParsedBook.Chapter(
+                title = heading,
+                paragraphs = paragraphs,
+                headingParagraphs = headings.toList(),
+            )
         }
 
         return ParsedBook(

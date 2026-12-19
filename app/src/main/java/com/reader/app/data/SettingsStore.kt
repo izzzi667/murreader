@@ -19,6 +19,7 @@ enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
 enum class LibraryViewMode { List, Grid, Shelf }
 enum class LibrarySort { Added, Title, Author }
+enum class ProgressDisplay { Percent, Pages }
 
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
@@ -56,6 +57,8 @@ data class ReaderSettings(
     val librarySort: LibrarySort = LibrarySort.Added,
     /** Проигрывать анимацию раскрытия книги при открытии. */
     val libraryOpenAnimation: Boolean = true,
+    /** Показывать прогресс процентом или страницами (прочитано/всего). */
+    val progressDisplay: ProgressDisplay = ProgressDisplay.Percent,
     /** Яркость экрана в читалке (0.05..1) или -1 — системная. */
     val screenBrightness: Float = -1f,
     /** Не гасить экран, пока открыта читалка. */
@@ -98,6 +101,7 @@ class SettingsStore(private val context: Context) {
             libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
             librarySort = p[KEY_LIBRARY_SORT].toEnum(LibrarySort.Added),
             libraryOpenAnimation = p[KEY_LIBRARY_OPEN_ANIMATION] ?: true,
+            progressDisplay = p[KEY_PROGRESS_DISPLAY].toEnum(ProgressDisplay.Percent),
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
@@ -197,6 +201,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateLibraryOpenAnimation(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_LIBRARY_OPEN_ANIMATION] = enabled }
+    }
+
+    suspend fun updateProgressDisplay(value: ProgressDisplay) {
+        context.readerDataStore.edit { it[KEY_PROGRESS_DISPLAY] = value.name }
     }
 
     suspend fun updateScreenBrightness(value: Float) {
@@ -356,6 +364,7 @@ class SettingsStore(private val context: Context) {
         val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
         val KEY_LIBRARY_OPEN_ANIMATION = booleanPreferencesKey("library_open_animation")
+        val KEY_PROGRESS_DISPLAY = stringPreferencesKey("progress_display")
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")

@@ -8,8 +8,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-// Версия 4: в заголовок-заглушку больше не попадает имя файла `<uuid>_<имя>`.
-private const val TEXT_CACHE_VERSION = 4
+// Версия 5: в главах сохраняются индексы абзацев-подзаголовков.
+private const val TEXT_CACHE_VERSION = 5
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
@@ -59,7 +59,8 @@ class BookTextCache(private val dir: File) {
                         noteText = input.readNullableString(),
                     )
                 }
-                ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks)
+                val headingParagraphs = List(input.readInt()) { input.readInt() }
+                ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks, headingParagraphs)
             }
             ParsedBook(title, author, chapters)
         }.also { file.setLastModified(System.currentTimeMillis()) }
@@ -96,6 +97,8 @@ class BookTextCache(private val dir: File) {
                         out.writeString(link.target)
                         out.writeNullableString(link.noteText)
                     }
+                    out.writeInt(chapter.headingParagraphs.size)
+                    chapter.headingParagraphs.forEach { out.writeInt(it) }
                 }
             }
             prune(bookId)

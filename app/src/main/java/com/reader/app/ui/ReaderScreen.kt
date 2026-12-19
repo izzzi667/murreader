@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -37,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material3.Button
@@ -101,6 +105,7 @@ import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
+import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
@@ -124,7 +129,7 @@ import kotlin.math.roundToInt
 
 // ---------- Элементы режима прокрутки ----------
 
-private enum class ItemKind { Heading, Paragraph, Spacer, Image }
+private enum class ItemKind { Heading, Subheading, Paragraph, Spacer, Image }
 
 private data class ReaderItem(
     val text: String,
@@ -158,12 +163,19 @@ private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
         }
 
         addImages(0)
+        val headingSet = chapter.headingParagraphs.toSet()
         chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             val links = chapter.noteLinks.filter { it.paragraphIndex == paragraphIndex }
             items += if (paragraph.isBlank()) {
                 ReaderItem("", ItemKind.Spacer, chapterIndex, paragraphIndex, noteLinks = links)
             } else {
-                ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex, paragraphIndex, noteLinks = links)
+                ReaderItem(
+                    paragraph,
+                    if (paragraphIndex in headingSet) ItemKind.Subheading else ItemKind.Paragraph,
+                    chapterIndex,
+                    paragraphIndex,
+                    noteLinks = links,
+                )
             }
             addImages(paragraphIndex + 1)
         }
@@ -218,6 +230,31 @@ private fun previewText(text: String, limit: Int = 140): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ")
         .take(limit)
+
+/** Двухпальцевый щипок меняет размер шрифта после завершения жеста. */
+@Composable
+private fun Modifier.pinchToZoom(onZoom: (Float) -> Unit): Modifier {
+    val callback = rememberUpdatedState(onZoom)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var zoom = 1f
+            do {
+                val event = awaitPointerEvent()
+                if (event.changes.count { it.pressed } >= 2) {
+                    val factor = event.calculateZoom()
+                    if (factor != 1f) {
+                        zoom *= factor
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+            if (zoom != 1f && zoom.isFinite() && zoom > 0f) {
+                callback.value(zoom)
+            }
+        }
+    }
+}
 
 /** Отдаёт выделенный текст в системное меню «Поделиться». */
 internal fun shareText(context: Context, text: String) {
@@ -381,10 +418,19 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             val assets = remember(book, file) {
                 if (book != null && file != null) ReaderAssets(book.id, file, book.format) else null
             }
-            if (settings.mode == ReadingMode.Pages) {
-                PagedReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
-            } else {
-                ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pinchToZoom { factor ->
+                        val newSize = (settings.fontSizeSp * factor).coerceIn(10f, 40f)
+                        viewModel.setFontSize(newSize)
+                    },
+            ) {
+                if (settings.mode == ReadingMode.Pages) {
+                    PagedReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+                } else {
+                    ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+                }
             }
 
             state.syncConflict?.let { conflict ->
@@ -423,6 +469,33 @@ private fun ErrorView(message: String, onBack: () -> Unit) {
         Text(message, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(16.dp))
         Button(onClick = onBack) { Text("Назад") }
+    }
+}
+
+@Composable
+private fun SubheadingText(
+    text: String,
+    fontFamily: FontFamily,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(18.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(2.dp)),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = fontFamily),
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -600,7 +673,12 @@ private fun ScrolledReader(
     BackHandler(onBack = ::saveAndBack)
 
     val fraction = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
-    val percentText = formatPercent(fraction)
+    val totalPages = remember(parsed) { parsed.estimatedPageCount() }
+    val percentText = if (settings.progressDisplay == ProgressDisplay.Pages) {
+        progressPagesLabel(fraction, totalPages)
+    } else {
+        formatPercent(fraction)
+    }
     val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
         chapter.title ?: stringResource(R.string.chapter_number, index + 1)
     }
@@ -766,6 +844,12 @@ private fun ScrolledReader(
                             ItemKind.Heading -> ChapterHeading(
                                 chapterIndex = item.chapterIndex,
                                 title = item.text,
+                                fontFamily = settings.font.family,
+                                modifier = bookmarkModifier,
+                            )
+
+                            ItemKind.Subheading -> SubheadingText(
+                                text = item.text,
                                 fontFamily = settings.font.family,
                                 modifier = bookmarkModifier,
                             )
@@ -1266,7 +1350,11 @@ private fun PagedReader(
     BackHandler(onBack = ::saveAndBack)
 
     val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
-    val percentText = formatPercent(percent)
+    val percentText = if (settings.progressDisplay == ProgressDisplay.Pages && pages.isNotEmpty()) {
+        "${pagerState.currentPage + 1} / ${pages.size}"
+    } else {
+        formatPercent(percent)
+    }
     val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
         chapter.title ?: stringResource(R.string.chapter_number, index + 1)
     }

@@ -51,6 +51,20 @@ fun ChapterLayout.toAnnotatedString(
             titleLength,
         )
     }
+    headingRanges.forEach { range ->
+        val start = range.first.coerceIn(0, length)
+        val end = (range.last + 1).coerceIn(start, length)
+        if (end > start) {
+            addStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.SemiBold,
+                    color = headingColor,
+                ),
+                start,
+                end,
+            )
+        }
+    }
 }
 
 /** Копия строки с фоном под каждым из [ranges] — подсветка поиска. */

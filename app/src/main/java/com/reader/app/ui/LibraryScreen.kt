@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -141,6 +142,7 @@ import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
+import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import kotlinx.coroutines.Dispatchers
@@ -203,6 +205,18 @@ private fun packShelfRows(books: List<Book>, available: Dp, gap: Dp): List<List<
     return rows
 }
 
+private fun progressTextFor(
+    progress: Float?,
+    pageCount: Int,
+    display: ProgressDisplay,
+): String? = progress?.takeIf { it > 0f }?.let { value ->
+    if (display == ProgressDisplay.Pages) {
+        progressPagesLabel(value, pageCount)
+    } else {
+        formatPercent(value)
+    }
+}
+
 private fun sortBooks(books: List<Book>, sort: LibrarySort): List<Book> = when (sort) {
     LibrarySort.Added -> books.sortedByDescending { it.addedAt }
     LibrarySort.Title -> books.sortedWith { a, b ->
@@ -261,6 +275,8 @@ fun LibraryScreen(
     var actionBook by remember { mutableStateOf<Book?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var bookFilter by rememberSaveable { mutableStateOf(BooksFilter.All) }
+    var bookSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var bookQuery by rememberSaveable { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val quoteCount = state.quotes.values.sumOf { it.size }
@@ -310,6 +326,20 @@ fun LibraryScreen(
                         )
                     },
                     actions = {
+                        if (tab == 0) {
+                            IconButton(
+                                onClick = {
+                                    bookSearchOpen = !bookSearchOpen
+                                    if (!bookSearchOpen) bookQuery = ""
+                                },
+                            ) {
+                                Icon(
+                                    if (bookSearchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.search),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(
                                 Icons.Filled.Settings,
@@ -319,6 +349,29 @@ fun LibraryScreen(
                         }
                     },
                 )
+                if (tab == 0 && bookSearchOpen) {
+                    OutlinedTextField(
+                        value = bookQuery,
+                        onValueChange = { bookQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        placeholder = { Text(stringResource(R.string.library_search_hint)) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (bookQuery.isNotEmpty()) {
+                                IconButton(onClick = { bookQuery = "" }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.search_clear),
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                }
             }
         },
         bottomBar = {
@@ -441,6 +494,8 @@ fun LibraryScreen(
                     viewModel = viewModel,
                     filter = bookFilter,
                     bookmarkCounts = bookmarkCounts,
+                    progressDisplay = settings.progressDisplay,
+                    searchQuery = bookQuery,
                     onFilterChange = { bookFilter = it },
                     onSortChange = viewModel::setLibrarySort,
                     onOpenBook = { book -> openBookAnimated(book) },
@@ -619,6 +674,8 @@ private fun BooksTab(
     viewModel: LibraryViewModel,
     filter: BooksFilter,
     bookmarkCounts: Map<String, Int>,
+    progressDisplay: ProgressDisplay,
+    searchQuery: String,
     onFilterChange: (BooksFilter) -> Unit,
     onSortChange: (LibrarySort) -> Unit,
     onOpenBook: (Book) -> Unit,
@@ -632,19 +689,30 @@ private fun BooksTab(
         }.sortedByDescending { state.progress[it.id] ?: 0f }
     }
     val sortedBooks = remember(state.books, sort) { sortBooks(state.books, sort) }
-    val visibleBooks = remember(sortedBooks, state.progress, filter) {
-        when (filter) {
-            BooksFilter.All -> sortedBooks
-            BooksFilter.Reading -> sortedBooks.filter { (state.progress[it.id] ?: 0f) > READING_MIN &&
-                (state.progress[it.id] ?: 0f) < READ_MIN }
-
-            BooksFilter.Read -> sortedBooks.filter { (state.progress[it.id] ?: 0f) >= READ_MIN }
-            BooksFilter.Unread -> sortedBooks.filter { (state.progress[it.id] ?: 0f) <= READING_MIN }
+    val searchedBooks = remember(sortedBooks, searchQuery) {
+        val needle = searchQuery.trim()
+        if (needle.isEmpty()) {
+            sortedBooks
+        } else {
+            sortedBooks.filter { book ->
+                book.title.contains(needle, ignoreCase = true) ||
+                    book.author.orEmpty().contains(needle, ignoreCase = true)
+            }
         }
     }
-    // Лента «Продолжить чтение» нужна только в общем разделе, чтобы не дублировать
-    // список при выбранном подразделе «Читаю».
-    val continueBooks = if (filter == BooksFilter.All) inProgress else emptyList()
+    val visibleBooks = remember(searchedBooks, state.progress, filter) {
+        when (filter) {
+            BooksFilter.All -> searchedBooks
+            BooksFilter.Reading -> searchedBooks.filter { (state.progress[it.id] ?: 0f) > READING_MIN &&
+                (state.progress[it.id] ?: 0f) < READ_MIN }
+
+            BooksFilter.Read -> searchedBooks.filter { (state.progress[it.id] ?: 0f) >= READ_MIN }
+            BooksFilter.Unread -> searchedBooks.filter { (state.progress[it.id] ?: 0f) <= READING_MIN }
+        }
+    }
+    val searching = searchQuery.isNotBlank()
+    // Лента «Продолжить чтение» нужна только в общем разделе без поиска.
+    val continueBooks = if (filter == BooksFilter.All && !searching) inProgress else emptyList()
 
     when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -657,11 +725,14 @@ private fun BooksTab(
 
         else -> Column(Modifier.fillMaxSize()) {
             BooksFilterTabs(filter, onFilterChange)
-            val sectionTitle = if (continueBooks.isNotEmpty()) {
-                stringResource(R.string.continue_reading)
-            } else {
-                stringResource(filter.titleRes())
+            val sectionTitle = when {
+                searching -> stringResource(R.string.library_search_results)
+                continueBooks.isNotEmpty() -> stringResource(R.string.continue_reading)
+                else -> stringResource(filter.titleRes())
             }
+            val emptyText = stringResource(
+                if (searching) R.string.search_nothing_found else R.string.library_filter_empty,
+            )
             Box(Modifier.weight(1f)) {
                 when (viewMode) {
                     LibraryViewMode.List -> LazyColumn(
@@ -682,6 +753,8 @@ private fun BooksTab(
                                 ContinueReadingSection(
                                     books = continueBooks,
                                     progress = state.progress,
+                                    bookPages = state.bookPages,
+                                    progressDisplay = progressDisplay,
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
                                     onBookMenu = onBookMenu,
@@ -689,13 +762,18 @@ private fun BooksTab(
                             }
                         }
                         if (visibleBooks.isEmpty()) {
-                            item(key = "empty") { EmptyBooksSection() }
+                            item(key = "empty") { EmptyBooksSection(emptyText) }
                         } else {
                             items(visibleBooks, key = { it.id }) { book ->
                                 BookRow(
                                     book = book,
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
+                                    progressText = progressTextFor(
+                                        state.progress[book.id],
+                                        state.bookPages[book.id] ?: book.approximatePageCount(),
+                                        progressDisplay,
+                                    ),
                                     onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
                                 )
@@ -723,6 +801,8 @@ private fun BooksTab(
                                 ContinueReadingSection(
                                     books = continueBooks,
                                     progress = state.progress,
+                                    bookPages = state.bookPages,
+                                    progressDisplay = progressDisplay,
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
                                     onBookMenu = onBookMenu,
@@ -731,7 +811,7 @@ private fun BooksTab(
                         }
                         if (visibleBooks.isEmpty()) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                EmptyBooksSection()
+                                EmptyBooksSection(emptyText)
                             }
                         } else {
                             items(visibleBooks, key = { it.id }) { book ->
@@ -739,6 +819,11 @@ private fun BooksTab(
                                     book = book,
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
+                                    progressText = progressTextFor(
+                                        state.progress[book.id],
+                                        state.bookPages[book.id] ?: book.approximatePageCount(),
+                                        progressDisplay,
+                                    ),
                                     onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
                                 )
@@ -750,8 +835,11 @@ private fun BooksTab(
                         books = visibleBooks,
                         inProgress = continueBooks,
                         progress = state.progress,
+                        bookPages = state.bookPages,
+                        progressDisplay = progressDisplay,
                         coverFile = viewModel::coverFile,
                         sectionTitle = sectionTitle,
+                        emptyText = emptyText,
                         bookmarkCounts = bookmarkCounts,
                         sort = sort,
                         onSortChange = onSortChange,
@@ -815,7 +903,7 @@ private fun BooksFilterTabs(
 }
 
 @Composable
-private fun EmptyBooksSection() {
+private fun EmptyBooksSection(text: String) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -823,7 +911,7 @@ private fun EmptyBooksSection() {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            stringResource(R.string.library_filter_empty),
+            text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -936,16 +1024,24 @@ private fun LibraryViewMode.labelRes(): Int = when (this) {
 private fun ContinueReadingSection(
     books: List<Book>,
     progress: Map<String, Float>,
+    bookPages: Map<String, Int>,
+    progressDisplay: ProgressDisplay,
     coverFile: (Book) -> File?,
     onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(books, key = { it.id }) { book ->
+            val bookProgress = progress[book.id] ?: 0f
             ContinueBookCard(
                 book = book,
                 coverFile = coverFile(book),
-                progress = progress[book.id] ?: 0f,
+                progress = bookProgress,
+                progressText = progressTextFor(
+                    bookProgress,
+                    bookPages[book.id] ?: book.approximatePageCount(),
+                    progressDisplay,
+                ).orEmpty(),
                 onClick = { onOpenBook(book) },
                 onLongPress = { onBookMenu(book) },
             )
@@ -959,6 +1055,7 @@ private fun ContinueBookCard(
     book: Book,
     coverFile: File?,
     progress: Float,
+    progressText: String,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -1012,7 +1109,7 @@ private fun ContinueBookCard(
                             .height(4.dp),
                     )
                     Text(
-                        " ${formatPercent(progress)}",
+                        " $progressText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1028,6 +1125,7 @@ private fun GridBookCard(
     book: Book,
     coverFile: File?,
     progress: Float?,
+    progressText: String?,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -1081,7 +1179,7 @@ private fun GridBookCard(
             Text(
                 buildString {
                     append(book.format.name)
-                    progress?.takeIf { it > 0f }?.let { append(" · ${formatPercent(it)}") }
+                    progressText?.let { append(" · $it") }
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
@@ -1109,8 +1207,11 @@ private fun ShelfBooks(
     books: List<Book>,
     inProgress: List<Book>,
     progress: Map<String, Float>,
+    bookPages: Map<String, Int>,
+    progressDisplay: ProgressDisplay,
     coverFile: (Book) -> File?,
     sectionTitle: String,
+    emptyText: String,
     bookmarkCounts: Map<String, Int>,
     sort: LibrarySort,
     onSortChange: (LibrarySort) -> Unit,
@@ -1144,6 +1245,8 @@ private fun ShelfBooks(
                     ContinueReadingSection(
                         books = inProgress,
                         progress = progress,
+                        bookPages = bookPages,
+                        progressDisplay = progressDisplay,
                         coverFile = coverFile,
                         onOpenBook = onOpenBook,
                         onBookMenu = onBookMenu,
@@ -1151,7 +1254,7 @@ private fun ShelfBooks(
                 }
             }
             if (books.isEmpty()) {
-                item(key = "empty") { EmptyBooksSection() }
+                item(key = "empty") { EmptyBooksSection(emptyText) }
             } else {
                 itemsIndexed(
                     rows,
@@ -1230,7 +1333,7 @@ private fun BookSpine(
     val neededHeight = textWidth + 76.dp
     val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(460.dp)
     val base = SpinePalette[hash % SpinePalette.size]
-    val textColor = Color(0xFFFFF0D2)
+    val textColor = Color(0xFFFFE7B5)
     val ribbonHeight = if (bookmarkCount > 0) 22.dp else 0.dp
     val spineShape = RoundedCornerShape(
         topStart = 6.dp,
@@ -1298,21 +1401,46 @@ private fun BookSpine(
                 .align(Alignment.BottomCenter)
                 .width(width)
                 .height(height)
-                .shadow(3.dp, spineShape)
+                .shadow(4.dp, spineShape)
                 .clip(spineShape)
                 .clipToBounds()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(
-                            lerp(base, Color.Black, 0.42f),
-                            lerp(base, Color.White, 0.16f),
-                            base,
-                            lerp(base, Color.Black, 0.32f),
-                        ),
+                        0f to lerp(base, Color.Black, 0.48f),
+                        0.14f to lerp(base, Color.Black, 0.18f),
+                        0.34f to lerp(base, Color.White, 0.22f),
+                        0.68f to base,
+                        1f to lerp(base, Color.Black, 0.45f),
                     ),
                 )
+                .border(0.8.dp, Color.Black.copy(alpha = 0.18f), spineShape)
                 .combinedClickable(onClick = onClick, onLongClick = onMenu),
         ) {
+            // Тонкая полотняная фактура обложки.
+            Canvas(Modifier.fillMaxSize()) {
+                val verticalStep = 2.4f * this.density
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(
+                        Color.White.copy(alpha = 0.026f),
+                        Offset(x, 0f),
+                        Offset(x, size.height),
+                        strokeWidth = 1f,
+                    )
+                    x += verticalStep
+                }
+                val horizontalStep = 5.2f * this.density
+                var y = 0f
+                while (y < size.height) {
+                    drawLine(
+                        Color.Black.copy(alpha = 0.018f),
+                        Offset(0f, y),
+                        Offset(size.width, y),
+                        strokeWidth = 1f,
+                    )
+                    y += horizontalStep
+                }
+            }
             // Объёмная светотень по высоте корешка.
             Box(
                 Modifier
@@ -1320,9 +1448,9 @@ private fun BookSpine(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.07f),
+                                Color.White.copy(alpha = 0.08f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.12f),
+                                Color.Black.copy(alpha = 0.14f),
                             ),
                         ),
                     ),
@@ -1350,6 +1478,30 @@ private fun BookSpine(
                     .fillMaxWidth()
                     .height(1.dp)
                     .background(Color.Black.copy(alpha = 0.28f)),
+            )
+            // Каптал снизу (полоска ткани у нижнего края корешка).
+            Canvas(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(4.dp),
+            ) {
+                val segment = size.width / 4f
+                for (index in 0 until 4) {
+                    drawRect(
+                        if (index % 2 == 0) Color(0xFFDCC49C) else lerp(base, Color.Black, 0.38f),
+                        topLeft = Offset(index * segment, 0f),
+                        size = Size(segment, size.height),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.Black.copy(alpha = 0.24f)),
             )
             // Бинты и золотые линии сверху и снизу.
             listOf(13.dp, 20.dp).forEach { offset ->
@@ -1394,7 +1546,15 @@ private fun BookSpine(
                     .padding(top = 30.dp)
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color(0xFFD8B16A).copy(alpha = 0.55f)),
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.65f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 33.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.32f)),
             )
             Box(
                 Modifier
@@ -1402,7 +1562,15 @@ private fun BookSpine(
                     .padding(bottom = 30.dp)
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color(0xFFD8B16A).copy(alpha = 0.55f)),
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.65f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 33.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.32f)),
             )
             Text(
                 text = title,
@@ -1537,6 +1705,7 @@ private fun BookRow(
     book: Book,
     coverFile: File?,
     progress: Float?,
+    progressText: String?,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -1589,7 +1758,7 @@ private fun BookRow(
                                 .height(4.dp),
                         )
                         Text(
-                            " ${formatPercent(value)}",
+                            " ${progressText.orEmpty()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

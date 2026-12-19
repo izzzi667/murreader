@@ -55,6 +55,18 @@ internal fun formatPercent(fraction: Float): String {
     return if (value > 0f && value < 1f) "<1%" else "${value.toInt()}%"
 }
 
+/** Прогресс в страницах: «прочитано / всего» по оценке объёма книги. */
+internal fun progressPagesLabel(fraction: Float, totalPages: Int): String {
+    val total = totalPages.coerceAtLeast(1)
+    val value = fraction.coerceIn(0f, 1f)
+    val read = when {
+        value <= 0f -> 0
+        value >= 1f -> total
+        else -> kotlin.math.ceil(value * total).toInt().coerceIn(1, total)
+    }
+    return "$read / $total"
+}
+
 /** Верхняя строка: книга, переход в библиотеку и общие настройки. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

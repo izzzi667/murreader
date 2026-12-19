@@ -48,6 +48,9 @@
     <string name="settings_tab_backup">Копия</string>
     <string name="settings_tab_about">О программе</string>
     <string name="screen_brightness">Яркость экрана</string>
+    <string name="progress_display">Прогресс показывать</string>
+    <string name="progress_display_percent">Процентом</string>
+    <string name="progress_display_pages">Страницами</string>
     <string name="keep_screen_on">Не гасить экран во время чтения</string>
     <string name="settings_library">Библиотека</string>
     <string name="library_open_animation">Анимация открытия книги</string>
@@ -89,6 +92,8 @@
     <string name="library_tab_quotes">Цитаты · %1$d</string>
     <string name="library_tab_bookmarks">Закладки · %1$d</string>
     <string name="library_all_books">Все книги</string>
+    <string name="library_search_hint">Поиск по названию или автору</string>
+    <string name="library_search_results">Результаты поиска</string>
     <string name="continue_reading">Продолжить чтение</string>
     <string name="library_view_list">Список</string>
     <string name="library_view_grid">Обложки</string>

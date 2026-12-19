@@ -12,6 +12,8 @@ class ChapterLayout(
     val text: String,
     val titleLength: Int,
     val paragraphStarts: IntArray,
+    /** Диапазоны абзацев-подзаголовков (h1–h6, subtitle) в [text]. */
+    val headingRanges: List<IntRange> = emptyList(),
 ) {
     /** Номер абзаца, в который попадает смещение [offset] (для позиции по выделению). */
     fun paragraphAt(offset: Int): Int {
@@ -38,6 +40,8 @@ fun layoutChapter(
 ): ChapterLayout {
     val builder = StringBuilder()
     val starts = IntArray(chapter.paragraphs.size)
+    val headingRanges = mutableListOf<IntRange>()
+    val headingSet = chapter.headingParagraphs.toSet()
     var titleLength = 0
 
     chapter.title?.let { title ->
@@ -51,11 +55,15 @@ fun layoutChapter(
         if (paragraph.isBlank()) {
             builder.append("\n")
         } else {
+            val start = builder.length
             builder.append(paragraph)
+            if (index in headingSet) {
+                headingRanges += start until start + paragraph.length
+            }
             if (index != chapter.paragraphs.lastIndex) builder.append(separator)
         }
     }
-    return ChapterLayout(builder.toString(), titleLength, starts)
+    return ChapterLayout(builder.toString(), titleLength, starts, headingRanges)
 }
 
 fun layoutBook(

@@ -34,7 +34,13 @@ data class Book(
     val addedAt: Long = 0L,
     /** Имя файла обложки в files/covers, если она уже извлечена. */
     val coverFileName: String? = null,
+    /** Оценка числа страниц, сохраняется после первого разбора книги. */
+    val pageCount: Int = 0,
 ) {
+    /** Запасная оценка страниц по размеру файла, пока книга не разобрана. */
+    fun approximatePageCount(): Int =
+        ((sizeBytes.coerceAtLeast(1L) / 3000L).toInt()).coerceIn(1, 2000)
+
     /** Исходное имя файла книги без префикса `<uuid>_`, под которым он лежит в files/books. */
     val sourceFileName: String
         get() = sourceFileNameOf(fileName)

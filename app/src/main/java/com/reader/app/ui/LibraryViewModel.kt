@@ -15,6 +15,7 @@ import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
+import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.CoverExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ data class LibraryUiState(
     val books: List<Book> = emptyList(),
     /** Доля прочитанного по книгам для полосок на полке. */
     val progress: Map<String, Float> = emptyMap(),
+    /** Оценка числа страниц книг для отображения «прочитано / всего». */
+    val bookPages: Map<String, Int> = emptyMap(),
     /** Цитаты всех книг: живут и после удаления книги из библиотеки. */
     val quotes: Map<String, List<Quote>> = emptyMap(),
     /** Закладки всех книг. */
@@ -87,7 +90,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val books = repository.listBooks().sortedByDescending { it.addedAt }
             _state.update { it.copy(books = books, loading = false) }
             ensureCovers(books)
+            ensurePageCounts(books)
         }
+    }
+
+    /** Считает или достаёт из кэша текста оценку числа страниц для книг. */
+    private suspend fun ensurePageCounts(books: List<Book>) {
+        val known = _state.value.bookPages
+        val missing = books.filter { book ->
+            if (book.pageCount > 0) known[book.id] != book.pageCount else known[book.id] == null
+        }
+        if (missing.isEmpty()) return
+        val computed = withContext(Dispatchers.IO) {
+            missing.associate { book ->
+                val pages = if (book.pageCount > 0) {
+                    book.pageCount
+                } else {
+                    val file = repository.booksFile(book)
+                    val fingerprint = textCacheFingerprint(
+                        book.id,
+                        file.length(),
+                        file.lastModified(),
+                    )
+                    textCache.read(book.id, fingerprint)?.estimatedPageCount()
+                        ?: book.approximatePageCount()
+                }
+                book.id to pages
+            }
+        }
+        _state.update { it.copy(bookPages = it.bookPages + computed) }
     }
 
     /** Достаёт обложки для книг, у которых их ещё нет (например, добавленных раньше). */

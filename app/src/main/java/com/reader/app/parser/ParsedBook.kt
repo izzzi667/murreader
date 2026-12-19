@@ -12,7 +12,22 @@ data class ParsedBook(
         val images: List<ChapterImage> = emptyList(),
         /** Ссылки на примечания внутри абзацев. */
         val noteLinks: List<NoteLink> = emptyList(),
+        /** Индексы абзацев-подзаголовков (h1–h6, subtitle FB2). */
+        val headingParagraphs: List<Int> = emptyList(),
     )
+
+    /** Оценка числа страниц для отображения прогресса «страница/всего». */
+    fun estimatedPageCount(): Int {
+        val chars = chapters.sumOf { chapter ->
+            (chapter.title?.length ?: 0) + chapter.paragraphs.sumOf { it.length }
+        }
+        return ((chars + CHARS_PER_PAGE - 1) / CHARS_PER_PAGE).coerceAtLeast(1)
+    }
+
+    companion object {
+        /** Условный объём одной страницы для стабильного счётчика страниц. */
+        const val CHARS_PER_PAGE = 1800
+    }
 }
 
 /**

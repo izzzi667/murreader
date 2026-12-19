@@ -68,6 +68,7 @@ import com.reader.app.data.AccentColor
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
+import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
@@ -120,6 +121,9 @@ interface SettingsActions {
     }
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
+    }
+    fun setProgressDisplay(value: ProgressDisplay) {
+        settingsScope.launch { settingsStore.updateProgressDisplay(value) }
     }
 
     suspend fun exportBackup(uri: Uri): String
@@ -542,6 +546,26 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.keep_screen_on), Modifier.weight(1f))
         Switch(checked = settings.keepScreenOn, onCheckedChange = actions::setKeepScreenOn)
+    }
+    Text(stringResource(R.string.progress_display), style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ProgressDisplay.entries.forEach { display ->
+            FilterChip(
+                selected = settings.progressDisplay == display,
+                onClick = { actions.setProgressDisplay(display) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (display == ProgressDisplay.Percent) {
+                                R.string.progress_display_percent
+                            } else {
+                                R.string.progress_display_pages
+                            },
+                        ),
+                    )
+                },
+            )
+        }
     }
     Text(
         stringResource(R.string.fullscreen_elements),

@@ -16,6 +16,8 @@ internal object HtmlTextExtractor {
         "li", "blockquote", "pre", "td", "th", "dd", "dt", "figcaption",
     )
 
+    private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
+
     fun extract(
         element: Element,
         out: MutableList<String> = mutableListOf(),
@@ -23,8 +25,9 @@ internal object HtmlTextExtractor {
         resolveImage: ((Element) -> ChapterImage?)? = null,
         links: MutableList<NoteLink> = mutableListOf(),
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)? = null,
+        headings: MutableList<Int>? = null,
     ): MutableList<String> {
-        walk(element, out, images, resolveImage, links, resolveLink)
+        walk(element, out, images, resolveImage, links, resolveLink, headings)
         return out
     }
 
@@ -35,6 +38,7 @@ internal object HtmlTextExtractor {
         resolveImage: ((Element) -> ChapterImage?)?,
         links: MutableList<NoteLink>,
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)?,
+        headings: MutableList<Int>?,
     ) {
         val tag = element.normalName()
         if (tag == "img" || tag == "image") {
@@ -46,6 +50,7 @@ internal object HtmlTextExtractor {
             val text = element.text().trim().replace(Regex("\\s+"), " ")
             if (text.isNotEmpty()) {
                 val paragraphIndex = out.size
+                if (tag in HEADING_TAGS) headings?.add(paragraphIndex)
                 out += text
                 if (resolveLink != null) {
                     collectLinks(element, text).forEach { (anchor, start, end) ->
@@ -61,7 +66,7 @@ internal object HtmlTextExtractor {
             if (text.isNotEmpty()) out += text
             return
         }
-        element.children().forEach { walk(it, out, images, resolveImage, links, resolveLink) }
+        element.children().forEach { walk(it, out, images, resolveImage, links, resolveLink, headings) }
     }
 
     /** Ссылки внутри блока: текст ссылки ищем в уже нормализованном тексте абзаца. */
