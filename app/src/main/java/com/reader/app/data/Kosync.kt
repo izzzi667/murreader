@@ -174,8 +174,16 @@ fun kosyncProgressDiffers(
     return !samePosition && !samePercent
 }
 
-/** Серверная версия свежее локальной: по времени записи или, если его нет, по проценту. */
+/**
+ * Серверная версия свежее локальной: по времени записи, а если времени нет
+ * или у локальной позиции оно ещё не сохранено (старые записи до появления
+ * progress_time), — по проценту.
+ */
 fun kosyncRemoteIsNewer(remote: KosyncProgress, localTimeMs: Long, localPercent: Float): Boolean {
     val remoteTimeMs = remote.timestamp?.times(1000L) ?: 0L
-    return if (remoteTimeMs > 0L) remoteTimeMs > localTimeMs else remote.percentage > localPercent
+    return if (remoteTimeMs > 0L && localTimeMs > 0L) {
+        remoteTimeMs > localTimeMs
+    } else {
+        remote.percentage > localPercent
+    }
 }

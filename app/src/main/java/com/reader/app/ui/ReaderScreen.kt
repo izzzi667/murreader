@@ -496,10 +496,11 @@ private fun ScrolledReader(
         snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { index ->
             val item = items.getOrNull(index) ?: return@collectLatest
             val position = BookPosition(item.chapterIndex, item.paragraphIndex)
+            val percent = (index + 1).toFloat() / items.size
             anchor = position
-            viewModel.trackPosition(position)
+            viewModel.trackPosition(position, percent)
             delay(700)
-            viewModel.savePosition(position, (index + 1).toFloat() / items.size)
+            viewModel.savePosition(position, percent)
         }
     }
 
@@ -1120,7 +1121,10 @@ private fun PagedReader(
         snapshotFlow { pagerState.currentPage }.collectLatest { page ->
             pages.getOrNull(page)?.let { p ->
                 val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
-                viewModel.trackPosition(BookPosition(p.chapterIndex, paragraph, p.chapterOffset))
+                viewModel.trackPosition(
+                    BookPosition(p.chapterIndex, paragraph, p.chapterOffset),
+                    (page + 1).toFloat() / pages.size,
+                )
             }
             delay(700)
             saveCurrentPage(page)

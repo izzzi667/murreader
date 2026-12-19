@@ -3,6 +3,8 @@ package com.reader.app.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.reader.app.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,10 +94,16 @@ class KosyncRepository private constructor(private val context: Context) {
     }
 
     /** Проверяет адрес и учётные данные; возвращает имя пользователя с сервера. */
-    suspend fun checkConnection(): String = withContext(Dispatchers.IO) {
-        val current = settings.first()
-        require(current.configured) { "Заполните адрес, логин и пароль" }
-        client.authorize(current.serverUrl, current.username, current.userKey)
+    suspend fun checkConnection(): String = checkConnection(settings.first())
+
+    /** Проверяет переданные настройки, не сохраняя их в DataStore. */
+    suspend fun checkConnection(settings: KosyncSettings): String = withContext(Dispatchers.IO) {
+        val normalized = settings.copy(
+            serverUrl = normalizeServerUrl(settings.serverUrl),
+            username = settings.username.trim(),
+        )
+        require(normalized.configured) { context.getString(R.string.kosync_error_not_configured) }
+        client.authorize(normalized.serverUrl, normalized.username, normalized.userKey)
     }
 
     /** Прогресс книги с сервера; null — синхронизация не настроена или записи нет. */
@@ -140,15 +148,46 @@ class KosyncRepository private constructor(private val context: Context) {
     }
 
     private suspend fun drain(bookId: String) {
+        var attemptItem: PendingPush? = null
+        var attempts = 0
         while (true) {
             val item = synchronized(lock) { pending[bookId] } ?: return
-            val sent = runCatching { push(item, automatic = true) }.isSuccess
-            synchronized(lock) {
-                if (pending[bookId] == item) pending.remove(bookId)
+            if (item !== attemptItem) {
+                attemptItem = item
+                attempts = 0
             }
-            // Ошибку сети не повторяем сразу: следующая позиция запустит отправку заново.
-            if (!sent) return
-            delay(PUSH_INTERVAL_MS)
+            val sent = try {
+                push(item, automatic = true)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (sent) {
+                synchronized(lock) {
+                    if (pending[bookId] == item) pending.remove(bookId)
+                }
+                attemptItem = null
+                attempts = 0
+                delay(PUSH_INTERVAL_MS)
+                continue
+            }
+            // При ошибке оставляем самую свежую позицию и пробуем ещё несколько раз:
+            // если пользователь сразу закроет книгу, последний прогресс не потеряется.
+            val hasNewer = synchronized(lock) { pending[bookId] != item }
+            if (hasNewer) {
+                attemptItem = null
+                continue
+            }
+            attempts++
+            if (attempts >= MAX_PUSH_ATTEMPTS) {
+                synchronized(lock) {
+                    if (pending[bookId] == item) pending.remove(bookId)
+                }
+                return
+            }
+            delay(RETRY_DELAY_MS * attempts)
         }
     }
 
@@ -198,6 +237,8 @@ class KosyncRepository private constructor(private val context: Context) {
     companion object {
         private const val DEVICE_NAME = "MurReader"
         private const val PUSH_INTERVAL_MS = 10_000L
+        private const val RETRY_DELAY_MS = 5_000L
+        private const val MAX_PUSH_ATTEMPTS = 3
 
         @Volatile
         private var shared: KosyncRepository? = null

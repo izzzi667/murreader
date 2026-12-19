@@ -138,22 +138,25 @@ object OpdsParser {
         val type = parser.getAttributeValue(null, "type").orEmpty()
         val title = parser.getAttributeValue(null, "title")
         val url = resolveUrl(baseUrl, href)
+        // В Atom rel может содержать несколько разделённых пробелами значений.
+        val rels = rel.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
 
         if (entry == null) {
-            when (rel) {
-                "next" -> feedLinks.next = url
-                "search" -> feedLinks.search = url
-            }
+            if ("next" in rels) feedLinks.next = url
+            if ("search" in rels) feedLinks.search = url
             return
         }
+        val isAcquisition = rels.any { it == ACQUISITION_REL || it.startsWith("$ACQUISITION_REL/") }
+        val isNavigation = rels.contains("subsection") ||
+            (type.contains("atom+xml", ignoreCase = true) &&
+                rels.none { it in NON_NAVIGATION_RELS })
         when {
-            rel.startsWith(ACQUISITION_REL) ->
+            isAcquisition ->
                 entry.acquisitions += OpdsAcquisition(url, type, title?.takeIf { it.isNotBlank() })
 
-            rel == THUMBNAIL_REL -> entry.thumbnailUrl = url
-            rel == IMAGE_REL -> entry.imageUrl = url
-            rel == "subsection" || (type.contains("atom+xml") && rel !in NON_NAVIGATION_RELS) ->
-                if (entry.navigationUrl == null) entry.navigationUrl = url
+            THUMBNAIL_REL in rels -> entry.thumbnailUrl = url
+            IMAGE_REL in rels -> entry.imageUrl = url
+            isNavigation -> if (entry.navigationUrl == null) entry.navigationUrl = url
         }
     }
 

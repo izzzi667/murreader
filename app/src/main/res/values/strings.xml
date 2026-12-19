@@ -115,6 +115,24 @@
     <string name="opds_search_hint">Поиск по каталогу</string>
     <string name="opds_show_password">Показать пароль</string>
     <string name="opds_hide_password">Скрыть пароль</string>
+    <string name="opds_search_unsupported">Каталог не поддерживает поиск</string>
+    <string name="opds_load_more_failed">Не удалось загрузить ещё: %1$s</string>
+    <string name="opds_download_failed">Не удалось скачать: %1$s</string>
+    <string name="opds_downloaded">Добавлено в библиотеку: %1$s</string>
+    <string name="opds_duplicate">Такая книга уже есть в библиотеке</string>
+    <string name="opds_catalog_saved">Каталог сохранён: %1$s</string>
+    <string name="opds_catalog_save_failed">Не удалось сохранить каталог: %1$s</string>
+    <string name="opds_catalog_deleted">Каталог удалён</string>
+    <string name="opds_catalog_delete_failed">Не удалось удалить каталог: %1$s</string>
+    <string name="opds_error_auth">нужны логин и пароль (HTTP %1$d)</string>
+    <string name="opds_error_not_found">адрес не найден (HTTP 404)</string>
+    <string name="opds_error_http">сервер ответил HTTP %1$d</string>
+    <string name="opds_error_certificate">сертификат сервера не принят: включите «Самоподписанный сертификат» в настройках каталога</string>
+    <string name="opds_error_network">ошибка сети</string>
+    <string name="opds_error_unknown">неизвестная ошибка</string>
+    <string name="opds_error_format_unsupported">Формат не поддерживается</string>
+    <string name="opds_error_url_required">Укажите адрес каталога</string>
+    <string name="opds_error_url_scheme">Поддерживаются только http:// и https://</string>
 
     <!-- Синхронизация KOReader (KOSync) -->
     <string name="kosync">Синхронизация KOReader</string>
@@ -149,6 +167,19 @@
     <string name="kosync_error_not_found">Книга не найдена на сервере</string>
     <string name="kosync_error_server">Ошибка сервера: %1$s</string>
     <string name="kosync_error_network">Не удалось связаться с сервером</string>
+    <string name="kosync_sync_error">Ошибка синхронизации: %1$s</string>
+    <string name="kosync_sync_no_position">Нет позиции для синхронизации</string>
+    <string name="kosync_sync_no_remote_pushed">На сервере прогресса нет: отправлена локальная позиция</string>
+    <string name="kosync_sync_unrecognized_remote">Серверную позицию не удалось распознать: отправлена локальная</string>
+    <string name="kosync_sync_already_equal">Прогресс уже совпадает</string>
+    <string name="kosync_sync_remote_received">Получена позиция с сервера</string>
+    <string name="kosync_sync_local_pushed">Локальная позиция отправлена на сервер</string>
+    <string name="kosync_sync_server_applied">Применена позиция с сервера</string>
+    <string name="kosync_sync_push_failed">Не удалось отправить: %1$s</string>
+    <string name="kosync_sync_error_unauthorized">неверный логин или пароль</string>
+    <string name="kosync_sync_error_not_found">книга не найдена на сервере</string>
+    <string name="kosync_sync_error_network">нет связи с сервером</string>
+    <string name="kosync_sync_error_unknown">ошибка</string>
 
     <!-- Импорт книг -->
     <string name="add_book">Добавить книгу</string>

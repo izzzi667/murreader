@@ -3,6 +3,7 @@ package com.reader.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.reader.app.R
 import com.reader.app.data.OpdsAcquisition
 import com.reader.app.data.OpdsCatalog
 import com.reader.app.data.OpdsClient
@@ -46,6 +47,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(OpdsUiState())
     val state: StateFlow<OpdsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -81,6 +83,8 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
             load(target.url)
         } else {
             loadJob?.cancel()
+            loadMoreJob?.cancel()
+            loadMoreJob = null
             _state.update {
                 it.copy(catalog = null, feed = null, feedUrl = null, error = null, loading = false, loadingMore = false)
             }
@@ -99,33 +103,52 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Поиск по текущему каталогу через его OpenSearch-шаблон. */
     fun search(query: String) {
-        val text = query.trim()
-        if (text.isEmpty()) return
+        val queryText = query.trim()
+        if (queryText.isEmpty()) return
         val current = _state.value
         val catalog = current.catalog ?: return
         val searchUrl = current.feed?.searchUrl
         if (searchUrl == null) {
-            _state.update { it.copy(message = "Каталог не поддерживает поиск") }
+            _state.update { it.copy(message = text(R.string.opds_search_unsupported)) }
             return
         }
         val crumb = OpdsCrumb(current.feed?.title?.ifBlank { null } ?: catalog.name, current.feedUrl ?: catalog.url)
-        _state.update { it.copy(trail = it.trail + crumb) }
-        loadPage(keepFeed = false) { repository.search(catalog, searchUrl, text) }
+        // Крошку истории добавляем только после успешного поиска, а не до него.
+        loadPage(keepFeed = false, crumbOnSuccess = crumb) {
+            repository.search(catalog, searchUrl, queryText)
+        }
     }
 
-    private fun loadPage(keepFeed: Boolean, block: suspend () -> OpdsClient.Page?) {
+    private fun loadPage(
+        keepFeed: Boolean,
+        crumbOnSuccess: OpdsCrumb? = null,
+        block: suspend () -> OpdsClient.Page?,
+    ) {
         loadJob?.cancel()
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         loadJob = viewModelScope.launch {
             _state.update {
-                it.copy(loading = true, error = null, feed = if (keepFeed) it.feed else null)
+                it.copy(
+                    loading = true,
+                    loadingMore = false,
+                    error = null,
+                    feed = if (keepFeed) it.feed else null,
+                )
             }
             try {
                 val page = block()
                 if (page == null) {
-                    _state.update { it.copy(loading = false, error = "Каталог не поддерживает поиск") }
+                    _state.update { it.copy(loading = false, error = text(R.string.opds_search_unsupported)) }
                 } else {
                     _state.update {
-                        it.copy(loading = false, feed = page.feed, feedUrl = page.url, error = null)
+                        it.copy(
+                            loading = false,
+                            feed = page.feed,
+                            feedUrl = page.url,
+                            error = null,
+                            trail = if (crumbOnSuccess != null) it.trail + crumbOnSuccess else it.trail,
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -143,7 +166,8 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         val next = current.feed?.nextUrl ?: return
         val feedUrl = current.feedUrl
         if (current.loadingMore || current.loading) return
-        viewModelScope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             _state.update { it.copy(loadingMore = true, message = null) }
             try {
                 val page = repository.fetch(catalog, next)
@@ -167,7 +191,16 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingMore = false, message = "Не удалось загрузить ещё: ${e.userMessage()}") }
+                _state.update { state ->
+                    if (state.feedUrl != feedUrl) {
+                        state.copy(loadingMore = false)
+                    } else {
+                        state.copy(
+                            loadingMore = false,
+                            message = text(R.string.opds_load_more_failed, e.userMessage()),
+                        )
+                    }
+                }
             }
         }
     }
@@ -178,19 +211,30 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         if (key in _state.value.downloading) return
         viewModelScope.launch {
             _state.update { it.copy(downloading = it.downloading + key, message = null) }
-            val result = runCatching { repository.download(catalog, entry, acquisition) }
+            val result = try {
+                Result.success(repository.download(catalog, entry, acquisition))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            val book = result.getOrNull()
             _state.update { state ->
-                val book = result.getOrNull()
                 state.copy(
                     downloading = state.downloading - key,
                     downloaded = if (book != null) state.downloaded + key else state.downloaded,
                     message = result.fold(
                         onSuccess = {
-                            if (it != null) "Добавлено в библиотеку: ${it.title}" else "Такая книга уже есть в библиотеке"
+                            if (it != null) text(R.string.opds_downloaded, it.title)
+                            else text(R.string.opds_duplicate)
                         },
-                        onFailure = { "Не удалось скачать: ${it.userMessage()}" },
+                        onFailure = { text(R.string.opds_download_failed, it.userMessage()) },
                     ),
                 )
+            }
+            // Обложка догружается отдельно и не задерживает сообщение об успешном импорте.
+            if (book != null) {
+                launch { repository.saveCatalogCover(catalog, entry, book) }
             }
         }
     }
@@ -204,13 +248,14 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
     /** Добавляет каталог из списка OPDS (или обновляет существующий). */
     fun saveCatalog(catalog: OpdsCatalog) {
         viewModelScope.launch {
-            runCatching { repository.saveCatalog(catalog) }
-                .onSuccess { saved ->
-                    _state.update { it.copy(message = "Каталог сохранён: ${saved.name}") }
-                }
-                .onFailure { e ->
-                    _state.update { it.copy(message = "Не удалось сохранить каталог: ${e.userMessage()}") }
-                }
+            try {
+                val saved = repository.saveCatalog(catalog)
+                _state.update { it.copy(message = text(R.string.opds_catalog_saved, saved.name)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(message = text(R.string.opds_catalog_save_failed, e.userMessage())) }
+            }
         }
     }
 
@@ -218,15 +263,18 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(message = null) }
     }
 
+    private fun text(id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
+
     private fun Throwable.userMessage(): String = when (this) {
         is OpdsHttpException -> when (code) {
-            401, 403 -> "нужны логин и пароль (HTTP $code)"
-            404 -> "адрес не найден (HTTP 404)"
-            else -> "сервер ответил HTTP $code"
+            401, 403 -> text(R.string.opds_error_auth, code)
+            404 -> text(R.string.opds_error_not_found)
+            else -> text(R.string.opds_error_http, code)
         }
 
-        is SSLException -> "сертификат сервера не принят: включите «Самоподписанный сертификат» в настройках каталога"
-        is IOException -> message?.takeIf { it.isNotBlank() } ?: "ошибка сети"
-        else -> message?.takeIf { it.isNotBlank() } ?: "неизвестная ошибка"
+        is SSLException -> text(R.string.opds_error_certificate)
+        is IOException -> message?.takeIf { it.isNotBlank() } ?: text(R.string.opds_error_network)
+        else -> message?.takeIf { it.isNotBlank() } ?: text(R.string.opds_error_unknown)
     }
 }

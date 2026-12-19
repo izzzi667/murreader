@@ -27,8 +27,15 @@ class LibraryRepository(private val context: Context) {
     private val mutex = Mutex()
 
     /** Сигнал об изменении индекса: по нему обновляются открытые экраны библиотеки. */
-    private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _changes = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
+
+    /** Итог импорта книги из потока: дубликат и настоящая ошибка различаются для UI. */
+    sealed interface ImportBookResult {
+        data class Imported(val book: Book) : ImportBookResult
+        data object Duplicate : ImportBookResult
+        data class Failed(val error: Throwable) : ImportBookResult
+    }
 
     fun booksFile(book: Book): File = File(booksDir, book.fileName)
 
@@ -117,59 +124,64 @@ class LibraryRepository(private val context: Context) {
 
     /**
      * Добавляет книгу из потока (например, скачанной из OPDS).
-     * Возвращает null, если файл не удалось сохранить или такая книга уже есть.
+     * Дубликат и ошибка сохранения различаются через [ImportBookResult].
      */
-    suspend fun importBook(name: String, input: InputStream): Book? = withContext(Dispatchers.IO) {
+    suspend fun importBook(name: String, input: InputStream): ImportBookResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             val books = readIndex().toMutableList()
-            val book = try {
-                importStream(name, input, books)
+            val result = try {
+                input.use { stream -> importStream(name, stream, books) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                null
+            } catch (e: Exception) {
+                ImportBookResult.Failed(e)
             }
-            if (book != null) {
-                books += book
-                writeIndex(books)
+            if (result is ImportBookResult.Imported) {
+                books += result.book
+                try {
+                    writeIndex(books)
+                } catch (e: CancellationException) {
+                    booksFile(result.book).delete()
+                    throw e
+                } catch (e: Exception) {
+                    booksFile(result.book).delete()
+                    return@withLock ImportBookResult.Failed(e)
+                }
             }
-            book
+            result
         }
     }
 
-    private fun importStream(rawName: String, input: InputStream, existing: List<Book>): Book? {
+    private fun importStream(rawName: String, input: InputStream, existing: List<Book>): ImportBookResult {
         val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
-        if (name.isBlank()) return null
-        val format = BookFormat.fromFileName(name) ?: return null
+        if (name.isBlank()) return ImportBookResult.Failed(IllegalArgumentException("Пустое имя файла"))
+        val format = BookFormat.fromFileName(name)
+            ?: return ImportBookResult.Failed(IllegalArgumentException("Формат не поддерживается"))
         val id = UUID.randomUUID().toString()
         val target = File(booksDir, "${id}_$name")
-        val copied = try {
-            input.use { source ->
-                target.outputStream().use { output -> source.copyTo(output) }
-            }
-            true
+        try {
+            target.outputStream().use { output -> input.copyTo(output) }
         } catch (e: CancellationException) {
             target.delete()
             throw e
-        } catch (_: Exception) {
-            false
-        }
-        if (!copied) {
+        } catch (e: Exception) {
             target.delete()
-            return null
+            throw e
         }
         val actualSize = target.length()
         if (existing.any { it.sourceFileName == name && it.sizeBytes == actualSize }) {
             target.delete()
-            return null
+            return ImportBookResult.Duplicate
         }
-        return Book(
-            id = id,
-            title = Book.defaultTitleOf(name),
-            fileName = target.name,
-            format = format,
-            sizeBytes = actualSize,
-            addedAt = System.currentTimeMillis(),
+        return ImportBookResult.Imported(
+            Book(
+                id = id,
+                title = Book.defaultTitleOf(name),
+                fileName = target.name,
+                format = format,
+                sizeBytes = actualSize,
+                addedAt = System.currentTimeMillis(),
+            ),
         )
     }
 

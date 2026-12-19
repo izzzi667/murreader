@@ -143,16 +143,15 @@ class KosyncClient(
 fun normalizeServerUrl(url: String): String {
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return ""
+    val lower = trimmed.lowercase()
+    val hasScheme = trimmed.contains("://")
     val scheme = when {
-        trimmed.startsWith("http://") -> "http://"
-        trimmed.startsWith("https://") -> "https://"
+        lower.startsWith("http://") -> "http://"
+        lower.startsWith("https://") -> "https://"
+        hasScheme -> throw IllegalArgumentException("Поддерживаются только http:// и https://")
         else -> "https://"
     }
-    val rest = (if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        trimmed.substringAfter("://")
-    } else {
-        trimmed
-    }).trimEnd('/')
+    val rest = (if (hasScheme) trimmed.substringAfter("://") else trimmed).trim().trimEnd('/')
     if (rest.isBlank()) return ""
     return scheme + rest
 }

@@ -67,23 +67,36 @@ class OpdsCatalogsViewModel(application: Application) : AndroidViewModel(applica
 
     fun save(catalog: OpdsCatalog) {
         viewModelScope.launch {
-            runCatching { repository.saveCatalog(catalog) }
-                .onSuccess { _message.value = "Каталог сохранён: ${it.name}" }
-                .onFailure { _message.value = "Не удалось сохранить каталог: ${it.message ?: "ошибка"}" }
+            try {
+                val saved = repository.saveCatalog(catalog)
+                _message.value = text(R.string.opds_catalog_saved, saved.name)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _message.value = text(R.string.opds_catalog_save_failed, e.message ?: text(R.string.opds_error_unknown))
+            }
         }
     }
 
     fun delete(catalog: OpdsCatalog) {
         viewModelScope.launch {
-            runCatching { repository.deleteCatalog(catalog.id) }
-                .onSuccess { _message.value = "Каталог удалён" }
-                .onFailure { _message.value = "Не удалось удалить каталог: ${it.message ?: "ошибка"}" }
+            try {
+                repository.deleteCatalog(catalog.id)
+                _message.value = text(R.string.opds_catalog_deleted)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _message.value = text(R.string.opds_catalog_delete_failed, e.message ?: text(R.string.opds_error_unknown))
+            }
         }
     }
 
     fun consumeMessage() {
         _message.value = null
     }
+
+    private fun text(id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
 }
 
 @Composable
@@ -199,7 +212,12 @@ internal fun CatalogEditorDialog(
     var password by remember(initial) { mutableStateOf(initial?.password.orEmpty()) }
     var selfSigned by remember(initial) { mutableStateOf(initial?.allowSelfSignedCertificate ?: false) }
     var passwordVisible by remember { mutableStateOf(false) }
-    val urlValid = url.trim().removePrefix("https://").removePrefix("http://").isNotBlank()
+    val trimmedUrl = url.trim()
+    val lowerUrl = trimmedUrl.lowercase()
+    val hasValidScheme = !trimmedUrl.contains("://") ||
+        lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://")
+    val urlRest = (if (trimmedUrl.contains("://")) trimmedUrl.substringAfter("://") else trimmedUrl).trim()
+    val urlValid = hasValidScheme && urlRest.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,

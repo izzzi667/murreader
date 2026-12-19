@@ -112,6 +112,11 @@ fun OpdsScreen(
         if (searchOpen) searchFocus.requestFocus()
     }
 
+    LaunchedEffect(state.catalog?.id) {
+        searchOpen = false
+        query = ""
+    }
+
     // Внутри каталога системная «назад» возвращает по истории разделов.
     BackHandler(enabled = state.catalog != null) { viewModel.back() }
 
@@ -347,8 +352,9 @@ private fun CatalogContent(state: OpdsUiState, viewModel: OpdsViewModel) {
 
 @Composable
 private fun EntryRow(entry: OpdsEntry, state: OpdsUiState, viewModel: OpdsViewModel) {
+    val hasSupportedAcquisition = entry.acquisitions.any { it.bookFormat() != null }
     when {
-        entry.navigationUrl != null -> ListItem(
+        entry.navigationUrl != null && !hasSupportedAcquisition -> ListItem(
             headlineContent = { Text(entry.title.ifBlank { stringResource(R.string.opds_untitled) }) },
             supportingContent = {
                 Column {

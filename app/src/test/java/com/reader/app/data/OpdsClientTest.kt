@@ -8,6 +8,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -53,6 +54,13 @@ class OpdsClientTest {
 
                 "/redirect" -> TestResponse(302, headers = mapOf("Location" to "/feed"))
 
+                "/big" -> TestResponse(
+                    200,
+                    ByteArray(200) { 1 },
+                    mapOf("Content-Type" to "image/jpeg"),
+                    omitContentLength = true,
+                )
+
                 "/download" -> TestResponse(
                     200,
                     byteArrayOf(1, 2, 3, 4),
@@ -89,6 +97,37 @@ class OpdsClientTest {
             client.fetchPage("$base/feed", catalog(credentials = false))
         }
         assertEquals(401, error.code)
+    }
+
+    @Test
+    fun `redirect to another origin does not receive authorization`() {
+        var foreignAuthorization: String? = null
+        val foreign = TestServer { _, authorization ->
+            foreignAuthorization = authorization
+            TestResponse(200, feedXml.toByteArray(), mapOf("Content-Type" to "application/atom+xml"))
+        }
+        val original = server.handler
+        server.handler = { path, authorization ->
+            if (path == "/redirect-foreign") {
+                TestResponse(302, headers = mapOf("Location" to "http://127.0.0.1:${foreign.port}/feed"))
+            } else {
+                original(path, authorization)
+            }
+        }
+        try {
+            val page = client.fetchPage("$base/redirect-foreign", catalog())
+            assertEquals("Тестовый каталог", page.feed.title)
+            assertNull(foreignAuthorization)
+        } finally {
+            foreign.close()
+        }
+    }
+
+    @Test
+    fun `fetchBytes enforces limit without content length`() {
+        assertThrows(IOException::class.java) {
+            client.fetchBytes("$base/big", catalog(), maxBytes = 100)
+        }
     }
 
     @Test
@@ -164,10 +203,11 @@ private data class TestResponse(
     val code: Int,
     val body: ByteArray = ByteArray(0),
     val headers: Map<String, String> = emptyMap(),
+    val omitContentLength: Boolean = false,
 )
 
 /** Минимальный HTTP-сервер на сокете: unit-тестам Android-модуля не доступен com.sun.net.httpserver. */
-private class TestServer(private val handler: (path: String, authorization: String?) -> TestResponse) : AutoCloseable {
+private class TestServer(var handler: (path: String, authorization: String?) -> TestResponse) : AutoCloseable {
 
     private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = socket.localPort
@@ -203,7 +243,9 @@ private class TestServer(private val handler: (path: String, authorization: Stri
                     val head = buildString {
                         append("HTTP/1.1 ${response.code} $reason\r\n")
                         response.headers.forEach { (name, value) -> append("$name: $value\r\n") }
-                        append("Content-Length: ${response.body.size}\r\n")
+                        if (!response.omitContentLength) {
+                            append("Content-Length: ${response.body.size}\r\n")
+                        }
                         append("Connection: close\r\n\r\n")
                     }
                     connection.getOutputStream().apply {

@@ -81,13 +81,14 @@ class KosyncSettingsViewModel(application: Application) : AndroidViewModel(appli
     fun check(settings: KosyncSettings) {
         viewModelScope.launch {
             _status.value = null
-            runCatching {
-                repository.saveSettings(settings)
-                repository.checkConnection()
-            }.onSuccess { username ->
+            // Проверяем введённые значения, не заменяя ими сохранённые до успеха.
+            try {
+                val username = repository.checkConnection(settings)
                 _status.value = KosyncStatus.Connected(username)
-            }.onFailure { error ->
-                _status.value = error.toStatus()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _status.value = e.toStatus()
             }
         }
     }
@@ -103,7 +104,12 @@ class KosyncSettingsViewModel(application: Application) : AndroidViewModel(appli
             KosyncStatus.Failed(KosyncFailure.Network)
 
         is IOException -> KosyncStatus.Failed(KosyncFailure.Network, message)
-        is IllegalArgumentException -> KosyncStatus.Failed(KosyncFailure.NotConfigured)
+        is IllegalArgumentException -> if (message.orEmpty().contains("Заполните")) {
+            KosyncStatus.Failed(KosyncFailure.NotConfigured)
+        } else {
+            KosyncStatus.Failed(KosyncFailure.Server, message)
+        }
+
         else -> KosyncStatus.Failed(KosyncFailure.Server, message)
     }
 }

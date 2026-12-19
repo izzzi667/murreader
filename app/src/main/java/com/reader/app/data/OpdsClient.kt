@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import com.reader.app.parser.OpdsParser
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -58,9 +59,18 @@ class OpdsClient(
             val length = connection.contentLengthLong
             if (length > maxBytes) throw IOException("Картинка слишком большая")
             return connection.inputStream.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.size > maxBytes) throw IOException("Картинка слишком большая")
-                bytes
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    // Проверяем лимит по факту чтения: Content-Length сервер может не прислать.
+                    if (total > maxBytes) throw IOException("Картинка слишком большая")
+                    output.write(buffer, 0, read)
+                }
+                output.toByteArray()
             }
         } finally {
             connection.disconnect()
@@ -107,6 +117,7 @@ class OpdsClient(
     private fun open(url: String, catalog: OpdsCatalog, accept: String): HttpURLConnection {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
+            if (!isHttpUrl(current)) throw IOException("Неподдерживаемая схема адреса")
             val connection = URL(current).openConnection() as HttpURLConnection
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
@@ -116,12 +127,24 @@ class OpdsClient(
             applyAuthorization(connection, catalog, current)
             applySelfSignedCertificate(connection, catalog, current)
 
-            val code = connection.responseCode
+            val code = try {
+                connection.responseCode
+            } catch (e: IOException) {
+                connection.disconnect()
+                throw e
+            }
             if (code in 300..399) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
                 if (location.isNullOrBlank()) throw OpdsHttpException(code)
-                current = resolveUrl(current, location)
+                val next = resolveUrl(current, location)
+                if (current.startsWith("https://", ignoreCase = true) &&
+                    next.startsWith("http://", ignoreCase = true)
+                ) {
+                    throw IOException("Сервер перенаправил запрос с HTTPS на HTTP")
+                }
+                if (!isHttpUrl(next)) throw IOException("Неподдерживаемая схема адреса")
+                current = next
                 return@repeat
             }
             if (code !in 200..299) {
@@ -136,25 +159,38 @@ class OpdsClient(
         throw OpdsHttpException(310, "Слишком много перенаправлений")
     }
 
-    /** Basic Auth отправляется только на тот же хост, что и каталог. */
+    /** Basic Auth отправляется только на тот же origin (схема, хост и порт), что и каталог. */
     private fun applyAuthorization(connection: HttpURLConnection, catalog: OpdsCatalog, url: String) {
         if (catalog.username.isBlank() && catalog.password.isBlank()) return
-        if (hostOf(catalog.url) != hostOf(url)) return
+        if (originOf(catalog.url) != originOf(url)) return
         val token = Base64.getEncoder()
             .encodeToString("${catalog.username}:${catalog.password}".toByteArray(Charsets.UTF_8))
         connection.setRequestProperty("Authorization", "Basic $token")
     }
 
-    private fun hostOf(url: String): String? = runCatching { URI(url).host?.lowercase() }.getOrNull()
+    private fun originOf(url: String): String? = runCatching {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase() ?: return@runCatching null
+        val host = uri.host?.lowercase() ?: return@runCatching null
+        val port = if (uri.port > 0) uri.port else when (scheme) {
+            "https" -> 443
+            "http" -> 80
+            else -> -1
+        }
+        "$scheme://$host:$port"
+    }.getOrNull()
+
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
 
     /**
-     * Самоподписанный сертификат: доверяем ему только для хоста этого каталога.
+     * Самоподписанный сертификат: доверяем ему только для origin этого каталога.
      * Проверка имени хоста тоже отключается — у самоподписанных сертификатов
      * часто не совпадает CN/SAN.
      */
     private fun applySelfSignedCertificate(connection: HttpURLConnection, catalog: OpdsCatalog, url: String) {
         if (!catalog.allowSelfSignedCertificate) return
-        if (hostOf(catalog.url) != hostOf(url)) return
+        if (originOf(catalog.url) != originOf(url)) return
         val https = connection as? HttpsURLConnection ?: return
         https.sslSocketFactory = trustAllContext.socketFactory
         https.hostnameVerifier = HostnameVerifier { _, _ -> true }

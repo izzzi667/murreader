@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.reader.app.R
 import com.reader.app.data.AnnotationsStore
 import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
@@ -33,6 +34,7 @@ import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.withNoteDisplay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -164,7 +166,15 @@ class ReaderViewModel(
             // Синхронизация идёт параллельно с разбором книги: сеть не должна задерживать открытие.
             val syncSettings = kosync.settings.first()
             val remoteJob = if (startPosition == null && syncSettings.enabled && syncSettings.configured) {
-                async { runCatching { kosync.pull(book) }.getOrNull() }
+                async {
+                    try {
+                        kosync.pull(book)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
             } else {
                 null
             }
@@ -361,19 +371,29 @@ class ReaderViewModel(
         lastPosition = position
         lastPercent = percent
         viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
-        _state.value.book?.let { kosync.enqueuePush(it, position, percent) }
+        enqueueAutomaticPush(position, percent)
     }
 
     fun savePagePosition(position: BookPosition, percent: Float) {
         lastPosition = position
         lastPercent = percent
         viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
+        enqueueAutomaticPush(position, percent)
+    }
+
+    /**
+     * Автоматическая отправка прогресса. Пока не решён конфликт с сервером,
+     * отправлять нельзя: иначе локальная версия затрёт серверную до выбора.
+     */
+    private fun enqueueAutomaticPush(position: BookPosition, percent: Float) {
+        if (_state.value.syncConflict != null) return
         _state.value.book?.let { kosync.enqueuePush(it, position, percent) }
     }
 
     /** Запоминает позицию сразу, не дожидаясь отложенной записи в DataStore. */
-    fun trackPosition(position: BookPosition) {
+    fun trackPosition(position: BookPosition, percent: Float? = null) {
         lastPosition = position
+        if (percent != null) lastPercent = percent.coerceIn(0f, 1f)
     }
 
     // ---------- Синхронизация KOSync ----------
@@ -392,7 +412,7 @@ class ReaderViewModel(
         val parsed = rawParsed ?: return
         val position = lastPosition ?: _state.value.initialPosition ?: _state.value.initialPagePosition
         if (position == null) {
-            showSyncMessage("Нет позиции для синхронизации")
+            showSyncMessage(text(R.string.kosync_sync_no_position))
             return
         }
         viewModelScope.launch {
@@ -407,32 +427,34 @@ class ReaderViewModel(
                 when {
                     remote == null -> {
                         kosync.pushNow(book, position, localPercent)
-                        showSyncMessage("На сервере прогресса нет: отправлена локальная позиция")
+                        showSyncMessage(text(R.string.kosync_sync_no_remote_pushed))
                     }
 
                     remotePosition == null -> {
                         kosync.pushNow(book, position, localPercent)
-                        showSyncMessage("Серверную позицию не удалось распознать: отправлена локальная")
+                        showSyncMessage(text(R.string.kosync_sync_unrecognized_remote))
                     }
 
                     !kosyncProgressDiffers(remotePosition, remote.percentage, position, localPercent) ->
-                        showSyncMessage("Прогресс уже совпадает")
+                        showSyncMessage(text(R.string.kosync_sync_already_equal))
 
                     kosyncSettings.value.conflict == KosyncConflict.Ask ->
                         _state.update { it.copy(syncConflict = SyncConflict(remote, remotePosition, localPercent)) }
 
                     kosyncRemoteIsNewer(remote, localTime, localPercent) -> {
                         applyRemotePosition(remotePosition, remote.percentage)
-                        showSyncMessage("Получена позиция с сервера")
+                        showSyncMessage(text(R.string.kosync_sync_remote_received))
                     }
 
                     else -> {
                         kosync.pushNow(book, position, localPercent)
-                        showSyncMessage("Локальная позиция отправлена на сервер")
+                        showSyncMessage(text(R.string.kosync_sync_local_pushed))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                showSyncMessage("Ошибка синхронизации: ${syncError(e)}")
+                showSyncMessage(text(R.string.kosync_sync_error, syncError(e)))
             } finally {
                 _state.update { it.copy(syncing = false) }
             }
@@ -456,7 +478,10 @@ class ReaderViewModel(
                 settingsStore.savePosition(bookId, conflict.remotePosition, conflict.remote.percentage)
             }
             _state.update {
-                it.copy(jumpTarget = conflict.remotePosition, syncMessage = "Применена позиция с сервера")
+                it.copy(
+                    jumpTarget = conflict.remotePosition,
+                    syncMessage = text(R.string.kosync_sync_server_applied),
+                )
             }
         }
     }
@@ -474,9 +499,14 @@ class ReaderViewModel(
         val book = _state.value.book ?: return
         val position = lastPosition ?: _state.value.initialPosition ?: _state.value.initialPagePosition ?: return
         viewModelScope.launch {
-            runCatching { kosync.pushNow(book, position, lastPercent) }
-                .onSuccess { showSyncMessage("Локальная позиция отправлена на сервер") }
-                .onFailure { showSyncMessage("Не удалось отправить: ${syncError(it)}") }
+            try {
+                kosync.pushNow(book, position, lastPercent)
+                showSyncMessage(text(R.string.kosync_sync_local_pushed))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showSyncMessage(text(R.string.kosync_sync_push_failed, syncError(e)))
+            }
         }
     }
 
@@ -497,14 +527,19 @@ class ReaderViewModel(
 
     private fun syncError(error: Throwable): String = when (error) {
         is KosyncHttpException -> when (error.code) {
-            401, 403 -> "неверный логин или пароль"
-            404 -> "книга не найдена на сервере"
+            401, 403 -> text(R.string.kosync_sync_error_unauthorized)
+            404 -> text(R.string.kosync_sync_error_not_found)
             else -> kosyncServerMessage(error.detail) ?: "HTTP ${error.code}"
         }
 
-        is UnknownHostException, is ConnectException, is SocketTimeoutException -> "нет связи с сервером"
-        else -> error.message ?: "ошибка"
+        is UnknownHostException, is ConnectException, is SocketTimeoutException ->
+            text(R.string.kosync_sync_error_network)
+
+        else -> error.message ?: text(R.string.kosync_sync_error_unknown)
     }
+
+    private fun text(id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
 
     // ---------- Настройки ----------
     // Установка значений приходит из [SettingsActions]: так шторка настроек

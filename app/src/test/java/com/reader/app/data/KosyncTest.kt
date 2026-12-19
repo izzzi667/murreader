@@ -4,6 +4,7 @@ import com.reader.app.parser.ParsedBook
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import java.io.File
@@ -112,8 +113,10 @@ class KosyncTest {
     fun `server url is normalized`() {
         assertEquals("https://books.example/api/koreader", normalizeServerUrl(" books.example/api/koreader/ "))
         assertEquals("http://127.0.0.1:8080", normalizeServerUrl("http://127.0.0.1:8080/"))
+        assertEquals("https://books.example/api", normalizeServerUrl("HTTPS://books.example/api/"))
         assertEquals("", normalizeServerUrl("  "))
         assertEquals("", normalizeServerUrl("https://"))
+        assertThrows(IllegalArgumentException::class.java) { normalizeServerUrl("ftp://example.org") }
     }
 
     @Test
@@ -147,5 +150,9 @@ class KosyncTest {
         val unstamped = KosyncProgress(document = "d", progress = "p", percentage = 0.4f)
         assertEquals(true, kosyncRemoteIsNewer(unstamped, localTimeMs = 0, localPercent = 0.3f))
         assertEquals(false, kosyncRemoteIsNewer(unstamped, localTimeMs = 0, localPercent = 0.5f))
+
+        // Старая локальная запись без progress_time: сравниваем по проценту, а не по времени сервера.
+        assertEquals(false, kosyncRemoteIsNewer(stamped, localTimeMs = 0, localPercent = 0.9f))
+        assertEquals(true, kosyncRemoteIsNewer(stamped, localTimeMs = 0, localPercent = 0.1f))
     }
 }

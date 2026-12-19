@@ -3,6 +3,8 @@ package com.reader.app.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.reader.app.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -32,10 +34,11 @@ class OpdsRepository(private val context: Context) {
 
     /** Добавляет или обновляет каталог (id пустой — значит новый). */
     suspend fun saveCatalog(catalog: OpdsCatalog): OpdsCatalog {
+        val normalizedUrl = normalizeUrl(catalog.url)
         val normalized = catalog.copy(
             id = catalog.id.ifBlank { UUID.randomUUID().toString() },
-            name = catalog.name.trim().ifBlank { hostOf(normalizeUrl(catalog.url)) },
-            url = normalizeUrl(catalog.url),
+            name = catalog.name.trim().ifBlank { hostOf(normalizedUrl) },
+            url = normalizedUrl,
             username = catalog.username.trim(),
         )
         context.readerDataStore.edit { prefs ->
@@ -74,16 +77,24 @@ class OpdsRepository(private val context: Context) {
 
     /** Обложка записи каталога; ошибки не должны ломать список. */
     suspend fun loadCover(catalog: OpdsCatalog, url: String): ByteArray? =
-        withContext(Dispatchers.IO) { runCatching { client.fetchBytes(url, catalog) }.getOrNull() }
+        withContext(Dispatchers.IO) {
+            try {
+                client.fetchBytes(url, catalog)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     /**
      * Скачивает книгу и добавляет её в библиотеку.
-     * Возвращает null, если такая книга уже есть (или файл не подошёл).
+     * Возвращает null, если такая книга уже есть; остальные ошибки пробрасываются.
      */
     suspend fun download(catalog: OpdsCatalog, entry: OpdsEntry, acquisition: OpdsAcquisition): Book? =
         withContext(Dispatchers.IO) {
             val format = acquisition.bookFormat()
-                ?: throw IllegalArgumentException("Формат не поддерживается")
+                ?: throw IllegalArgumentException(context.getString(R.string.opds_error_format_unsupported))
             val directory = File(context.cacheDir, "opds").apply { mkdirs() }
             val suggested = "${OpdsClient.sanitizeFileName(entry.title.ifBlank { "book" })}.${format.fileExtension}"
             val downloaded = client.download(
@@ -94,16 +105,33 @@ class OpdsRepository(private val context: Context) {
                 mimeType = acquisition.mimeType,
             )
             try {
-                val book = library.importBook(downloaded.fileName, downloaded.file.inputStream()) ?: return@withContext null
-                // Обложка из каталога лучше, чем ничего: библиотека покажет её сразу.
-                entry.coverUrl?.let { coverUrl ->
-                    runCatching { client.fetchBytes(coverUrl, catalog) }
-                        .getOrNull()
-                        ?.let { bytes -> runCatching { library.saveCover(book, bytes) }.getOrNull() }
+                when (val result = library.importBook(downloaded.fileName, downloaded.file.inputStream())) {
+                    is LibraryRepository.ImportBookResult.Imported -> result.book
+                    LibraryRepository.ImportBookResult.Duplicate -> null
+                    is LibraryRepository.ImportBookResult.Failed -> throw result.error
                 }
-                book
             } finally {
                 downloaded.file.delete()
+            }
+        }
+
+    /** Догружает обложку из каталога после того, как книга уже добавлена в библиотеку. */
+    suspend fun saveCatalogCover(catalog: OpdsCatalog, entry: OpdsEntry, book: Book): Book? =
+        withContext(Dispatchers.IO) {
+            val coverUrl = entry.coverUrl ?: return@withContext null
+            val bytes = try {
+                client.fetchBytes(coverUrl, catalog)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            try {
+                library.saveCover(book, bytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
         }
 
@@ -114,7 +142,18 @@ class OpdsRepository(private val context: Context) {
     /** Без схемы адрес бесполезен: по умолчанию считаем, что это https. */
     private fun normalizeUrl(url: String): String {
         val trimmed = url.trim()
-        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "https://$trimmed"
+        if (trimmed.isEmpty()) throw IllegalArgumentException(context.getString(R.string.opds_error_url_required))
+        val lower = trimmed.lowercase()
+        val hasScheme = trimmed.contains("://")
+        val scheme = when {
+            lower.startsWith("http://") -> "http://"
+            lower.startsWith("https://") -> "https://"
+            hasScheme -> throw IllegalArgumentException(context.getString(R.string.opds_error_url_scheme))
+            else -> "https://"
+        }
+        val rest = (if (hasScheme) trimmed.substringAfter("://") else trimmed).trim()
+        if (rest.isBlank()) throw IllegalArgumentException(context.getString(R.string.opds_error_url_required))
+        return scheme + rest
     }
 
     private fun hostOf(url: String): String =

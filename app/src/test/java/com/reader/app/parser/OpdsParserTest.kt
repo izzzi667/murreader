@@ -82,6 +82,26 @@ class OpdsParserTest {
     }
 
     @Test
+    fun `multi token rel ignores alternate atom links and keeps acquisitions`() {
+        val xml = """<feed>
+            <title>Каталог</title>
+            <link rel="next alternate" href="/p2" type="application/atom+xml"/>
+            <entry>
+                <title>Книга</title>
+                <id>urn:book:1</id>
+                <link rel="alternate" href="/alt" type="application/atom+xml"/>
+                <link rel="http://opds-spec.org/acquisition alternate" href="/book.epub" type="application/epub+zip"/>
+            </entry>
+        </feed>"""
+        val feed = parse(xml)
+        assertEquals("https://example.org/p2", feed.nextUrl)
+        val entry = feed.entries.single()
+        assertNull(entry.navigationUrl)
+        assertEquals("https://example.org/book.epub", entry.acquisitions.single().url)
+        assertEquals(BookFormat.EPUB, entry.acquisitions.single().bookFormat())
+    }
+
+    @Test
     fun `parses open search template preferring atom`() {
         val xml = """<?xml version="1.0" encoding="UTF-8"?>
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
