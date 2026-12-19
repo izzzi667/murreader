@@ -382,7 +382,7 @@ private fun ScrolledReader(
     val items = flat.first
     val ranges = flat.second
     // Сразу открываем список на нужной позиции: без кадра с началом книги.
-    val startIndex = remember(items) {
+    val startIndex = remember {
         viewModel.startPosition(ReadingMode.Scroll)?.itemIndex(items)
             ?: state.initialParagraph.coerceIn(0, items.lastIndex.coerceAtLeast(0))
     }
@@ -467,6 +467,7 @@ private fun ScrolledReader(
             val item = items.getOrNull(index) ?: return@collectLatest
             val position = BookPosition(item.chapterIndex, item.paragraphIndex)
             anchor = position
+            viewModel.trackPosition(position)
             delay(700)
             viewModel.savePosition(position, (index + 1).toFloat() / items.size)
         }
@@ -1068,6 +1069,10 @@ private fun PagedReader(
     LaunchedEffect(pages) {
         if (pages.isEmpty()) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }.collectLatest { page ->
+            pages.getOrNull(page)?.let { p ->
+                val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
+                viewModel.trackPosition(BookPosition(p.chapterIndex, paragraph, p.chapterOffset))
+            }
             delay(700)
             saveCurrentPage(page)
         }

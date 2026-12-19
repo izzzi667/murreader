@@ -286,6 +286,11 @@ class ReaderViewModel(
         viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
     }
 
+    /** Запоминает позицию сразу, не дожидаясь отложенной записи в DataStore. */
+    fun trackPosition(position: BookPosition) {
+        lastPosition = position
+    }
+
     // ---------- Настройки ----------
     // Установка значений приходит из [SettingsActions]: так шторка настроек
     // работает и в читалке, и в библиотеке.

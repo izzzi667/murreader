@@ -47,13 +47,16 @@ data class Book(
         private val UUID_PREFIX =
             Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
+        /** UUID из префикса имени файла (`<uuid>_<имя>`), если он там есть. */
+        fun uuidPrefixOf(fileName: String): String? {
+            if (fileName.length < 37 || fileName[36] != '_') return null
+            val prefix = fileName.take(36)
+            return if (UUID_PREFIX.matches(prefix)) prefix else null
+        }
+
         fun sourceFileNameOf(fileName: String): String {
-            val prefix = fileName.take(37)
-            return if (prefix.length == 37 && prefix[36] == '_' && UUID_PREFIX.matches(prefix.take(36))) {
-                fileName.substring(37)
-            } else {
-                fileName
-            }
+            uuidPrefixOf(fileName) ?: return fileName
+            return fileName.substring(37)
         }
 
         fun defaultTitleOf(name: String): String {

@@ -73,10 +73,13 @@ class LibraryRepository(private val context: Context) {
         val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
         if (name.isBlank()) return null
         val format = BookFormat.fromFileName(name) ?: return null
-        // Размер провайдер может не сообщать (0) — тогда дедуплицируем по имени.
-        if (existing.any { it.sourceFileName == name && (size <= 0L || it.sizeBytes == size) }) return null
+        // Если провайдер сообщил размер, дубликат отсеиваем до копирования файла.
+        if (size > 0L && existing.any { it.sourceFileName == name && it.sizeBytes == size }) return null
 
-        val target = File(booksDir, "${UUID.randomUUID()}_$name")
+        // id книги и UUID-префикс файла совпадают: по нему индекс восстанавливается
+        // после повреждения, и заметки/прогресс в DataStore остаются привязаны к книге.
+        val id = UUID.randomUUID().toString()
+        val target = File(booksDir, "${id}_$name")
         val copied = runCatching {
             resolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
@@ -86,13 +89,19 @@ class LibraryRepository(private val context: Context) {
             target.delete()
             return null
         }
+        // Провайдер мог не сообщить размер — тогда проверяем дубликат по фактическому.
+        val actualSize = target.length()
+        if (existing.any { it.sourceFileName == name && it.sizeBytes == actualSize }) {
+            target.delete()
+            return null
+        }
 
         return Book(
-            id = UUID.randomUUID().toString(),
+            id = id,
             title = Book.defaultTitleOf(name),
             fileName = target.name,
             format = format,
-            sizeBytes = target.length(),
+            sizeBytes = actualSize,
             addedAt = System.currentTimeMillis(),
         )
     }
@@ -118,7 +127,10 @@ class LibraryRepository(private val context: Context) {
     private fun readIndex(): List<Book> {
         readIndexFile(indexFile)?.let { return it }
         readIndexFile(backupFile)?.let { return it }
-        return rebuildIndex()
+        val recovered = rebuildIndex()
+        // Восстановленный индекс сразу сохраняем, чтобы не сканировать books/ на каждый запрос.
+        if (recovered.isNotEmpty()) runCatching { writeIndex(recovered) }
+        return recovered
     }
 
     private fun readIndexFile(file: File): List<Book>? {
@@ -131,8 +143,11 @@ class LibraryRepository(private val context: Context) {
         val files = booksDir.listFiles()?.filter { it.isFile } ?: emptyList()
         val recovered = files.mapNotNull { file ->
             val format = BookFormat.fromFileName(file.name) ?: return@mapNotNull null
+            // Новые файлы несут id книги в UUID-префиксе; старые получают синтетический id.
+            val id = Book.uuidPrefixOf(file.name)
+                ?: UUID.nameUUIDFromBytes(file.name.toByteArray()).toString()
             Book(
-                id = UUID.nameUUIDFromBytes(file.name.toByteArray()).toString(),
+                id = id,
                 title = Book.defaultTitleOf(Book.sourceFileNameOf(file.name)),
                 fileName = file.name,
                 format = format,

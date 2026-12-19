@@ -45,4 +45,17 @@ class BookTest {
         val b = book("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6g_book.txt")
         assertEquals("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6g_book.txt", b.sourceFileName)
     }
+
+    @Test
+    fun `uuid-префикс имени файла извлекается для восстановления id`() {
+        assertEquals(
+            "3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6b",
+            Book.uuidPrefixOf("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6b_pushkin.txt"),
+        )
+        assertEquals(null, Book.uuidPrefixOf("pushkin.txt"))
+        assertEquals(
+            null,
+            Book.uuidPrefixOf("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6bpushkin.txt"),
+        )
+    }
 }
