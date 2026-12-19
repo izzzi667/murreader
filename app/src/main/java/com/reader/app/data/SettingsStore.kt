@@ -119,8 +119,40 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[pageKey(bookId)] = page }
     }
 
+    // Позиция чтения (глава + абзац) не зависит от шрифта и вёрстки.
+
+    fun position(bookId: String): Flow<BookPosition?> = context.readerDataStore.data.map { p ->
+        p[positionKey(bookId)]?.let(::decodePosition)
+    }
+
+    suspend fun savePosition(bookId: String, position: BookPosition) {
+        context.readerDataStore.edit { it[positionKey(bookId)] = encodePosition(position) }
+    }
+
+    fun pagePosition(bookId: String): Flow<BookPosition?> = context.readerDataStore.data.map { p ->
+        p[pagePositionKey(bookId)]?.let(::decodePosition)
+    }
+
+    suspend fun savePagePosition(bookId: String, position: BookPosition) {
+        context.readerDataStore.edit { it[pagePositionKey(bookId)] = encodePosition(position) }
+    }
+
     private fun progressKey(bookId: String) = intPreferencesKey("progress_$bookId")
     private fun pageKey(bookId: String) = intPreferencesKey("page_$bookId")
+    private fun positionKey(bookId: String) = stringPreferencesKey("position_$bookId")
+    private fun pagePositionKey(bookId: String) = stringPreferencesKey("page_position_$bookId")
+
+    private fun encodePosition(position: BookPosition): String =
+        "${position.chapterIndex}:${position.paragraphIndex}:${position.offset}"
+
+    private fun decodePosition(value: String): BookPosition? {
+        val parts = value.split(':')
+        if (parts.size < 2) return null
+        val chapter = parts[0].toIntOrNull() ?: return null
+        val paragraph = parts[1].toIntOrNull() ?: return null
+        val offset = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        return BookPosition(chapter, paragraph, offset)
+    }
 
     private companion object {
         val KEY_FONT_SIZE = floatPreferencesKey("font_size")

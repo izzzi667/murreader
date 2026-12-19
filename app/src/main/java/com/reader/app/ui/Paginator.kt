@@ -9,6 +9,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
+import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
 
 /** Сколько символов главы измерять за раз: с запасом на страницу строк. */
@@ -19,11 +20,13 @@ private const val MEASURE_WINDOW = 12_000
  *
  * [chapterOffset] — смещение начала страницы в тексте главы (см. [ChapterLayout]);
  * по нему находится страница для закладки, цитаты или результата поиска.
+ * У страницы-иллюстрации текст пустой, а картинка лежит в [image].
  */
 class ReaderPage(
     val chapterIndex: Int,
     val chapterOffset: Int,
     val content: AnnotatedString,
+    val image: ChapterImage? = null,
 )
 
 /** Размечает текст главы: заголовок жирным и крупнее, остальное — обычным стилем. */
@@ -112,10 +115,28 @@ fun paginateBook(
             start += end
             // Не тащим пустые строки в начало следующей страницы.
             while (start < text.length && text[start] == '\n') start++
-
-            if (onProgress != null && pages.size % 50 == 0) onProgress(pages.toList())
         }
+
+        // Иллюстрации: отдельная страница сразу после страницы с концом абзаца-якоря.
+        chapter.images.sortedBy { it.afterParagraph }.forEach { image ->
+            val offset = if (chapter.paragraphs.isEmpty() || image.afterParagraph <= 0) {
+                0
+            } else {
+                val paragraph = (image.afterParagraph - 1).coerceAtMost(chapter.paragraphs.lastIndex)
+                layout.paragraphStarts.getOrElse(paragraph) { 0 } + chapter.paragraphs[paragraph].length
+            }
+            var insertAt = pages.size
+            for (index in pages.indices.reversed()) {
+                val page = pages[index]
+                if (page.chapterIndex != chapterIndex) break
+                if (page.chapterOffset <= offset) {
+                    insertAt = index + 1
+                    break
+                }
+            }
+            pages.add(insertAt, ReaderPage(chapterIndex, offset, AnnotatedString(""), image))
+        }
+        onProgress?.invoke(pages.toList())
     }
-    onProgress?.invoke(pages.toList())
     return pages
 }

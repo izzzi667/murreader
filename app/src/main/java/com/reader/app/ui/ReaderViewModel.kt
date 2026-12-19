@@ -33,15 +33,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 data class ReaderUiState(
     val book: Book? = null,
+    val bookFile: File? = null,
     val parsed: ParsedBook? = null,
     val loading: Boolean = true,
     val error: String? = null,
     val initialParagraph: Int = 0,
     val initialPage: Int = 0,
+    val initialPosition: BookPosition? = null,
+    val initialPagePosition: BookPosition? = null,
 )
 
 /** Состояние поиска по книге: запрос, результаты и признак выполнения. */
@@ -87,16 +91,21 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
             }
             val paragraph = settingsStore.progress(bookId).firstOrNull()?.paragraphIndex ?: 0
             val page = settingsStore.pageProgress(bookId).firstOrNull() ?: 0
+            val position = settingsStore.position(bookId).firstOrNull()
+            val pagePosition = settingsStore.pagePosition(bookId).firstOrNull()
             val file = repository.booksFile(book)
             runCatching { withContext(Dispatchers.IO) { BookParser.parse(file, book.format) } }
                 .onSuccess { parsed ->
                     _state.update {
                         it.copy(
                             book = book,
+                            bookFile = file,
                             parsed = parsed,
                             loading = false,
                             initialParagraph = paragraph,
                             initialPage = page,
+                            initialPosition = position,
+                            initialPagePosition = pagePosition,
                         )
                     }
                     if (parsed.title.isNotBlank() && (parsed.title != book.title || parsed.author != book.author)) {
@@ -176,12 +185,12 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
 
     // ---------- Прогресс ----------
 
-    fun saveProgress(index: Int) {
-        viewModelScope.launch { settingsStore.saveProgress(bookId, index) }
+    fun savePosition(position: BookPosition) {
+        viewModelScope.launch { settingsStore.savePosition(bookId, position) }
     }
 
-    fun savePage(page: Int) {
-        viewModelScope.launch { settingsStore.savePageProgress(bookId, page) }
+    fun savePagePosition(position: BookPosition) {
+        viewModelScope.launch { settingsStore.savePagePosition(bookId, position) }
     }
 
     // ---------- Настройки ----------

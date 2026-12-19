@@ -96,6 +96,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
+import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -104,12 +105,14 @@ import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
+import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
@@ -117,14 +120,18 @@ import kotlin.math.abs
 
 // ---------- Элементы режима прокрутки ----------
 
-private enum class ItemKind { Heading, Paragraph, Spacer }
+private enum class ItemKind { Heading, Paragraph, Spacer, Image }
 
 private data class ReaderItem(
     val text: String,
     val kind: ItemKind,
     val chapterIndex: Int,
     val paragraphIndex: Int,
+    val image: ChapterImage? = null,
 )
+
+/** Файл книги для доступа к иллюстрациям. */
+private data class ReaderAssets(val bookId: String, val file: File, val format: BookFormat)
 
 private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     val items = mutableListOf<ReaderItem>()
@@ -132,12 +139,27 @@ private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     book.chapters.forEachIndexed { chapterIndex, chapter ->
         val start = items.size
         chapter.title?.let { items += ReaderItem(it, ItemKind.Heading, chapterIndex, 0) }
+
+        fun addImages(anchor: Int) {
+            chapter.images.filter { it.afterParagraph == anchor }.forEach { image ->
+                items += ReaderItem(
+                    text = "",
+                    kind = ItemKind.Image,
+                    chapterIndex = chapterIndex,
+                    paragraphIndex = (anchor - 1).coerceAtLeast(0),
+                    image = image,
+                )
+            }
+        }
+
+        addImages(0)
         chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             items += if (paragraph.isBlank()) {
                 ReaderItem("", ItemKind.Spacer, chapterIndex, paragraphIndex)
             } else {
                 ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex, paragraphIndex)
             }
+            addImages(paragraphIndex + 1)
         }
         ranges += start until items.size
     }
@@ -266,10 +288,15 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
 
         parsed != null -> {
             val title = state.book?.title ?: parsed.title
+            val book = state.book
+            val file = state.bookFile
+            val assets = remember(book, file) {
+                if (book != null && file != null) ReaderAssets(book.id, file, book.format) else null
+            }
             if (settings.mode == ReadingMode.Pages) {
-                PagedReader(title, parsed, settings, state.initialPage, viewModel, onBack)
+                PagedReader(title, parsed, settings, state, assets, viewModel, onBack)
             } else {
-                ScrolledReader(title, parsed, settings, state.initialParagraph, viewModel, onBack)
+                ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack)
             }
         }
     }
@@ -298,7 +325,8 @@ private fun ScrolledReader(
     title: String,
     parsed: ParsedBook,
     settings: ReaderSettings,
-    initialParagraph: Int,
+    state: ReaderUiState,
+    assets: ReaderAssets?,
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
 ) {
@@ -356,7 +384,9 @@ private fun ScrolledReader(
 
     LaunchedEffect(items) {
         if (!restored && items.isNotEmpty()) {
-            listState.scrollToItem(initialParagraph.coerceIn(0, items.lastIndex))
+            val target = state.initialPosition?.itemIndex(items)
+                ?: state.initialParagraph.coerceIn(0, items.lastIndex)
+            listState.scrollToItem(target)
             restored = true
         }
     }
@@ -365,12 +395,16 @@ private fun ScrolledReader(
         if (items.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { index ->
             delay(700)
-            viewModel.saveProgress(index)
+            items.getOrNull(index)?.let {
+                viewModel.savePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+            }
         }
     }
 
     fun saveAndBack() {
-        if (items.isNotEmpty()) viewModel.saveProgress(listState.firstVisibleItemIndex)
+        items.getOrNull(listState.firstVisibleItemIndex)?.let {
+            viewModel.savePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+        }
         onBack()
     }
     BackHandler(onBack = ::saveAndBack)
@@ -397,7 +431,8 @@ private fun ScrolledReader(
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
-                                viewModel.toggleBookmark(position, previewText(currentItem?.text.orEmpty()))
+                                val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
+                                viewModel.toggleBookmark(position, preview)
                             }
                         },
                         onChapters = { showChapters = true },
@@ -459,6 +494,30 @@ private fun ScrolledReader(
                             )
 
                             ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
+
+                            ItemKind.Image -> {
+                                val image = item.image
+                                val book = assets
+                                if (image != null && book != null) {
+                                    BoxWithConstraints(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val imageHeight = minOf(maxWidth / image.aspectRatio, 480.dp)
+                                        BookImageView(
+                                            bookId = book.bookId,
+                                            file = book.file,
+                                            format = book.format,
+                                            image = image,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(imageHeight),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -588,7 +647,8 @@ private fun PagedReader(
     title: String,
     parsed: ParsedBook,
     settings: ReaderSettings,
-    initialPage: Int,
+    state: ReaderUiState,
+    assets: ReaderAssets?,
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
 ) {
@@ -633,6 +693,14 @@ private fun PagedReader(
         if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
     }
 
+    /** Сохраняет точную позицию страницы: главу, абзац и смещение в тексте главы. */
+    fun saveCurrentPage(page: Int = pagerState.currentPage) {
+        pages.getOrNull(page)?.let { p ->
+            val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
+            viewModel.savePagePosition(BookPosition(p.chapterIndex, paragraph, p.chapterOffset))
+        }
+    }
+
     val currentPage = pages.getOrNull(pagerState.currentPage)
     val currentPosition = currentPage?.position(layouts)
     val currentBookmarked = currentPosition != null && bookmarks.any { it.position == currentPosition }
@@ -656,7 +724,11 @@ private fun PagedReader(
 
     LaunchedEffect(pages, paginating) {
         if (!restored && !paginating && pages.isNotEmpty()) {
-            pagerState.scrollToPage(initialPage.coerceIn(0, pages.lastIndex))
+            val target = state.initialPagePosition?.let { position ->
+                if (position.offset > 0) pageAt(pages, position.chapterIndex, position.offset)
+                else position.pageIndex(pages, layouts)
+            } ?: state.initialPage.coerceIn(0, pages.lastIndex)
+            pagerState.scrollToPage(target)
             restored = true
         }
     }
@@ -665,7 +737,7 @@ private fun PagedReader(
         if (pages.isEmpty()) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }.collectLatest { page ->
             delay(700)
-            viewModel.savePage(page)
+            saveCurrentPage(page)
         }
     }
 
@@ -696,7 +768,7 @@ private fun PagedReader(
     }
 
     fun saveAndBack() {
-        if (pages.isNotEmpty()) viewModel.savePage(pagerState.currentPage)
+        saveCurrentPage()
         onBack()
     }
     BackHandler(onBack = ::saveAndBack)
@@ -724,7 +796,10 @@ private fun PagedReader(
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
-                                viewModel.toggleBookmark(position, previewText(currentPage?.content?.text.orEmpty()))
+                                val preview = currentPage?.let { page ->
+                                    page.image?.alt ?: previewText(page.content.text)
+                                }.orEmpty()
+                                viewModel.toggleBookmark(position, preview)
                             }
                         },
                         onChapters = { showChapters = true },
@@ -815,21 +890,40 @@ private fun PagedReader(
                             .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
                             .padding(horizontal = 22.dp, vertical = 16.dp),
                     ) {
-                        val content = pages.getOrNull(page)?.content ?: AnnotatedString("")
-                        SelectableReaderText(
-                            text = content,
-                            style = textStyle,
-                            modifier = Modifier.fillMaxWidth(),
-                            searchQuery = searchState.query,
-                            selection = if (selectionPage == page) selection else null,
-                            onSelectionStart = { range ->
-                                selectionPage = page
-                                selection = range
-                            },
-                            onSelectionChange = { range ->
-                                if (selectionPage == page) selection = range
-                            },
-                        )
+                        val pageData = pages.getOrNull(page)
+                        val image = pageData?.image
+                        val book = assets
+                        if (image != null && book != null) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                BookImageView(
+                                    bookId = book.bookId,
+                                    file = book.file,
+                                    format = book.format,
+                                    image = image,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        } else {
+                            SelectableReaderText(
+                                text = pageData?.content ?: AnnotatedString(""),
+                                style = textStyle,
+                                modifier = Modifier.fillMaxWidth(),
+                                searchQuery = searchState.query,
+                                selection = if (selectionPage == page) selection else null,
+                                onSelectionStart = { range ->
+                                    selectionPage = page
+                                    selection = range
+                                },
+                                onSelectionChange = { range ->
+                                    if (selectionPage == page) selection = range
+                                },
+                            )
+                        }
                     }
                 }
 

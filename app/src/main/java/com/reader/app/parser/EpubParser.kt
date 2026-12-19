@@ -9,6 +9,9 @@ import java.util.zip.ZipFile
 
 object EpubParser {
 
+    /** Ограничение на одну картинку, чтобы не вычитывать в память гигантские файлы. */
+    private const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
+
     fun parse(file: File): ParsedBook {
         ZipFile(file).use { zip ->
             val opfPath = findOpfPath(zip) ?: error("В EPUB не найден OPF-файл")
@@ -25,11 +28,15 @@ object EpubParser {
                 ?.ifBlank { null }
 
             val manifest = mutableMapOf<String, Pair<String, String>>()
+            val mediaTypes = mutableMapOf<String, String>()
             opf.getElementsByTag("item").forEach { item ->
                 val id = item.attr("id")
                 val href = item.attr("href")
                 val mediaType = item.attr("media-type")
-                if (id.isNotEmpty() && href.isNotEmpty()) manifest[id] = href to mediaType
+                if (id.isNotEmpty() && href.isNotEmpty()) {
+                    manifest[id] = href to mediaType
+                    mediaTypes[resolve(opfDir, href)] = mediaType
+                }
             }
 
             val chapters = mutableListOf<ParsedBook.Chapter>()
@@ -38,20 +45,26 @@ object EpubParser {
                 val (href, mediaType) = manifest[idref] ?: continue
                 if (mediaType != "application/xhtml+xml" && mediaType != "text/html") continue
 
-                val entry = zip.getEntry(resolve(opfDir, href)) ?: continue
+                val chapterPath = resolve(opfDir, href)
+                val entry = zip.getEntry(chapterPath) ?: continue
                 val html = zip.getInputStream(entry).use { Jsoup.parse(it, "UTF-8", "") }
                 val body = html.body() ?: continue
 
-                val paragraphs = HtmlTextExtractor.extract(body)
-                if (paragraphs.isEmpty()) continue
+                val chapterDir = chapterPath.substringBeforeLast('/', "")
+                val paragraphs = mutableListOf<String>()
+                val images = mutableListOf<ChapterImage>()
+                HtmlTextExtractor.extract(body, paragraphs, images) { img ->
+                    resolveEpubImage(zip, img, chapterDir, mediaTypes)
+                }
+                if (paragraphs.isEmpty() && images.isEmpty()) continue
 
                 val chapterTitle = html.selectFirst("h1, h2, h3")?.text()?.trim()?.ifBlank { null }
                     ?: html.getElementsByTag("title").firstOrNull()?.text()?.trim()?.ifBlank { null }
 
                 HtmlTextExtractor.dropDuplicateHeading(paragraphs, chapterTitle)
-                if (paragraphs.isEmpty()) continue
+                if (paragraphs.isEmpty() && images.isEmpty()) continue
 
-                chapters += ParsedBook.Chapter(chapterTitle, paragraphs)
+                chapters += ParsedBook.Chapter(chapterTitle, paragraphs, images)
             }
 
             return ParsedBook(
@@ -62,7 +75,34 @@ object EpubParser {
         }
     }
 
-    private fun findOpfPath(zip: ZipFile): String? {
+    private fun resolveEpubImage(
+        zip: ZipFile,
+        img: Element,
+        chapterDir: String,
+        mediaTypes: Map<String, String>,
+    ): ChapterImage? {
+        val src = img.attr("src")
+            .ifBlank { img.attr("xlink:href") }
+            .ifBlank { img.attr("href") }
+        if (src.isBlank() || src.startsWith("data:")) return null
+
+        val path = resolve(chapterDir, src)
+        val entry = zip.getEntry(path) ?: return null
+        if (entry.size > MAX_IMAGE_BYTES) return null
+        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+        val (width, height) = ImageInfo.dimensions(bytes) ?: return null
+
+        return ChapterImage(
+            sourceRef = path,
+            afterParagraph = 0,
+            width = width,
+            height = height,
+            mediaType = mediaTypes[path] ?: ImageInfo.mediaType(bytes),
+            alt = img.attr("alt").ifBlank { null },
+        )
+    }
+
+    internal fun findOpfPath(zip: ZipFile): String? {
         val container = zip.getEntry("META-INF/container.xml")
         if (container != null) {
             zip.getInputStream(container).use { input ->
@@ -80,7 +120,7 @@ object EpubParser {
 
     private fun Element.localName(): String = tagName().substringAfterLast(':')
 
-    private fun resolve(baseDir: String, href: String): String {
+    internal fun resolve(baseDir: String, href: String): String {
         val decoded = URLDecoder.decode(href, "UTF-8")
         val parts = (if (baseDir.isEmpty()) emptyList() else baseDir.split('/')) + decoded.split('/')
         val stack = ArrayDeque<String>()

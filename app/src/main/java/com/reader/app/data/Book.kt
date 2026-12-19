@@ -32,4 +32,6 @@ data class Book(
     val format: BookFormat,
     val sizeBytes: Long = 0L,
     val addedAt: Long = 0L,
+    /** Имя файла обложки в files/covers, если она уже извлечена. */
+    val coverFileName: String? = null,
 )

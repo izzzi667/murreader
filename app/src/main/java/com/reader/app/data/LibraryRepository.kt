@@ -15,11 +15,27 @@ import java.util.UUID
 class LibraryRepository(private val context: Context) {
 
     private val booksDir: File = File(context.filesDir, "books").apply { mkdirs() }
+    private val coversDir: File = File(context.filesDir, "covers").apply { mkdirs() }
     private val indexFile = File(context.filesDir, "library.json")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
 
     fun booksFile(book: Book): File = File(booksDir, book.fileName)
+
+    /** Файл обложки, если она уже извлечена. */
+    fun coverFile(book: Book): File? =
+        book.coverFileName?.let { File(coversDir, it) }?.takeIf { it.exists() }
+
+    /** Сохраняет обложку и записывает её имя в индекс библиотеки. */
+    suspend fun saveCover(book: Book, bytes: ByteArray): Book = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val name = "${book.id}.img"
+            File(coversDir, name).writeBytes(bytes)
+            val updated = book.copy(coverFileName = name)
+            writeIndex(readIndex().map { if (it.id == book.id) updated else it })
+            updated
+        }
+    }
 
     suspend fun listBooks(): List<Book> = withContext(Dispatchers.IO) {
         mutex.withLock { readIndex() }
@@ -73,6 +89,7 @@ class LibraryRepository(private val context: Context) {
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
             booksFile(book).delete()
+            coverFile(book)?.delete()
             writeIndex(readIndex().filterNot { it.id == book.id })
         }
     }

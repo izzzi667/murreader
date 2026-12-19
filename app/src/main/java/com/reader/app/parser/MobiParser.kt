@@ -108,6 +108,51 @@ object MobiParser {
 
     // ---------- PalmDB ----------
 
+    /** Обложка из хвостовых записей: EXTH 201/202, иначе первая картинка после текста. */
+    fun cover(bytes: ByteArray): ByteArray? {
+        val records = splitRecords(bytes)
+        val record0 = records.firstOrNull() ?: return null
+        if (record0.size < 16) return null
+
+        var coverOffset: Int? = null
+        var thumbOffset: Int? = null
+        if (record0.size >= 20 && String(record0, 16, 4, Charsets.US_ASCII) == "MOBI") {
+            val mobiHeaderLength = u32(record0, 20)
+            val exthFlags = u32(record0, 128)
+            if (exthFlags and 0x40 != 0) {
+                val exthOffset = 16 + mobiHeaderLength
+                if (exthOffset + 12 <= record0.size && String(record0, exthOffset, 4, Charsets.US_ASCII) == "EXTH") {
+                    val count = u32(record0, exthOffset + 8)
+                    var pos = exthOffset + 12
+                    repeat(count) {
+                        if (pos + 8 > record0.size) return@repeat
+                        val type = u32(record0, pos)
+                        val len = u32(record0, pos + 4)
+                        if (len < 8 || pos + len > record0.size) return@repeat
+                        when (type) {
+                            201 -> coverOffset = u32(record0, pos + 8)
+                            202 -> thumbOffset = u32(record0, pos + 8)
+                        }
+                        pos += len
+                    }
+                }
+            }
+        }
+
+        val imageStart = u16(record0, 8) + 1
+        val offset = coverOffset ?: thumbOffset
+        if (offset != null) {
+            records.getOrNull(imageStart + offset)?.let { record ->
+                if (ImageInfo.dimensions(record) != null) return record
+            }
+        }
+        for (index in imageStart until records.size) {
+            val record = records[index]
+            if (ImageInfo.dimensions(record) != null) return record
+        }
+        return null
+    }
+
     private fun splitRecords(bytes: ByteArray): List<ByteArray> {
         require(bytes.size > 78) { "Файл слишком мал для PalmDB" }
         val count = u16(bytes, 76)

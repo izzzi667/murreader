@@ -2,6 +2,7 @@ package com.reader.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,18 +40,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.data.Book
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,6 +105,7 @@ fun LibraryScreen(
                     items(state.books, key = { it.id }) { book ->
                         BookRow(
                             book = book,
+                            coverFile = viewModel.coverFile(book),
                             onClick = { onOpenBook(book.id) },
                             onDelete = { bookToDelete = book },
                         )
@@ -126,13 +134,13 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun BookRow(book: Book, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun BookRow(book: Book, coverFile: File?, onClick: () -> Unit, onDelete: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCover(book)
+            BookCover(book, coverFile)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -164,7 +172,10 @@ private fun BookRow(book: Book, onClick: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-private fun BookCover(book: Book) {
+private fun BookCover(book: Book, coverFile: File?) {
+    val cover by produceState<ImageBitmap?>(initialValue = null, coverFile?.path) {
+        value = coverFile?.let { withContext(Dispatchers.IO) { decodeImage(it, 256) } }
+    }
     Box(
         modifier = Modifier
             .size(width = 48.dp, height = 64.dp)
@@ -176,11 +187,21 @@ private fun BookCover(book: Book) {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            book.title.firstOrNull()?.uppercase() ?: "?",
-            color = MaterialTheme.colorScheme.onPrimary,
-            style = MaterialTheme.typography.titleMedium,
-        )
+        val bitmap = cover
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                book.title.firstOrNull()?.uppercase() ?: "?",
+                color = MaterialTheme.colorScheme.onPrimary,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
     }
 }
 

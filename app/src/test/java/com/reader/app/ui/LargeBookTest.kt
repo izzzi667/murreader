@@ -78,6 +78,17 @@ class LargeBookTest {
             }
         }
     }
+
+    @Test
+    fun `иллюстрации из epub извлекаются с размерами`() {
+        val images = book.chapters.flatMap { it.images }
+        assertTrue("картинок: ${images.size}", images.isNotEmpty())
+        images.forEach { image ->
+            assertTrue(image.sourceRef.isNotBlank())
+            assertTrue("${image.width}x${image.height}", image.width > 0 && image.height > 0)
+            assertTrue(image.afterParagraph >= 0)
+        }
+    }
 }
 
 /** Ищет файл образца вверх от рабочей директории теста (app/ или корень проекта). */
