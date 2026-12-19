@@ -61,7 +61,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,11 +105,14 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 // ---------- Элементы режима прокрутки ----------
@@ -611,8 +613,9 @@ private fun PagedReader(
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
     val pagerState = rememberPagerState { pages.size }
     var restored by remember { mutableStateOf(false) }
-    // Куда вернуться после пересчёта страниц (смена шрифта, скрытие панелей).
-    var pendingAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var paginating by remember { mutableStateOf(false) }
+    // Защита от устаревших результатов, если разбивка перезапустилась.
+    val paginationRun = remember { AtomicInteger() }
 
     val layouts = remember(parsed) { layoutBook(parsed) }
 
@@ -651,8 +654,8 @@ private fun PagedReader(
         scope.launch { pagerState.scrollToPage(position.pageIndex(pages, layouts)) }
     }
 
-    LaunchedEffect(pages) {
-        if (!restored && pages.isNotEmpty()) {
+    LaunchedEffect(pages, paginating) {
+        if (!restored && !paginating && pages.isNotEmpty()) {
             pagerState.scrollToPage(initialPage.coerceIn(0, pages.lastIndex))
             restored = true
         }
@@ -667,14 +670,7 @@ private fun PagedReader(
     }
 
     // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
-    LaunchedEffect(pendingAnchor, pages) {
-        val anchor = pendingAnchor ?: return@LaunchedEffect
-        if (pages.isNotEmpty()) {
-            pagerState.scrollToPage(pageAt(pages, anchor.first, anchor.second))
-            pendingAnchor = null
-        }
-    }
-
+    // Сама разбивка идёт в фоне: на большой книге она занимает заметное время.
     // Кнопки громкости листают страницы, пока не открыта ни одна шторка.
     val sheetOpen = showSettings || showChapters || showNotes || showSearch
     DisposableEffect(sheetOpen) {
@@ -746,7 +742,7 @@ private fun PagedReader(
                 val widthPx = with(screenDensity) { (maxWidth - 44.dp).toPx().toInt() }
                 val heightPx = with(screenDensity) { (maxHeight - 32.dp).toPx().toInt() }
 
-                val computed = remember(
+                LaunchedEffect(
                     parsed,
                     settings.fontSizeSp,
                     settings.lineHeight,
@@ -756,16 +752,29 @@ private fun PagedReader(
                     widthPx,
                     heightPx,
                 ) {
-                    paginateBook(parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize)
-                }
-                SideEffect {
-                    if (computed != pages) {
-                        if (restored) {
-                            pages.getOrNull(pagerState.currentPage)?.let { current ->
-                                pendingAnchor = current.chapterIndex to current.chapterOffset
-                            }
+                    if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
+                    val run = paginationRun.incrementAndGet()
+                    val anchor = if (restored) {
+                        pages.getOrNull(pagerState.currentPage)?.let { it.chapterIndex to it.chapterOffset }
+                    } else {
+                        null
+                    }
+                    paginating = true
+                    val result = withContext(Dispatchers.Default) {
+                        paginateBook(
+                            parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize,
+                        ) { partial ->
+                            // Постепенно показываем только первую разбивку: при пересчёте
+                            // нельзя подменять текст под читателем, ждём готового результата.
+                            if (!restored && paginationRun.get() == run) pages = partial
                         }
-                        pages = computed
+                    }
+                    if (paginationRun.get() == run) {
+                        pages = result
+                        paginating = false
+                        if (anchor != null) {
+                            pagerState.scrollToPage(pageAt(result, anchor.first, anchor.second))
+                        }
                     }
                 }
 
@@ -822,6 +831,15 @@ private fun PagedReader(
                             },
                         )
                     }
+                }
+
+                if (paginating) {
+                    // Разбивка идёт в фоне: показываем, что книга ещё обрабатывается.
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    )
                 }
             }
         }

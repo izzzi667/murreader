@@ -11,6 +11,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import com.reader.app.parser.ParsedBook
 
+/** Сколько символов главы измерять за раз: с запасом на страницу строк. */
+private const val MEASURE_WINDOW = 12_000
+
 /**
  * Одна страница постраничного режима.
  *
@@ -51,6 +54,9 @@ fun AnnotatedString.withHighlights(ranges: List<IntRange>, background: Color): A
  * затем отрезается столько строк, сколько умещается в её высоту. Следующая итерация
  * начинается с оставшегося текста, поэтому перенос строк в конце страницы совпадает
  * с тем, что отрисуется на следующей.
+ *
+ * [onProgress] вызывается по ходу работы с уже готовым префиксом страниц:
+ * так большую книгу можно показывать, не дожидаясь конца разбивки.
  */
 fun paginateBook(
     chapters: List<ParsedBook.Chapter>,
@@ -59,6 +65,7 @@ fun paginateBook(
     height: Int,
     bodyStyle: TextStyle,
     headingSize: TextUnit,
+    onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
     if (width <= 0 || height <= 0) return emptyList()
 
@@ -69,13 +76,17 @@ fun paginateBook(
         .coerceAtLeast(1)
     // +2 строки запаса: больше maxLines мы всё равно не отрисуем за страницу.
     val maxLinesGuess = (height / probeLineHeight) + 2
+    // Окно измерения: с запасом покрывает страницу даже при очень длинных строках.
+    val windowChars = (maxLinesGuess * 300).coerceAtLeast(MEASURE_WINDOW)
 
     chapters.forEachIndexed { chapterIndex, chapter ->
         val layout = layoutChapter(chapter)
         val text = layout.toAnnotatedString(headingSize)
         var start = 0
         while (start < text.length) {
-            val remaining = text.subSequence(start, text.length)
+            // Меряем не весь остаток главы, а окно: стоимость разметки не растёт с главой.
+            val windowEnd = (start + windowChars).coerceAtMost(text.length)
+            val remaining = text.subSequence(start, windowEnd)
             val measured = measurer.measure(
                 text = remaining,
                 style = bodyStyle,
@@ -83,7 +94,7 @@ fun paginateBook(
                 maxLines = maxLinesGuess,
             )
 
-            if (!measured.hasVisualOverflow && measured.size.height <= height) {
+            if (windowEnd == text.length && !measured.hasVisualOverflow && measured.size.height <= height) {
                 pages += ReaderPage(chapterIndex, start, remaining)
                 break
             }
@@ -101,7 +112,10 @@ fun paginateBook(
             start += end
             // Не тащим пустые строки в начало следующей страницы.
             while (start < text.length && text[start] == '\n') start++
+
+            if (onProgress != null && pages.size % 50 == 0) onProgress(pages.toList())
         }
     }
+    onProgress?.invoke(pages.toList())
     return pages
 }

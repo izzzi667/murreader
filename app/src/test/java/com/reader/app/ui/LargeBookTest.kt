@@ -1,0 +1,92 @@
+package com.reader.app.ui
+
+import com.reader.app.parser.EpubParser
+import com.reader.app.parser.ParsedBook
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.File
+
+/**
+ * Проверки на большой книге — целиком «Война и мир» (EPUB, ~4,4 МБ).
+ * Ловят проблемы, которые не видны на маленьких отрывках: парсинг,
+ * скорость поиска и согласованность разметки глав.
+ */
+class LargeBookTest {
+
+    companion object {
+        private lateinit var book: ParsedBook
+
+        @JvmStatic
+        @BeforeClass
+        fun parseOnce() {
+            val file = sampleFile("voina-i-mir.epub")
+            assumeTrue("Нет файла samples/voina-i-mir.epub", file.exists())
+            book = EpubParser.parse(file)
+        }
+    }
+
+    @Test
+    fun `книга разбирается целиком`() {
+        assertTrue(book.title.contains("Война и мир", ignoreCase = true))
+        assertTrue("глав: ${book.chapters.size}", book.chapters.size > 10)
+        val paragraphs = book.chapters.sumOf { it.paragraphs.size }
+        assertTrue("абзацев: $paragraphs", paragraphs > 5000)
+        val chars = book.chapters.sumOf { chapter -> chapter.paragraphs.sumOf { it.length } }
+        assertTrue("символов: $chars", chars > 2_000_000)
+    }
+
+    @Test
+    fun `поиск находит слова по всей книге`() {
+        val князья = searchBook(book, "князь", limit = 10_000)
+        assertTrue("найдено «князь»: ${князья.size}", князья.size > 500)
+        // Регистр не важен.
+        assertEquals(князья.size, searchBook(book, "КНЯЗЬ", limit = 10_000).size)
+    }
+
+    @Test
+    fun `каждое совпадение действительно указывает на текст`() {
+        for (match in searchBook(book, "Андрей", limit = 200)) {
+            val paragraph = book.chapters[match.chapterIndex].paragraphs[match.paragraphIndex]
+            val found = paragraph.substring(match.matchStart, match.matchStart + match.matchLength)
+            assertEquals("Андрей", found)
+        }
+    }
+
+    @Test
+    fun `по умолчанию поиск ограничен`() {
+        assertEquals(DEFAULT_SEARCH_LIMIT, searchBook(book, "и").size)
+    }
+
+    @Test
+    fun `разметка каждой главы согласована с абзацами`() {
+        book.chapters.forEachIndexed { index, chapter ->
+            val layout = layoutChapter(chapter)
+            assertEquals(chapter.paragraphs.size, layout.paragraphStarts.size)
+            chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
+                val start = layout.paragraphStarts[paragraphIndex]
+                assertTrue("глава $index, абзац $paragraphIndex", start in 0..layout.text.length)
+                if (paragraph.isNotBlank()) {
+                    assertTrue(
+                        "глава $index, абзац $paragraphIndex",
+                        layout.text.startsWith(paragraph.take(20), start),
+                    )
+                }
+                assertEquals(paragraphIndex, layout.paragraphAt(start))
+            }
+        }
+    }
+}
+
+/** Ищет файл образца вверх от рабочей директории теста (app/ или корень проекта). */
+internal fun sampleFile(name: String): File {
+    var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+    while (dir != null) {
+        val candidate = File(dir, "samples/$name")
+        if (candidate.exists()) return candidate
+        dir = dir.parentFile
+    }
+    return File("samples/$name")
+}
