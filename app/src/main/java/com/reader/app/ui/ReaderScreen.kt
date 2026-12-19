@@ -51,7 +51,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -507,10 +506,8 @@ private fun ScrolledReader(
     }
 
     SystemBarsVisible(chromeVisible)
-    // Высота верхней панели запоминается, чтобы тексту не приходилось прыгать вверх
-    // при включении полноэкранного режима: освободившееся место уходит вниз.
-    var chromeTop by remember { mutableStateOf(0.dp) }
-    // Полноэкранная строка прогресса не должна перекрывать текст: оставляем под неё место.
+    // В полноэкранном режиме текст занимает весь экран; под строку прогресса
+    // оставляем место, чтобы она не перекрывала текст.
     val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
     val fullscreenBottom = if (fullscreenOverlayVisible) {
         FullscreenOverlayHeight +
@@ -563,11 +560,7 @@ private fun ScrolledReader(
                 }
             },
         ) { padding ->
-            if (chromeVisible) {
-                val top = padding.calculateTopPadding()
-                SideEffect { if (top > 0.dp) chromeTop = top }
-            }
-            val contentPadding = if (chromeVisible) padding else PaddingValues(top = chromeTop, bottom = fullscreenBottom)
+            val contentPadding = if (chromeVisible) padding else PaddingValues(bottom = fullscreenBottom)
             Box(
                 Modifier
                     .padding(contentPadding)
@@ -1156,10 +1149,8 @@ private fun PagedReader(
     }
 
     SystemBarsVisible(chromeVisible)
-    // В обычном режиме текст начинается под верхней панелью, в полноэкранном —
-    // на том же месте: меняется только нижняя граница страницы.
-    var chromeTop by remember { mutableStateOf(0.dp) }
-    // Полноэкранная строка прогресса не должна перекрывать текст: оставляем под неё место.
+    // В полноэкранном режиме текст занимает весь экран; под строку прогресса
+    // оставляем место, чтобы она не перекрывала текст.
     val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
     val fullscreenBottom = if (fullscreenOverlayVisible) {
         FullscreenOverlayHeight +
@@ -1215,11 +1206,7 @@ private fun PagedReader(
                 }
             },
         ) { padding ->
-            if (chromeVisible) {
-                val top = padding.calculateTopPadding()
-                SideEffect { if (top > 0.dp) chromeTop = top }
-            }
-            val contentPadding = if (chromeVisible) padding else PaddingValues(top = chromeTop, bottom = fullscreenBottom)
+            val contentPadding = if (chromeVisible) padding else PaddingValues(bottom = fullscreenBottom)
             BoxWithConstraints(
                 Modifier
                     .padding(contentPadding)
