@@ -26,11 +26,14 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -323,21 +326,42 @@ private fun QuotesTab(
                         )
                     },
                     trailingContent = {
-                        Row {
-                            IconButton(onClick = { clipboard.setText(AnnotatedString(quote.text)) }) {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
                                 Icon(
-                                    Icons.Filled.ContentCopy,
-                                    contentDescription = stringResource(R.string.copy),
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(R.string.more),
                                 )
                             }
-                            IconButton(onClick = { shareText(context, quote.text) }) {
-                                Icon(
-                                    Icons.Filled.Share,
-                                    contentDescription = stringResource(R.string.share),
+                            DropdownMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.copy)) },
+                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        clipboard.setText(AnnotatedString(quote.text))
+                                    },
                                 )
-                            }
-                            IconButton(onClick = { pendingDelete = bookId to quote }) {
-                                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.share)) },
+                                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        shareText(context, quote.text)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.delete)) },
+                                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        pendingDelete = bookId to quote
+                                    },
+                                )
                             }
                         }
                     },
