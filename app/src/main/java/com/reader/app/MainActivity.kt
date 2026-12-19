@@ -67,12 +67,10 @@ class MainActivity : ComponentActivity() {
             ReaderAppTheme(settings.theme, settings.accent) {
                 val destination = startDestination ?: return@ReaderAppTheme
                 val navController = rememberNavController()
-                // Не даём контенту уезжать под вырез камеры и системные панели.
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                        .background(MaterialTheme.colorScheme.background),
                 ) {
                 NavHost(
                     modifier = Modifier.fillMaxSize(),
@@ -80,16 +78,28 @@ class MainActivity : ComponentActivity() {
                     startDestination = destination,
                 ) {
                     composable("library") {
-                        LibraryScreen(
-                            onOpenBook = { id -> navController.navigate("reader/$id") },
-                            onOpenBookAt = { id, position ->
-                                navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
-                            },
-                            onOpenOpds = { navController.navigate("opds") },
-                        )
+                       Box(
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing),
+                        ) {
+                            LibraryScreen(
+                                onOpenBook = { id -> navController.navigate("reader/$id") },
+                                onOpenBookAt = { id, position ->
+                                    navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
+                                },
+                                onOpenOpds = { navController.navigate("opds") },
+                            )
+                        }
                     }
                     composable("opds") {
-                        OpdsScreen(onBack = { navController.popBackStack() })
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing),
+                        ) {
+                            OpdsScreen(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("reader/{bookId}") { entry ->
                         val bookId = entry.arguments?.getString("bookId").orEmpty()

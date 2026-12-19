@@ -2,6 +2,7 @@ package com.reader.app.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -9,6 +10,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
@@ -50,6 +52,8 @@ fun ChapterLayout.toAnnotatedString(
             0,
             titleLength,
         )
+        // Заголовок главы не растягивается по ширине вместе с основным текстом.
+        addStyle(ParagraphStyle(textAlign = TextAlign.Start), 0, titleLength)
     }
     headingRanges.forEach { range ->
         val start = range.first.coerceIn(0, length)
@@ -64,6 +68,7 @@ fun ChapterLayout.toAnnotatedString(
                 start,
                 end,
             )
+            addStyle(ParagraphStyle(textAlign = TextAlign.Start), start, end)
         }
     }
 }

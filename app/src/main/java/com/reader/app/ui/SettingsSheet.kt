@@ -75,6 +75,7 @@ import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
@@ -100,6 +101,7 @@ interface SettingsActions {
     fun setPageTurn(turn: PageTurn) { settingsScope.launch { settingsStore.updatePageTurn(turn) } }
     fun setTexture(texture: PaperTexture) { settingsScope.launch { settingsStore.updateTexture(texture) } }
     fun setFont(font: ReaderFont) { settingsScope.launch { settingsStore.updateFont(font) } }
+    fun setFontWeight(weight: ReaderFontWeight) { settingsScope.launch { settingsStore.updateFontWeight(weight) } }
     fun setAlign(align: ReaderAlign) { settingsScope.launch { settingsStore.updateAlign(align) } }
     fun setHyphenation(enabled: Boolean) { settingsScope.launch { settingsStore.updateHyphenation(enabled) } }
     fun setShowClock(enabled: Boolean) { settingsScope.launch { settingsStore.updateShowClock(enabled) } }
@@ -397,6 +399,17 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
                 selected = settings.font == font,
                 onClick = { actions.setFont(font) },
                 label = { Text(font.label()) },
+            )
+        }
+    }
+
+    Text("Жирность текста", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReaderFontWeight.entries.forEach { weight ->
+            FilterChip(
+                selected = settings.fontWeight == weight,
+                onClick = { actions.setFontWeight(weight) },
+                label = { Text(weight.label()) },
             )
         }
     }
@@ -831,6 +844,14 @@ internal fun ReaderFont.label(): String = when (this) {
     ReaderFont.Sans -> "Без засечек"
     ReaderFont.Serif -> "С засечками"
     ReaderFont.Mono -> "Моно"
+}
+
+internal fun ReaderFontWeight.label(): String = when (this) {
+    ReaderFontWeight.Light -> "Тонкий"
+    ReaderFontWeight.Normal -> "Обычный"
+    ReaderFontWeight.Medium -> "Средний"
+    ReaderFontWeight.SemiBold -> "Полужирный"
+    ReaderFontWeight.Bold -> "Жирный"
 }
 
 internal fun ReaderAlign.label(): String = when (this) {

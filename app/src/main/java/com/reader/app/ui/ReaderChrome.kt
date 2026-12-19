@@ -143,7 +143,8 @@ internal fun ReaderBottomBar(
     /** Идёт пересборка страниц: показываем только трек, без заполнения. */
     progressLoading: Boolean = false,
 ) {
-    val horizontalPadding = maxOf(12.dp, cornerInset)
+    val cornerExtra = (cornerInset * 0.25f).coerceIn(0.dp, 8.dp)
+    val horizontalPadding = 12.dp + cornerExtra
     Surface {
         Column(
             Modifier
@@ -192,7 +193,7 @@ internal fun ReaderBottomBar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = maxOf(4.dp, cornerInset)),
+                    .padding(horizontal = 4.dp + cornerExtra),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -366,12 +367,13 @@ internal fun ReaderFullscreenOverlay(
     cornerInset: Dp = 0.dp,
 ) {
     if (clock == null && percent == null && !showProgress) return
+    val cornerExtra = (cornerInset * 0.25f).coerceIn(0.dp, 8.dp)
     Row(
         modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .height(FullscreenOverlayHeight)
-            .padding(horizontal = maxOf(12.dp, cornerInset), vertical = 2.dp),
+            .padding(horizontal = 12.dp + cornerExtra, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showProgress) {

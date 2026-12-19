@@ -34,8 +34,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -109,6 +111,7 @@ import com.reader.app.data.PageTurn
 import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
 import com.reader.app.parser.BookNotes
@@ -406,6 +409,18 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val parsed = state.parsed
     val error = state.error
 
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // Фон и текстура привязаны ко всему окну, включая вырез и системные панели.
+            .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
     when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -477,6 +492,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             }
         }
     }
+        }
+    }
 }
 
 @Composable
@@ -517,6 +534,7 @@ private fun SubheadingText(
             text,
             style = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily),
             fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Start,
             color = MaterialTheme.colorScheme.primary,
         )
     }
@@ -555,6 +573,7 @@ private fun ChapterHeading(
                 title,
                 style = MaterialTheme.typography.headlineSmall.copy(fontFamily = fontFamily),
                 fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Start,
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -730,6 +749,7 @@ private fun ScrolledReader(
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            containerColor = Color.Transparent,
             topBar = {
                 if (chromeVisible) {
                     ReaderTopBar(
@@ -795,9 +815,7 @@ private fun ScrolledReader(
             ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         horizontal = settings.pageMarginHorizontal.dp,
                         vertical = settings.pageMarginVertical.dp,
@@ -1413,6 +1431,7 @@ private fun PagedReader(
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            containerColor = Color.Transparent,
             topBar = {
                 if (chromeVisible) {
                     ReaderTopBar(
@@ -1510,6 +1529,7 @@ private fun PagedReader(
                     settings.fontSizeSp,
                     settings.lineHeight,
                     settings.font,
+                    settings.fontWeight,
                     settings.align,
                     settings.hyphenation,
                     settings.paragraphGap,
@@ -1621,7 +1641,6 @@ private fun PagedReader(
                                     alpha = 1f - abs(turned).coerceIn(0f, 1f)
                                 }
                             }
-                            .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
                             .drawBehind {
                                 // Пунктирная полоса в поле: на странице есть закладка.
                                 if (page in bookmarkPages) {
@@ -1736,9 +1755,7 @@ private fun PagedReader(
                     (restored || state.initialPagePosition != null || state.initialPage > 0)
                 if (waitingForPages) {
                     Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background),
+                        Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator()
@@ -1916,6 +1933,7 @@ private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.t
     fontSize = settings.fontSizeSp.sp,
     lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,
     fontFamily = settings.font.family,
+    fontWeight = settings.fontWeight.composeWeight,
     textAlign = settings.align.textAlign(),
     // Ненулевой letterSpacing ломает выравнивание по ширине на Android 15:
     // строки не доходят до правого края. Для текста книги он и не нужен.
@@ -1939,6 +1957,15 @@ private val ReaderFont.family: FontFamily
         ReaderFont.Sans -> FontFamily.SansSerif
         ReaderFont.Serif -> FontFamily.Serif
         ReaderFont.Mono -> FontFamily.Monospace
+    }
+
+private val ReaderFontWeight.composeWeight: FontWeight
+    get() = when (this) {
+        ReaderFontWeight.Light -> FontWeight.Light
+        ReaderFontWeight.Normal -> FontWeight.Normal
+        ReaderFontWeight.Medium -> FontWeight.Medium
+        ReaderFontWeight.SemiBold -> FontWeight.SemiBold
+        ReaderFontWeight.Bold -> FontWeight.Bold
     }
 
 private fun ReaderAlign.textAlign(): TextAlign = when (this) {

@@ -83,6 +83,7 @@ import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderSettings
 
 // ---------- Поиск по книге ----------
@@ -563,6 +564,17 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
                         selected = settings.font == font,
                         onClick = { viewModel.setFont(font) },
                         label = { Text(font.label()) },
+                    )
+                }
+            }
+
+            Text("Жирность текста", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderFontWeight.entries.forEach { weight ->
+                    FilterChip(
+                        selected = settings.fontWeight == weight,
+                        onClick = { viewModel.setFontWeight(weight) },
+                        label = { Text(weight.label()) },
                     )
                 }
             }

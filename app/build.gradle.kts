@@ -13,12 +13,25 @@ android {
         applicationId = "com.reader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
     }
 
+    signingConfigs {
+        // Общий ключ для локальных и CI-сборок, чтобы APK можно было обновлять поверх.
+        create("shared") {
+            storeFile = rootProject.file("keystore/murreader.jks")
+            storePassword = "murreader"
+            keyAlias = "murreader"
+            keyPassword = "murreader"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
+            signingConfig = signingConfigs.getByName("shared")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

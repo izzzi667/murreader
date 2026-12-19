@@ -83,19 +83,19 @@ private val NightScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFFB8C6D9),
 ).withDerivedSurfaces()
 
-/** Какао: тёплый коричневый вариант тёмной темы. */
+/** Какао: тёмно-шоколадный фон и тёплый кремовый текст, как на бумаге. */
 private val CocoaScheme = darkColorScheme(
-    primary = Color(0xFFE8B98F),
-    onPrimary = Color(0xFF3A2413),
-    primaryContainer = Color(0xFF53361F),
-    onPrimaryContainer = Color(0xFFFFE0C4),
-    secondary = Color(0xFFD3B39A),
-    background = Color(0xFF1E1410),
-    onBackground = Color(0xFFF0E0D2),
-    surface = Color(0xFF271B15),
-    onSurface = Color(0xFFF0E0D2),
-    surfaceVariant = Color(0xFF3A2A20),
-    onSurfaceVariant = Color(0xFFD9C2AF),
+    primary = Color(0xFFE0BE8C),
+    onPrimary = Color(0xFF2E2010),
+    primaryContainer = Color(0xFF4B3B28),
+    onPrimaryContainer = Color(0xFFF7E7C8),
+    secondary = Color(0xFFCBB792),
+    background = Color(0xFF2B2723),
+    onBackground = Color(0xFFF1E3BC),
+    surface = Color(0xFF302B26),
+    onSurface = Color(0xFFF1E3BC),
+    surfaceVariant = Color(0xFF3D3731),
+    onSurfaceVariant = Color(0xFFD9C9A8),
 ).withDerivedSurfaces()
 
 /**

@@ -14,6 +14,7 @@ enum class ReaderTheme { System, Light, Sepia, Dark, Oled, Night, Cocoa }
 enum class ReadingMode { Scroll, Pages }
 enum class PageTurn { Slide, Flip }
 enum class ReaderFont { Sans, Serif, Mono }
+enum class ReaderFontWeight { Light, Normal, Medium, SemiBold, Bold }
 enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
@@ -37,6 +38,7 @@ data class ReaderSettings(
     val pageTurn: PageTurn = PageTurn.Slide,
     val texture: PaperTexture = PaperTexture.None,
     val font: ReaderFont = ReaderFont.Sans,
+    val fontWeight: ReaderFontWeight = ReaderFontWeight.Normal,
     val align: ReaderAlign = ReaderAlign.Start,
     val hyphenation: Boolean = true,
     val showClock: Boolean = true,
@@ -86,6 +88,7 @@ class SettingsStore(private val context: Context) {
             pageTurn = p[KEY_PAGE_TURN].toEnum(PageTurn.Slide),
             texture = p[KEY_TEXTURE].toEnum(PaperTexture.None),
             font = p[KEY_FONT].toEnum(ReaderFont.Sans),
+            fontWeight = p[KEY_FONT_WEIGHT].toEnum(ReaderFontWeight.Normal),
             align = p[KEY_ALIGN].toEnum(ReaderAlign.Start),
             hyphenation = p[KEY_HYPHENATION] ?: true,
             showClock = p[KEY_SHOW_CLOCK] ?: true,
@@ -141,6 +144,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateFont(font: ReaderFont) {
         context.readerDataStore.edit { it[KEY_FONT] = font.name }
+    }
+
+    suspend fun updateFontWeight(weight: ReaderFontWeight) {
+        context.readerDataStore.edit { it[KEY_FONT_WEIGHT] = weight.name }
     }
 
     suspend fun updateAlign(align: ReaderAlign) {
@@ -349,6 +356,7 @@ class SettingsStore(private val context: Context) {
         val KEY_PAGE_TURN = stringPreferencesKey("page_turn")
         val KEY_TEXTURE = stringPreferencesKey("texture")
         val KEY_FONT = stringPreferencesKey("font")
+        val KEY_FONT_WEIGHT = stringPreferencesKey("font_weight")
         val KEY_ALIGN = stringPreferencesKey("text_align")
         val KEY_HYPHENATION = booleanPreferencesKey("hyphenation")
         val KEY_SHOW_CLOCK = booleanPreferencesKey("show_clock")
