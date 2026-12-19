@@ -3,6 +3,7 @@ package com.reader.app.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -14,6 +15,8 @@ import androidx.compose.ui.unit.TextUnit
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Одна страница постраничного режима.
@@ -103,64 +106,169 @@ fun decodeNote(value: String): Pair<String, String> =
 private const val NOTE_FIELD_SEPARATOR = "\u0001"
 
 /**
+ * Метрики строк главы после переноса по ширине страницы.
+ *
+ * Не зависят от высоты страницы: при показе/скрытии панелей меняется только
+ * высота, поэтому строки можно не измерять заново, а лишь перерезать на страницы.
+ */
+class ChapterLineMetrics internal constructor(
+    val lineStarts: IntArray,
+    val lineEnds: IntArray,
+    val lineTops: FloatArray,
+    val lineBottoms: FloatArray,
+) {
+    val lineCount: Int get() = lineStarts.size
+}
+
+/** Измеряет главу и запоминает только границы строк — этого достаточно для нарезки. */
+fun measureChapterLines(
+    text: AnnotatedString,
+    measurer: TextMeasurer,
+    width: Int,
+    bodyStyle: TextStyle,
+): ChapterLineMetrics {
+    val measured: TextLayoutResult = measurer.measure(
+        text = text,
+        style = bodyStyle,
+        constraints = Constraints(maxWidth = width),
+    )
+    val count = measured.lineCount
+    return ChapterLineMetrics(
+        lineStarts = IntArray(count) { measured.getLineStart(it) },
+        lineEnds = IntArray(count) { measured.getLineEnd(it) },
+        lineTops = FloatArray(count) { measured.getLineTop(it) },
+        lineBottoms = FloatArray(count) { measured.getLineBottom(it) },
+    )
+}
+
+/** Кэш измеренных строк глав: переживает смену высоты страницы. */
+class ChapterLineCache(private val size: Int) {
+    private val entries = arrayOfNulls<ChapterLineMetrics>(size)
+    private val mutex = Mutex()
+
+    @Synchronized
+    fun peek(index: Int): ChapterLineMetrics? = entries.getOrNull(index)
+
+    @Synchronized
+    fun isComplete(texts: List<AnnotatedString>): Boolean =
+        entries.indices.all { entries[it] != null || texts.getOrNull(it).isNullOrEmpty() }
+
+    @Synchronized
+    private fun put(index: Int, metrics: ChapterLineMetrics) {
+        entries[index] = metrics
+    }
+
+    /** Берёт готовые метрики главы или измеряет её (под замком, чтобы не мерить дважды). */
+    suspend fun getOrMeasure(
+        index: Int,
+        measure: () -> ChapterLineMetrics,
+    ): ChapterLineMetrics {
+        peek(index)?.let { return it }
+        return mutex.withLock {
+            peek(index)?.let { return@withLock it }
+            val value = measure()
+            put(index, value)
+            value
+        }
+    }
+}
+
+/** Индекс строки, с которой начинается позиция [offset] (ближайшая строка не правее). */
+private fun lineAtOffset(metrics: ChapterLineMetrics, offset: Int): Int {
+    if (metrics.lineCount == 0) return 0
+    var lo = 0
+    var hi = metrics.lineCount - 1
+    var found = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (metrics.lineStarts[mid] <= offset) {
+            found = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return found
+}
+
+/**
+ * Режет измеренные строки главы на страницы высотой [height].
+ * Если задан [anchorOffset], страница с этой позицией начинается ровно с её начала:
+ * так при смене высоты текст остаётся на том же месте.
+ */
+internal fun sliceChapterPages(
+    chapterIndex: Int,
+    text: AnnotatedString,
+    metrics: ChapterLineMetrics,
+    height: Int,
+    anchorOffset: Int? = null,
+): List<ReaderPage> {
+    if (height <= 0 || text.isEmpty() || metrics.lineCount == 0) return emptyList()
+    val pages = mutableListOf<ReaderPage>()
+    val anchorLine = anchorOffset?.let { lineAtOffset(metrics, it) } ?: -1
+
+    var line = 0
+    while (line < metrics.lineCount) {
+        val pageTop = metrics.lineTops[line]
+        var last = line
+        while (last + 1 < metrics.lineCount &&
+            metrics.lineBottoms[last + 1] - pageTop <= height
+        ) {
+            last++
+        }
+        // Якорь текущей страницы: не даём ему уехать внутрь следующей страницы.
+        if (anchorLine in (line + 1)..last) {
+            last = anchorLine - 1
+        }
+        val pageStart = metrics.lineStarts[line].coerceIn(0, text.length)
+        val pageEnd = metrics.lineEnds[last].coerceIn(pageStart, text.length)
+        pages += ReaderPage(chapterIndex, pageStart, text.subSequence(pageStart, pageEnd))
+
+        line = last + 1
+        // Не тащим пустые строки в начало следующей страницы.
+        while (line < metrics.lineCount) {
+            val from = metrics.lineStarts[line].coerceIn(0, text.length)
+            val to = metrics.lineEnds[line].coerceIn(from, text.length)
+            if (from == to || text.subSequence(from, to).isBlank()) line++ else break
+        }
+    }
+    return pages
+}
+
+/**
  * Разбивает книгу на страницы по фактической вёрстке текста.
  *
- * Для каждой главы текст измеряется [TextMeasurer] с реальной шириной страницы,
- * затем отрезается столько строк, сколько умещается в её высоту. Следующая итерация
- * начинается с оставшегося текста, поэтому перенос строк в конце страницы совпадает
- * с тем, что отрисуется на следующей.
+ * Строки глав измеряются один раз на ширину/настройки ([measureChapterLines]) и
+ * кэшируются в [lineCache]; от высоты зависит только нарезка строк на страницы.
+ * Если задан [anchor] (глава и смещение в её тексте), страница с этим смещением
+ * начинается ровно с него: при смене высоты текст на экране остаётся на месте.
+ * При этом остальные страницы главы до якоря могут стать короче на одну страницу.
  *
  * [onProgress] вызывается по ходу работы с уже готовым префиксом страниц:
  * так большую книгу можно показывать, не дожидаясь конца разбивки.
  */
-fun paginateBook(
+suspend fun paginateBook(
     chapters: List<ParsedBook.Chapter>,
-    measurer: TextMeasurer,
-    width: Int,
+    layouts: List<ChapterLayout>,
+    chapterTexts: List<AnnotatedString>,
     height: Int,
-    bodyStyle: TextStyle,
-    headingSize: TextUnit,
-    indent: String = "",
-    paragraphGap: Int = 1,
+    lineCache: ChapterLineCache,
+    measureLines: (Int, AnnotatedString) -> ChapterLineMetrics,
+    anchor: Pair<Int, Int>? = null,
     onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
-    if (width <= 0 || height <= 0) return emptyList()
+    if (height <= 0) return emptyList()
 
     val pages = mutableListOf<ReaderPage>()
 
     chapters.forEachIndexed { chapterIndex, chapter ->
-        val layout = layoutChapter(chapter, indent, paragraphGap)
-        val text = layout.toAnnotatedString(headingSize)
+        val layout = layouts.getOrNull(chapterIndex)
+        val text = chapterTexts.getOrNull(chapterIndex) ?: AnnotatedString("")
 
         if (text.isNotEmpty()) {
-            // Одна раскладка на главу: страницы нарезаются по готовым строкам,
-            // поэтому нет повторных измерений остатка текста на каждую страницу.
-            val measured = measurer.measure(
-                text = text,
-                style = bodyStyle,
-                constraints = Constraints(maxWidth = width),
-            )
-            var line = 0
-            while (line < measured.lineCount) {
-                val pageTop = measured.getLineTop(line)
-                var last = line
-                while (last + 1 < measured.lineCount &&
-                    measured.getLineBottom(last + 1) - pageTop <= height
-                ) {
-                    last++
-                }
-                val pageStart = measured.getLineStart(line)
-                val pageEnd = measured.getLineEnd(last)
-                pages += ReaderPage(chapterIndex, pageStart, text.subSequence(pageStart, pageEnd))
-
-                line = last + 1
-                // Не тащим пустые строки в начало следующей страницы.
-                while (line < measured.lineCount) {
-                    val from = measured.getLineStart(line)
-                    val to = measured.getLineEnd(line)
-                    if (from < to && text.subSequence(from, to).isBlank()) line++ else break
-                }
-            }
+            val metrics = lineCache.getOrMeasure(chapterIndex) { measureLines(chapterIndex, text) }
+            val chapterAnchor = anchor?.takeIf { it.first == chapterIndex }?.second
+            pages += sliceChapterPages(chapterIndex, text, metrics, height, chapterAnchor)
         }
 
         // Иллюстрации: отдельная страница сразу после страницы с концом абзаца-якоря.
@@ -169,7 +277,8 @@ fun paginateBook(
                 0
             } else {
                 val paragraph = (image.afterParagraph - 1).coerceAtMost(chapter.paragraphs.lastIndex)
-                layout.paragraphStarts.getOrElse(paragraph) { 0 } + chapter.paragraphs[paragraph].length
+                (layout?.paragraphStarts?.getOrElse(paragraph) { 0 } ?: 0) +
+                    chapter.paragraphs[paragraph].length
             }
             var insertAt = pages.size
             for (index in pages.indices.reversed()) {

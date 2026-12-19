@@ -324,7 +324,10 @@ internal fun ReaderProgressBar(
     }
 }
 
-/** Минимальная строка прогресса поверх текста в полноэкранном режиме. */
+/** Высота минимальной строки прогресса в полноэкранном режиме (без системных отступов). */
+internal val FullscreenOverlayHeight = 32.dp
+
+/** Минимальная строка прогресса в полноэкранном режиме. */
 @Composable
 internal fun ReaderFullscreenOverlay(
     progress: Float,
@@ -341,6 +344,7 @@ internal fun ReaderFullscreenOverlay(
         modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .height(FullscreenOverlayHeight)
             .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

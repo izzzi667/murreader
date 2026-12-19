@@ -1,0 +1,96 @@
+package com.reader.app.ui
+
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PaginationTest {
+
+    private fun lineMetrics(text: String): ChapterLineMetrics {
+        val starts = mutableListOf<Int>()
+        val ends = mutableListOf<Int>()
+        var offset = 0
+        for (line in text.split('\n')) {
+            starts += offset
+            ends += offset + line.length
+            offset += line.length + 1
+        }
+        val count = starts.size
+        return ChapterLineMetrics(
+            lineStarts = starts.toIntArray(),
+            lineEnds = ends.toIntArray(),
+            lineTops = FloatArray(count) { it * 10f },
+            lineBottoms = FloatArray(count) { (it + 1) * 10f },
+        )
+    }
+
+    @Test
+    fun `строки режутся на страницы по высоте`() {
+        val text = AnnotatedString("line0\nline1\nline2\nline3\nline4")
+        val metrics = lineMetrics(text.text)
+        val pages = sliceChapterPages(0, text, metrics, height = 25)
+
+        assertEquals(listOf(0, 12, 24), pages.map { it.chapterOffset })
+        assertEquals(listOf("line0\nline1", "line2\nline3", "line4"), pages.map { it.content.text })
+        assertTrue(pages.all { it.chapterIndex == 0 })
+    }
+
+    @Test
+    fun `якорь начинает страницу с нужной строки`() {
+        val text = AnnotatedString("line0\nline1\nline2\nline3\nline4")
+        val metrics = lineMetrics(text.text)
+        // Строка line3 обычно попадает серединой на вторую страницу (12..23).
+        val pages = sliceChapterPages(0, text, metrics, height = 25, anchorOffset = 18)
+
+        // Страница до якоря стала короче, а страница с якорем начинается ровно с него.
+        assertEquals(listOf(0, 12, 18), pages.map { it.chapterOffset })
+        assertEquals(listOf("line0\nline1", "line2", "line3\nline4"), pages.map { it.content.text })
+    }
+
+    @Test
+    fun `якорь на границе страницы не меняет разбивку`() {
+        val text = AnnotatedString("line0\nline1\nline2\nline3\nline4")
+        val metrics = lineMetrics(text.text)
+        val pages = sliceChapterPages(0, text, metrics, height = 25, anchorOffset = 12)
+        assertEquals(listOf(0, 12, 24), pages.map { it.chapterOffset })
+    }
+
+    @Test
+    fun `пустая строка не начинает страницу`() {
+        val text = AnnotatedString("line0\n\nline2")
+        val metrics = lineMetrics(text.text)
+        val pages = sliceChapterPages(0, text, metrics, height = 15)
+
+        assertEquals(listOf(0, 7), pages.map { it.chapterOffset })
+        assertEquals(listOf("line0", "line2"), pages.map { it.content.text })
+    }
+
+    @Test
+    fun `кэш строк измеряет главу один раз`() = runBlocking {
+        val text = AnnotatedString("line0\nline1")
+        val metrics = lineMetrics(text.text)
+        val cache = ChapterLineCache(2)
+        var calls = 0
+
+        assertFalse(cache.isComplete(listOf(text, AnnotatedString("вторая"))))
+        val first = cache.getOrMeasure(0) {
+            calls++
+            metrics
+        }
+        val second = cache.getOrMeasure(0) {
+            calls++
+            metrics
+        }
+
+        assertSame(metrics, first)
+        assertSame(metrics, second)
+        assertEquals(1, calls)
+        assertSame(metrics, cache.peek(0))
+        assertFalse(cache.isComplete(listOf(text, AnnotatedString("вторая"))))
+        assertTrue(cache.isComplete(listOf(text, AnnotatedString(""))))
+    }
+}

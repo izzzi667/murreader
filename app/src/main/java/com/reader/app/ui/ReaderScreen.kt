@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -42,11 +45,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -403,9 +408,7 @@ private fun ScrolledReader(
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf(0) }
-    // Читалка открывается в полноэкранном режиме: панели — временный оверлей,
-    // поэтому их появление не меняет вёрстку текста.
-    var chromeVisible by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
@@ -504,27 +507,85 @@ private fun ScrolledReader(
     }
 
     SystemBarsVisible(chromeVisible)
+    // Высота верхней панели запоминается, чтобы тексту не приходилось прыгать вверх
+    // при включении полноэкранного режима: освободившееся место уходит вниз.
+    var chromeTop by remember { mutableStateOf(0.dp) }
+    // Полноэкранная строка прогресса не должна перекрывать текст: оставляем под неё место.
+    val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
+    val fullscreenBottom = if (fullscreenOverlayVisible) {
+        FullscreenOverlayHeight +
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
 
     Box(Modifier.fillMaxSize()) {
-        // Текст занимает весь экран и не зависит от панелей: включение и выключение
-        // полноэкранного режима не пересчитывает вёрстку и не сдвигает страницу.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        // Долгое нажатие выделяет текст, а не считаетcя тапом.
-                        onLongPress = {},
-                        onTap = { offset ->
-                            if (selection != null) {
-                                clearSelection()
-                            } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
-                                chromeVisible = !chromeVisible
+        Scaffold(
+            topBar = {
+                if (chromeVisible) {
+                    ReaderTopBar(
+                        title = title,
+                        author = state.book?.author,
+                        onLibrary = ::saveAndBack,
+                        onSettings = { showSettings = true },
+                    )
+                }
+            },
+            bottomBar = {
+                if (chromeVisible && items.isNotEmpty()) {
+                    ReaderBottomBar(
+                        progress = fraction,
+                        ticks = ticks,
+                        clock = clock,
+                        percent = percentText,
+                        showClock = settings.showClock,
+                        showPercent = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        bookmarked = currentBookmarked,
+                        bookmarkTicks = bookmarkTicks,
+                        onSeek = ::seek,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            val existing = visibleBookmark
+                            if (existing != null) {
+                                viewModel.deleteBookmark(existing.id)
+                            } else {
+                                currentPosition?.let { position ->
+                                    val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
                             }
                         },
+                        onNotes = { showNotes = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
                     )
-                },
-        ) {
+                }
+            },
+        ) { padding ->
+            if (chromeVisible) {
+                val top = padding.calculateTopPadding()
+                SideEffect { if (top > 0.dp) chromeTop = top }
+            }
+            val contentPadding = if (chromeVisible) padding else PaddingValues(top = chromeTop, bottom = fullscreenBottom)
+            Box(
+                Modifier
+                    .padding(contentPadding)
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            // Долгое нажатие выделяет текст, а не считаетcя тапом.
+                            onLongPress = {},
+                            onTap = { offset ->
+                                if (selection != null) {
+                                    clearSelection()
+                                } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
+                                    chromeVisible = !chromeVisible
+                                }
+                            },
+                        )
+                    },
+            ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -631,58 +692,6 @@ private fun ScrolledReader(
                             }
                         }
                     }
-                }
-            }
-
-        if (chromeVisible) {
-            // Панели лежат поверх текста, не меняя его геометрию.
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                ReaderTopBar(
-                    title = title,
-                    author = state.book?.author,
-                    onLibrary = ::saveAndBack,
-                    onSettings = { showSettings = true },
-                )
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                if (items.isNotEmpty()) {
-                    ReaderBottomBar(
-                        progress = fraction,
-                        ticks = ticks,
-                        clock = clock,
-                        percent = percentText,
-                        showClock = settings.showClock,
-                        showPercent = settings.showStatus,
-                        showProgress = settings.showProgress,
-                        bookmarked = currentBookmarked,
-                        bookmarkTicks = bookmarkTicks,
-                        onSeek = ::seek,
-                        onSearch = { showSearch = true },
-                        onToggleBookmark = {
-                            val existing = visibleBookmark
-                            if (existing != null) {
-                                viewModel.deleteBookmark(existing.id)
-                            } else {
-                                currentPosition?.let { position ->
-                                    val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
-                                    pendingBookmark = position to preview
-                                }
-                            }
-                        },
-                        onNotes = { showNotes = true },
-                        onChapters = { showChapters = true },
-                        onFonts = { showFonts = true },
-                    )
                 }
             }
         }
@@ -986,9 +995,7 @@ private fun PagedReader(
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var settingsTab by rememberSaveable { mutableStateOf(0) }
-    // Читалка открывается в полноэкранном режиме: панели — временный оверлей,
-    // поэтому их появление не меняет вёрстку текста.
-    var chromeVisible by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
@@ -1083,8 +1090,8 @@ private fun PagedReader(
         }
     }
 
-    LaunchedEffect(pages) {
-        if (pages.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(pages, restored) {
+        if (!restored || pages.isEmpty()) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }.collectLatest { page ->
             pages.getOrNull(page)?.let { p ->
                 val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
@@ -1123,7 +1130,7 @@ private fun PagedReader(
     }
 
     fun saveAndBack() {
-        saveCurrentPage()
+        if (restored) saveCurrentPage()
         onBack()
     }
     BackHandler(onBack = ::saveAndBack)
@@ -1149,11 +1156,75 @@ private fun PagedReader(
     }
 
     SystemBarsVisible(chromeVisible)
+    // В обычном режиме текст начинается под верхней панелью, в полноэкранном —
+    // на том же месте: меняется только нижняя граница страницы.
+    var chromeTop by remember { mutableStateOf(0.dp) }
+    // Полноэкранная строка прогресса не должна перекрывать текст: оставляем под неё место.
+    val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
+    val fullscreenBottom = if (fullscreenOverlayVisible) {
+        FullscreenOverlayHeight +
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
 
     Box(Modifier.fillMaxSize()) {
-        // Страница занимает весь экран: панели лишь накладываются сверху, поэтому
-        // переход в полноэкранный режим не меняет геометрию и не запускает переразбивку.
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                if (chromeVisible) {
+                    ReaderTopBar(
+                        title = title,
+                        author = state.book?.author,
+                        onLibrary = ::saveAndBack,
+                        onSettings = { showSettings = true },
+                    )
+                }
+            },
+            bottomBar = {
+                if (chromeVisible && pages.isNotEmpty()) {
+                    ReaderBottomBar(
+                        progress = percent,
+                        ticks = ticks,
+                        clock = clock,
+                        percent = percentText,
+                        showClock = settings.showClock,
+                        showPercent = settings.showStatus,
+                        showProgress = settings.showProgress,
+                        bookmarked = currentBookmarked,
+                        bookmarkTicks = bookmarkTicks,
+                        progressLoading = paginating,
+                        onSeek = ::seek,
+                        onSearch = { showSearch = true },
+                        onToggleBookmark = {
+                            val existing = currentPageBookmark
+                            if (existing != null) {
+                                viewModel.deleteBookmark(existing.id)
+                            } else {
+                                currentPosition?.let { position ->
+                                    val preview = currentPage?.let { page ->
+                                        page.image?.alt ?: previewText(page.content.text)
+                                    }.orEmpty()
+                                    pendingBookmark = position to preview
+                                }
+                            }
+                        },
+                        onNotes = { showNotes = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
+                    )
+                }
+            },
+        ) { padding ->
+            if (chromeVisible) {
+                val top = padding.calculateTopPadding()
+                SideEffect { if (top > 0.dp) chromeTop = top }
+            }
+            val contentPadding = if (chromeVisible) padding else PaddingValues(top = chromeTop, bottom = fullscreenBottom)
+            BoxWithConstraints(
+                Modifier
+                    .padding(contentPadding)
+                    .fillMaxSize(),
+            ) {
                 val widthPx = with(screenDensity) {
                     (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx().toInt()
                 }
@@ -1162,6 +1233,35 @@ private fun PagedReader(
                 }
                 val textWidthPx = with(screenDensity) {
                     (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx()
+                }
+
+                // Строки глав зависят от ширины и шрифта, но не от высоты страницы:
+                // показ/скрытие нижней панели только перерезает их на новые страницы.
+                val lineCache = remember(
+                    parsed,
+                    widthPx,
+                    textStyle,
+                    headingSize,
+                    settings.paragraphGap,
+                    settings.firstLineIndent,
+                ) {
+                    ChapterLineCache(parsed.chapters.size)
+                }
+
+                // Даже если страницы взяты из кэша на диске, заранее измеряем строки
+                // в фоне — тогда первое переключение полноэкранного режима будет мгновенным.
+                LaunchedEffect(lineCache, parsed, chapterTexts) {
+                    if (lineCache.isComplete(chapterTexts)) return@LaunchedEffect
+                    withContext(Dispatchers.Default) {
+                        parsed.chapters.indices.forEach { index ->
+                            val text = chapterTexts.getOrNull(index) ?: return@forEach
+                            if (text.isNotEmpty()) {
+                                lineCache.getOrMeasure(index) {
+                                    measureChapterLines(text, measurer, widthPx, textStyle)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 LaunchedEffect(
@@ -1201,7 +1301,11 @@ private fun PagedReader(
                         PageMemoryCache.put(fingerprint, it)
                     }
 
-                    if (cached != null) {
+                    val linesReady = lineCache.isComplete(chapterTexts)
+                    // Готовый кэш страниц подходит без привязки к тексту; если же
+                    // строки уже измерены, пересобираем страницы от текущей строки,
+                    // чтобы при смене высоты текст не прыгал.
+                    if (cached != null && (anchor == null || !linesReady)) {
                         pages = cached
                         paginating = false
                         if (anchor != null) {
@@ -1210,12 +1314,18 @@ private fun PagedReader(
                         return@LaunchedEffect
                     }
 
-                    paginating = true
+                    if (!linesReady) paginating = true
                     val result = withContext(Dispatchers.Default) {
                         paginateBook(
-                            parsed.chapters, measurer, widthPx, heightPx, textStyle, headingSize,
-                            indent = indentFor(settings),
-                            paragraphGap = settings.paragraphGap,
+                            chapters = parsed.chapters,
+                            layouts = layouts,
+                            chapterTexts = chapterTexts,
+                            height = heightPx,
+                            lineCache = lineCache,
+                            measureLines = { _, text ->
+                                measureChapterLines(text, measurer, widthPx, textStyle)
+                            },
+                            anchor = anchor,
                         ) { partial ->
                             // Постепенно показываем только первую разбивку: при пересчёте
                             // нельзя подменять текст под читателем, ждём готового результата.
@@ -1227,10 +1337,11 @@ private fun PagedReader(
                         paginating = false
                         if (anchor != null) {
                             pagerState.scrollToPage(pageAt(result, anchor.first, anchor.second))
-                        }
-                        PageMemoryCache.put(fingerprint, result)
-                        withContext(Dispatchers.IO) {
-                            viewModel.pageCache.write(bookId, fingerprint, result.map { it.toCachedPage() })
+                        } else {
+                            PageMemoryCache.put(fingerprint, result)
+                            withContext(Dispatchers.IO) {
+                                viewModel.pageCache.write(bookId, fingerprint, result.map { it.toCachedPage() })
+                            }
                         }
                     }
                 }
@@ -1399,61 +1510,6 @@ private fun PagedReader(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth(),
-                    )
-                }
-            }
-
-        if (chromeVisible) {
-            // Панели лежат поверх текста, не меняя его геометрию.
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                ReaderTopBar(
-                    title = title,
-                    author = state.book?.author,
-                    onLibrary = ::saveAndBack,
-                    onSettings = { showSettings = true },
-                )
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                if (pages.isNotEmpty()) {
-                    ReaderBottomBar(
-                        progress = percent,
-                        ticks = ticks,
-                        clock = clock,
-                        percent = percentText,
-                        showClock = settings.showClock,
-                        showPercent = settings.showStatus,
-                        showProgress = settings.showProgress,
-                        bookmarked = currentBookmarked,
-                        bookmarkTicks = bookmarkTicks,
-                        progressLoading = paginating,
-                        onSeek = ::seek,
-                        onSearch = { showSearch = true },
-                        onToggleBookmark = {
-                            val existing = currentPageBookmark
-                            if (existing != null) {
-                                viewModel.deleteBookmark(existing.id)
-                            } else {
-                                currentPosition?.let { position ->
-                                    val preview = currentPage?.let { page ->
-                                        page.image?.alt ?: previewText(page.content.text)
-                                    }.orEmpty()
-                                    pendingBookmark = position to preview
-                                }
-                            }
-                        },
-                        onNotes = { showNotes = true },
-                        onChapters = { showChapters = true },
-                        onFonts = { showFonts = true },
                     )
                 }
             }
