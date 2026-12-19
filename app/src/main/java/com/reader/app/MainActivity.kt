@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
@@ -59,12 +60,34 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 NavHost(navController = navController, startDestination = destination) {
                     composable("library") {
-                        LibraryScreen(onOpenBook = { id -> navController.navigate("reader/$id") })
+                        LibraryScreen(
+                            onOpenBook = { id -> navController.navigate("reader/$id") },
+                            onOpenBookAt = { id, position ->
+                                navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
+                            },
+                        )
                     }
                     composable("reader/{bookId}") { entry ->
                         val bookId = entry.arguments?.getString("bookId").orEmpty()
                         ReaderScreen(
                             bookId = bookId,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate("library") {
+                                        popUpTo(navController.graph.id) { inclusive = true }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    // Открытие книги сразу на позиции цитаты из библиотеки.
+                    composable("reader/{bookId}/{chapter}/{paragraph}") { entry ->
+                        val bookId = entry.arguments?.getString("bookId").orEmpty()
+                        val chapter = entry.arguments?.getString("chapter")?.toIntOrNull() ?: 0
+                        val paragraph = entry.arguments?.getString("paragraph")?.toIntOrNull() ?: 0
+                        ReaderScreen(
+                            bookId = bookId,
+                            startPosition = BookPosition(chapter, paragraph),
                             onBack = {
                                 if (!navController.popBackStack()) {
                                     navController.navigate("library") {

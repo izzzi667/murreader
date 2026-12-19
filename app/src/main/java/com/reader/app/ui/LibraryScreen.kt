@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,19 +22,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,12 +59,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.reader.app.R
 import com.reader.app.data.Book
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
+import com.reader.app.data.Quote
+import com.reader.app.data.QuoteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,14 +80,18 @@ import java.io.File
 @Composable
 fun LibraryScreen(
     onOpenBook: (String) -> Unit,
+    onOpenBookAt: (String, BookPosition) -> Unit = { _, _ -> },
     viewModel: LibraryViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.import(uris)
     }
     val snackbarHostState = remember { SnackbarHostState() }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var showSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -80,11 +100,39 @@ fun LibraryScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Библиотека") }) },
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.library)) },
+                    actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
+                        }
+                    },
+                )
+                TabRow(selectedTabIndex = tab) {
+                    val quoteCount = state.quotes.values.sumOf { it.size }
+                    val bookmarkCount = state.bookmarks.values.sumOf { it.size }
+                    listOf(
+                        stringResource(R.string.library_tab_books),
+                        "${stringResource(R.string.quotes)} ($quoteCount)",
+                        "${stringResource(R.string.bookmarks)} ($bookmarkCount)",
+                    ).forEachIndexed { index, label ->
+                        Tab(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            text = { Text(label) },
+                        )
+                    }
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { launcher.launch(arrayOf("*/*")) }) {
-                Icon(Icons.Filled.Add, contentDescription = "Добавить книги")
+            if (tab == 0) {
+                FloatingActionButton(onClick = { launcher.launch(arrayOf("*/*")) }) {
+                    Icon(Icons.Filled.Add, contentDescription = "Добавить книги")
+                }
             }
         },
     ) { padding ->
@@ -93,26 +141,28 @@ fun LibraryScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            when {
-                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            when (tab) {
+                0 -> BooksTab(
+                    state = state,
+                    viewModel = viewModel,
+                    onOpenBook = onOpenBook,
+                    onDelete = { bookToDelete = it },
+                )
 
-                state.books.isEmpty() -> EmptyLibrary(Modifier.align(Alignment.Center))
+                1 -> QuotesTab(
+                    quotes = state.quotes,
+                    books = state.books,
+                    colorNames = settings.quoteColorNames,
+                    onOpen = { book, position -> onOpenBookAt(book.id, position) },
+                    onDelete = viewModel::deleteQuote,
+                )
 
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(state.books, key = { it.id }) { book ->
-                        BookRow(
-                            book = book,
-                            coverFile = viewModel.coverFile(book),
-                            progress = state.progress[book.id],
-                            onClick = { onOpenBook(book.id) },
-                            onDelete = { bookToDelete = book },
-                        )
-                    }
-                }
+                else -> BookmarksTab(
+                    bookmarks = state.bookmarks,
+                    books = state.books,
+                    onOpen = { book, position -> onOpenBookAt(book.id, position) },
+                    onDelete = viewModel::deleteBookmark,
+                )
             }
         }
     }
@@ -121,18 +171,239 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { bookToDelete = null },
             title = { Text("Удалить книгу?") },
-            text = { Text("«${book.title}» будет удалена из библиотеки.") },
+            text = { Text("«${book.title}» будет удалена из библиотеки. Цитаты и прогресс останутся.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.delete(book)
                     bookToDelete = null
-                }) { Text("Удалить") }
+                }) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { bookToDelete = null }) { Text("Отмена") }
+                TextButton(onClick = { bookToDelete = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
+
+    if (showSettings) {
+        SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
+    }
+}
+
+@Composable
+private fun BooksTab(
+    state: LibraryUiState,
+    viewModel: LibraryViewModel,
+    onOpenBook: (String) -> Unit,
+    onDelete: (Book) -> Unit,
+) {
+    when {
+        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+
+        state.books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyLibrary()
+        }
+
+        else -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(state.books, key = { it.id }) { book ->
+                BookRow(
+                    book = book,
+                    coverFile = viewModel.coverFile(book),
+                    progress = state.progress[book.id],
+                    onClick = { onOpenBook(book.id) },
+                    onDelete = { onDelete(book) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuotesTab(
+    quotes: Map<String, List<Quote>>,
+    books: List<Book>,
+    colorNames: Map<QuoteColor, String>,
+    onOpen: (Book, BookPosition) -> Unit,
+    onDelete: (String, String) -> Unit,
+) {
+    val byId = remember(books) { books.associateBy { it.id } }
+    val groups = remember(quotes, byId) {
+        quotes.entries
+            .map { (bookId, list) ->
+                Triple(
+                    bookId,
+                    byId[bookId],
+                    list.sortedWith(compareBy({ it.position.chapterIndex }, { it.position.paragraphIndex })),
+                )
+            }
+            .sortedWith(
+                compareByDescending<Triple<String, Book?, List<Quote>>> { it.second != null }
+                    .thenBy { it.second?.title ?: it.third.firstOrNull()?.bookTitle.orEmpty() },
+            )
+    }
+
+    if (groups.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyNotes(stringResource(R.string.no_quotes))
+        }
+        return
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        groups.forEach { (bookId, book, list) ->
+            item(key = "head-$bookId") {
+                GroupHeader(
+                    book = book,
+                    storedTitle = list.firstOrNull()?.bookTitle,
+                    countLabel = pluralStringResource(R.plurals.quote_count, list.size, list.size),
+                )
+            }
+            items(list, key = { "$bookId-${it.id}" }) { quote ->
+                ListItem(
+                    headlineContent = {
+                        Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    },
+                    supportingContent = {
+                        val labels = quote.displayColors.map { it.label(colorNames) }
+                        val position = stringResource(
+                            R.string.quote_position,
+                            quote.position.chapterIndex + 1,
+                            quote.position.paragraphIndex + 1,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            quote.displayColors.forEach { color ->
+                                Box(
+                                    Modifier
+                                        .padding(end = 4.dp)
+                                        .size(8.dp)
+                                        .background(color.uiColor(), RoundedCornerShape(50)),
+                                )
+                            }
+                            Text((labels + position).joinToString(" · "))
+                        }
+                    },
+                    leadingContent = {
+                        Icon(
+                            Icons.Filled.FormatQuote,
+                            contentDescription = null,
+                            tint = quote.displayColors.first().uiColor(),
+                        )
+                    },
+                    trailingContent = {
+                        IconButton(onClick = { onDelete(bookId, quote.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                        }
+                    },
+                    modifier = if (book != null) {
+                        Modifier.clickable { onOpen(book, quote.position) }
+                    } else {
+                        Modifier
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookmarksTab(
+    bookmarks: Map<String, List<Bookmark>>,
+    books: List<Book>,
+    onOpen: (Book, BookPosition) -> Unit,
+    onDelete: (String, String) -> Unit,
+) {
+    val byId = remember(books) { books.associateBy { it.id } }
+    val groups = remember(bookmarks, byId) {
+        bookmarks.entries
+            .map { (bookId, list) ->
+                Triple(
+                    bookId,
+                    byId[bookId],
+                    list.sortedWith(compareBy({ it.position.chapterIndex }, { it.position.paragraphIndex })),
+                )
+            }
+            .sortedWith(
+                compareByDescending<Triple<String, Book?, List<Bookmark>>> { it.second != null }
+                    .thenBy { it.second?.title ?: it.third.firstOrNull()?.bookTitle.orEmpty() },
+            )
+    }
+
+    if (groups.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyNotes(stringResource(R.string.no_bookmarks))
+        }
+        return
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        groups.forEach { (bookId, book, list) ->
+            item(key = "head-$bookId") {
+                GroupHeader(
+                    book = book,
+                    storedTitle = list.firstOrNull()?.bookTitle,
+                    countLabel = pluralStringResource(R.plurals.bookmark_count, list.size, list.size),
+                )
+            }
+            items(list, key = { "$bookId-${it.id}" }) { bookmark ->
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            stringResource(
+                                R.string.quote_position,
+                                bookmark.position.chapterIndex + 1,
+                                bookmark.position.paragraphIndex + 1,
+                            ),
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                    trailingContent = {
+                        IconButton(onClick = { onDelete(bookId, bookmark.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                        }
+                    },
+                    modifier = if (book != null) {
+                        Modifier.clickable { onOpen(book, bookmark.position) }
+                    } else {
+                        Modifier
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+/** Заголовок группы заметок одной книги. */
+@Composable
+private fun GroupHeader(book: Book?, storedTitle: String?, countLabel: String) {
+    ListItem(
+        headlineContent = {
+            Text(
+                book?.title
+                    ?: storedTitle?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.deleted_book),
+                style = MaterialTheme.typography.titleSmall,
+            )
+        },
+        supportingContent = {
+            Text(
+                if (book == null) "$countLabel · ${stringResource(R.string.deleted_book)}" else countLabel,
+            )
+        },
+    )
 }
 
 @Composable
@@ -189,7 +460,7 @@ private fun BookRow(
                 }
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = "Удалить")
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
             }
         }
     }

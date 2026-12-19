@@ -4,15 +4,23 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.reader.app.data.AnnotationsStore
+import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
+import com.reader.app.data.Bookmark
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.Quote
+import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
 import com.reader.app.parser.CoverExtractor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,18 +30,29 @@ data class LibraryUiState(
     val books: List<Book> = emptyList(),
     /** Доля прочитанного по книгам для полосок на полке. */
     val progress: Map<String, Float> = emptyMap(),
+    /** Цитаты всех книг: живут и после удаления книги из библиотеки. */
+    val quotes: Map<String, List<Quote>> = emptyMap(),
+    /** Закладки всех книг. */
+    val bookmarks: Map<String, List<Bookmark>> = emptyMap(),
     val loading: Boolean = true,
     val message: String? = null,
 )
 
-class LibraryViewModel(application: Application) : AndroidViewModel(application) {
+class LibraryViewModel(application: Application) : AndroidViewModel(application), SettingsActions {
 
     private val repository = LibraryRepository(application)
-    private val settingsStore = SettingsStore(application)
+    override val settingsStore = SettingsStore(application)
+    override val settingsScope: CoroutineScope get() = viewModelScope
+    private val annotationsStore = AnnotationsStore(application)
+    private val backupManager = BackupManager(application)
     private val textCache = BookTextCache(File(application.filesDir, "cache/text"))
     private val pageCache = PageCache(File(application.filesDir, "cache/pages"))
     private val _state = MutableStateFlow(LibraryUiState())
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
+
+    /** Настройки нужны для названий цветов цитат. */
+    val settings: StateFlow<ReaderSettings> = settingsStore.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
 
     /** Книги, для которых обложку уже пытались извлечь (чтобы не повторять на каждый refresh). */
     private val coverChecked = mutableSetOf<String>()
@@ -43,6 +62,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             settingsStore.bookPercents().collect { percents ->
                 _state.update { it.copy(progress = percents) }
+            }
+        }
+        viewModelScope.launch {
+            annotationsStore.allQuotes().collect { quotes ->
+                _state.update { it.copy(quotes = quotes) }
+            }
+        }
+        viewModelScope.launch {
+            annotationsStore.allBookmarks().collect { bookmarks ->
+                _state.update { it.copy(bookmarks = bookmarks) }
             }
         }
     }
@@ -102,9 +131,27 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 textCache.delete(book.id)
                 pageCache.delete(book.id)
             }
+            // Цитаты и прогресс книги не трогаем: цитаты должны пережить удаление.
             refresh()
         }
     }
+
+    fun deleteQuote(bookId: String, quoteId: String) {
+        viewModelScope.launch { annotationsStore.removeQuote(bookId, quoteId) }
+    }
+
+    fun deleteBookmark(bookId: String, bookmarkId: String) {
+        viewModelScope.launch { annotationsStore.removeBookmark(bookId, bookmarkId) }
+    }
+
+    override suspend fun exportBackup(uri: Uri): String = runCatching {
+        backupManager.exportTo(uri)
+        "Копия сохранена"
+    }.getOrElse { "Не удалось сохранить копию" }
+
+    override suspend fun importBackup(uri: Uri): String = runCatching {
+        "Восстановлено записей: ${backupManager.importFrom(uri)}"
+    }.getOrElse { "Не удалось прочитать копию" }
 
     fun consumeMessage() {
         _state.update { it.copy(message = null) }
