@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.reader.app.data.AnnotationsStore
 import com.reader.app.data.Book
 import com.reader.app.data.BookPosition
+import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
 import com.reader.app.data.LibraryRepository
 import com.reader.app.data.PageTurn
@@ -19,6 +20,7 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
+import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +63,12 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
     private val settingsStore = SettingsStore(application)
     private val annotationsStore = AnnotationsStore(application)
 
+    /** Кэш разбивки на страницы: одно и то же открытие книги больше не пересчитывается. */
+    internal val pageCache = PageCache(File(application.filesDir, "cache/pages"))
+
+    /** Кэш разобранного текста: не парсим книгу заново при каждом открытии. */
+    internal val textCache = BookTextCache(File(application.filesDir, "cache/text"))
+
     val settings: StateFlow<ReaderSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
 
@@ -94,29 +102,37 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
             val position = settingsStore.position(bookId).firstOrNull()
             val pagePosition = settingsStore.pagePosition(bookId).firstOrNull()
             val file = repository.booksFile(book)
-            runCatching { withContext(Dispatchers.IO) { BookParser.parse(file, book.format) } }
-                .onSuccess { parsed ->
-                    _state.update {
-                        it.copy(
-                            book = book,
-                            bookFile = file,
-                            parsed = parsed,
-                            loading = false,
-                            initialParagraph = paragraph,
-                            initialPage = page,
-                            initialPosition = position,
-                            initialPagePosition = pagePosition,
-                        )
-                    }
-                    if (parsed.title.isNotBlank() && (parsed.title != book.title || parsed.author != book.author)) {
-                        repository.updateBook(book.copy(title = parsed.title, author = parsed.author ?: book.author))
-                    }
+            val fingerprint = textCacheFingerprint(bookId, file.length(), file.lastModified())
+            val cached = withContext(Dispatchers.IO) { textCache.read(bookId, fingerprint) }
+            var parseError: Throwable? = null
+            val parsed = cached ?: runCatching {
+                withContext(Dispatchers.IO) { BookParser.parse(file, book.format) }
+            }.onFailure { parseError = it }.getOrNull()?.also { fresh ->
+                withContext(Dispatchers.IO) { textCache.write(bookId, fingerprint, fresh) }
+            }
+
+            if (parsed == null) {
+                _state.update {
+                    it.copy(book = book, loading = false, error = parseError?.message ?: "Не удалось открыть книгу")
                 }
-                .onFailure { e ->
-                    _state.update {
-                        it.copy(book = book, loading = false, error = e.message ?: "Не удалось открыть книгу")
-                    }
-                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    book = book,
+                    bookFile = file,
+                    parsed = parsed,
+                    loading = false,
+                    initialParagraph = paragraph,
+                    initialPage = page,
+                    initialPosition = position,
+                    initialPagePosition = pagePosition,
+                )
+            }
+            if (parsed.title.isNotBlank() && (parsed.title != book.title || parsed.author != book.author)) {
+                repository.updateBook(book.copy(title = parsed.title, author = parsed.author ?: book.author))
+            }
         }
     }
 

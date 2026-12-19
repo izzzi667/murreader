@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.reader.app.data.Book
+import com.reader.app.data.BookTextCache
 import com.reader.app.data.LibraryRepository
 import com.reader.app.parser.CoverExtractor
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,8 @@ data class LibraryUiState(
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val textCache = BookTextCache(File(application.filesDir, "cache/text"))
+    private val pageCache = PageCache(File(application.filesDir, "cache/pages"))
     private val _state = MutableStateFlow(LibraryUiState())
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
@@ -86,6 +89,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun delete(book: Book) {
         viewModelScope.launch {
             repository.deleteBook(book)
+            withContext(Dispatchers.IO) {
+                textCache.delete(book.id)
+                pageCache.delete(book.id)
+            }
             refresh()
         }
     }

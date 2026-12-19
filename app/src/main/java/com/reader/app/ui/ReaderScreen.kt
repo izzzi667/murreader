@@ -678,6 +678,9 @@ private fun PagedReader(
     val paginationRun = remember { AtomicInteger() }
 
     val layouts = remember(parsed) { layoutBook(parsed) }
+    val chapterTexts = remember(parsed, headingSize) {
+        parsed.chapters.map { layoutChapter(it).toAnnotatedString(headingSize) }
+    }
 
     var selection by remember { mutableStateOf<IntRange?>(null) }
     var selectionPage by remember { mutableStateOf<Int?>(null) }
@@ -834,6 +837,33 @@ private fun PagedReader(
                     } else {
                         null
                     }
+
+                    // Разбивка зависит только от книги, настроек и размеров экрана:
+                    // если такой вариант уже считали, берём его из памяти или с диска.
+                    val bookId = assets?.bookId ?: "unknown"
+                    val fingerprint = pageFingerprint(
+                        bookId = bookId,
+                        fileSize = assets?.file?.length() ?: 0L,
+                        fileModified = assets?.file?.lastModified() ?: 0L,
+                        settings = settings,
+                        width = widthPx,
+                        height = heightPx,
+                    )
+                    val cached = PageMemoryCache.get(fingerprint) ?: withContext(Dispatchers.IO) {
+                        viewModel.pageCache.read(bookId, fingerprint)
+                    }?.map { it.toReaderPage(parsed, chapterTexts) }?.also {
+                        PageMemoryCache.put(fingerprint, it)
+                    }
+
+                    if (cached != null) {
+                        pages = cached
+                        paginating = false
+                        if (anchor != null) {
+                            pagerState.scrollToPage(pageAt(cached, anchor.first, anchor.second))
+                        }
+                        return@LaunchedEffect
+                    }
+
                     paginating = true
                     val result = withContext(Dispatchers.Default) {
                         paginateBook(
@@ -849,6 +879,10 @@ private fun PagedReader(
                         paginating = false
                         if (anchor != null) {
                             pagerState.scrollToPage(pageAt(result, anchor.first, anchor.second))
+                        }
+                        PageMemoryCache.put(fingerprint, result)
+                        withContext(Dispatchers.IO) {
+                            viewModel.pageCache.write(bookId, fingerprint, result.map { it.toCachedPage() })
                         }
                     }
                 }

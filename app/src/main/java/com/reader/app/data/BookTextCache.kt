@@ -1,0 +1,122 @@
+package com.reader.app.data
+
+import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.ParsedBook
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.security.MessageDigest
+
+private const val TEXT_CACHE_VERSION = 1
+private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
+
+/** Отпечаток книги для кэша текста: файл книги и версия формата. */
+internal fun textCacheFingerprint(bookId: String, fileSize: Long, fileModified: Long): String {
+    val raw = "$TEXT_CACHE_VERSION|$bookId|$fileSize|$fileModified"
+    return MessageDigest.getInstance("MD5")
+        .digest(raw.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * Кэш разобранной книги в компактном бинарном виде: повторное открытие
+ * не тратит время на парсинг EPUB/FB2/MOBI. Инвалидируется по файлу книги
+ * и версии формата.
+ */
+class BookTextCache(private val dir: File) {
+
+    fun read(bookId: String, fingerprint: String): ParsedBook? = runCatching {
+        val file = fileFor(bookId, fingerprint)
+        if (!file.exists()) return null
+        DataInputStream(file.inputStream().buffered()).use { input ->
+            if (input.readInt() != TEXT_CACHE_MAGIC) return null
+            if (input.readInt() != TEXT_CACHE_VERSION) return null
+            if (input.readString() != fingerprint) return null
+
+            val title = input.readString()
+            val author = input.readNullableString()
+            val chapters = List(input.readInt()) {
+                val chapterTitle = input.readNullableString()
+                val paragraphs = List(input.readInt()) { input.readString() }
+                val images = List(input.readInt()) {
+                    ChapterImage(
+                        sourceRef = input.readString(),
+                        afterParagraph = input.readInt(),
+                        width = input.readInt(),
+                        height = input.readInt(),
+                        mediaType = input.readString(),
+                        alt = input.readNullableString(),
+                    )
+                }
+                ParsedBook.Chapter(chapterTitle, paragraphs, images)
+            }
+            ParsedBook(title, author, chapters)
+        }.also { file.setLastModified(System.currentTimeMillis()) }
+    }.getOrNull()
+
+    fun write(bookId: String, fingerprint: String, book: ParsedBook) {
+        runCatching {
+            dir.mkdirs()
+            DataOutputStream(fileFor(bookId, fingerprint).outputStream().buffered()).use { out ->
+                out.writeInt(TEXT_CACHE_MAGIC)
+                out.writeInt(TEXT_CACHE_VERSION)
+                out.writeString(fingerprint)
+                out.writeString(book.title)
+                out.writeNullableString(book.author)
+                out.writeInt(book.chapters.size)
+                book.chapters.forEach { chapter ->
+                    out.writeNullableString(chapter.title)
+                    out.writeInt(chapter.paragraphs.size)
+                    chapter.paragraphs.forEach { out.writeString(it) }
+                    out.writeInt(chapter.images.size)
+                    chapter.images.forEach { image ->
+                        out.writeString(image.sourceRef)
+                        out.writeInt(image.afterParagraph)
+                        out.writeInt(image.width)
+                        out.writeInt(image.height)
+                        out.writeString(image.mediaType)
+                        out.writeNullableString(image.alt)
+                    }
+                }
+            }
+            prune(bookId)
+        }
+    }
+
+    private fun fileFor(bookId: String, fingerprint: String) = File(dir, "text_${bookId}_$fingerprint.bin")
+
+    /** Удаляет кэш книги (книгу убрали из библиотеки). */
+    fun delete(bookId: String) {
+        val prefix = "text_${bookId}_"
+        dir.listFiles { file -> file.name.startsWith(prefix) }?.forEach { it.delete() }
+    }
+
+    /** Для книги достаточно одного варианта кэша. */
+    private fun prune(bookId: String) {
+        val prefix = "text_${bookId}_"
+        dir.listFiles { file -> file.name.startsWith(prefix) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(1)
+            ?.forEach { it.delete() }
+    }
+}
+
+private fun DataOutputStream.writeString(value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeInt(bytes.size)
+    write(bytes)
+}
+
+private fun DataOutputStream.writeNullableString(value: String?) {
+    writeBoolean(value != null)
+    if (value != null) writeString(value)
+}
+
+private fun DataInputStream.readString(): String {
+    val bytes = ByteArray(readInt())
+    readFully(bytes)
+    return String(bytes, Charsets.UTF_8)
+}
+
+private fun DataInputStream.readNullableString(): String? =
+    if (readBoolean()) readString() else null

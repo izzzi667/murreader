@@ -12,9 +12,6 @@ import androidx.compose.ui.unit.TextUnit
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
 
-/** Сколько символов главы измерять за раз: с запасом на страницу строк. */
-private const val MEASURE_WINDOW = 12_000
-
 /**
  * Одна страница постраничного режима.
  *
@@ -73,48 +70,40 @@ fun paginateBook(
     if (width <= 0 || height <= 0) return emptyList()
 
     val pages = mutableListOf<ReaderPage>()
-    val probeLineHeight = measurer
-        .measure(AnnotatedString("Ag"), bodyStyle, constraints = Constraints(maxWidth = width))
-        .size.height
-        .coerceAtLeast(1)
-    // +2 строки запаса: больше maxLines мы всё равно не отрисуем за страницу.
-    val maxLinesGuess = (height / probeLineHeight) + 2
-    // Окно измерения: с запасом покрывает страницу даже при очень длинных строках.
-    val windowChars = (maxLinesGuess * 300).coerceAtLeast(MEASURE_WINDOW)
 
     chapters.forEachIndexed { chapterIndex, chapter ->
         val layout = layoutChapter(chapter)
         val text = layout.toAnnotatedString(headingSize)
-        var start = 0
-        while (start < text.length) {
-            // Меряем не весь остаток главы, а окно: стоимость разметки не растёт с главой.
-            val windowEnd = (start + windowChars).coerceAtMost(text.length)
-            val remaining = text.subSequence(start, windowEnd)
+
+        if (text.isNotEmpty()) {
+            // Одна раскладка на главу: страницы нарезаются по готовым строкам,
+            // поэтому нет повторных измерений остатка текста на каждую страницу.
             val measured = measurer.measure(
-                text = remaining,
+                text = text,
                 style = bodyStyle,
                 constraints = Constraints(maxWidth = width),
-                maxLines = maxLinesGuess,
             )
+            var line = 0
+            while (line < measured.lineCount) {
+                val pageTop = measured.getLineTop(line)
+                var last = line
+                while (last + 1 < measured.lineCount &&
+                    measured.getLineBottom(last + 1) - pageTop <= height
+                ) {
+                    last++
+                }
+                val pageStart = measured.getLineStart(line)
+                val pageEnd = measured.getLineEnd(last)
+                pages += ReaderPage(chapterIndex, pageStart, text.subSequence(pageStart, pageEnd))
 
-            if (windowEnd == text.length && !measured.hasVisualOverflow && measured.size.height <= height) {
-                pages += ReaderPage(chapterIndex, start, remaining)
-                break
+                line = last + 1
+                // Не тащим пустые строки в начало следующей страницы.
+                while (line < measured.lineCount) {
+                    val from = measured.getLineStart(line)
+                    val to = measured.getLineEnd(line)
+                    if (from < to && text.subSequence(from, to).isBlank()) line++ else break
+                }
             }
-
-            var fitLines = 0
-            for (line in 0 until measured.lineCount) {
-                if (measured.getLineBottom(line) > height) break
-                fitLines = line + 1
-            }
-            if (fitLines == 0) fitLines = 1
-
-            val end = measured.getLineEnd(fitLines - 1).coerceIn(1, remaining.length)
-            pages += ReaderPage(chapterIndex, start, remaining.subSequence(0, end))
-
-            start += end
-            // Не тащим пустые строки в начало следующей страницы.
-            while (start < text.length && text[start] == '\n') start++
         }
 
         // Иллюстрации: отдельная страница сразу после страницы с концом абзаца-якоря.
