@@ -13,6 +13,10 @@
     <string name="quotes">Цитаты</string>
     <string name="no_bookmarks">Закладок пока нет</string>
     <string name="no_quotes">Цитат пока нет</string>
+    <string name="quote_search_hint">Поиск по цитатам</string>
+    <string name="sort">Сортировка</string>
+    <string name="sort_by_date">По дате создания</string>
+    <string name="sort_by_book">По названию книги</string>
     <string name="notes">Закладки и цитаты</string>
     <string name="notes_hint">Долгое нажатие на текст выделяет фрагмент — его можно сохранить как цитату.</string>
     <string name="copy">Копировать</string>

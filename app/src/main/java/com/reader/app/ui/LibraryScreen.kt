@@ -1,6 +1,7 @@
 package com.reader.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,12 +22,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -41,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -71,6 +77,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -175,6 +182,7 @@ fun LibraryScreen(
                     quotes = state.quotes,
                     books = state.books,
                     colorNames = settings.quoteColorNames,
+                    coverFile = viewModel::coverFile,
                     onOpen = { book, position -> onOpenBookAt(book.id, position) },
                     onDelete = viewModel::deleteQuote,
                 )
@@ -182,6 +190,7 @@ fun LibraryScreen(
                 else -> BookmarksTab(
                     bookmarks = state.bookmarks,
                     books = state.books,
+                    coverFile = viewModel::coverFile,
                     onOpen = { book, position -> onOpenBookAt(book.id, position) },
                     onDelete = viewModel::deleteBookmark,
                 )
@@ -251,11 +260,24 @@ private fun BooksTab(
     }
 }
 
+private enum class QuotesSort(@StringRes val labelRes: Int) {
+    Date(R.string.sort_by_date),
+    Book(R.string.sort_by_book),
+}
+
+private data class QuoteGroup(
+    val bookId: String,
+    val book: Book?,
+    val quotes: List<Quote>,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuotesTab(
     quotes: Map<String, List<Quote>>,
     books: List<Book>,
     colorNames: Map<QuoteColor, String>,
+    coverFile: (Book) -> File?,
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
 ) {
@@ -263,115 +285,212 @@ private fun QuotesTab(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, Quote>?>(null) }
-    val groups = remember(quotes, byId) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(QuotesSort.Date) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val deletedBookLabel = stringResource(R.string.deleted_book)
+
+    val groups = remember(quotes, byId, query, sort, deletedBookLabel) {
+        val needle = query.trim()
         quotes.entries
-            .map { (bookId, list) ->
-                Triple(
-                    bookId,
-                    byId[bookId],
-                    list.sortedWith(compareBy({ it.position.chapterIndex }, { it.position.paragraphIndex })),
-                )
+            .mapNotNull { (bookId, list) ->
+                val book = byId[bookId]
+                val matched = if (needle.isEmpty()) {
+                    list
+                } else {
+                    list.filter { it.text.contains(needle, ignoreCase = true) }
+                }
+                if (matched.isEmpty()) return@mapNotNull null
+                val ordered = when (sort) {
+                    QuotesSort.Date -> matched.sortedWith(
+                        compareByDescending<Quote> { it.createdAt }
+                            .thenBy { it.position.chapterIndex }
+                            .thenBy { it.position.paragraphIndex },
+                    )
+
+                    QuotesSort.Book -> matched.sortedWith(
+                        compareBy({ it.position.chapterIndex }, { it.position.paragraphIndex }),
+                    )
+                }
+                QuoteGroup(bookId, book, ordered)
             }
-            .sortedWith(
-                compareByDescending<Triple<String, Book?, List<Quote>>> { it.second != null }
-                    .thenBy { it.second?.title ?: it.third.firstOrNull()?.bookTitle.orEmpty() },
-            )
+            .sortedWith { a, b ->
+                when (sort) {
+                    QuotesSort.Date -> {
+                        val left = a.quotes.maxOfOrNull { it.createdAt } ?: 0L
+                        val right = b.quotes.maxOfOrNull { it.createdAt } ?: 0L
+                        if (left != right) right.compareTo(left) else compareBookTitles(a, b, deletedBookLabel)
+                    }
+
+                    QuotesSort.Book -> compareBookTitles(a, b, deletedBookLabel)
+                }
+            }
     }
 
-    if (groups.isEmpty()) {
+    if (quotes.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EmptyNotes(stringResource(R.string.no_quotes))
         }
         return
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        groups.forEach { (bookId, book, list) ->
-            item(key = "head-$bookId") {
-                GroupHeader(
-                    book = book,
-                    storedTitle = list.firstOrNull()?.bookTitle,
-                    countLabel = pluralStringResource(R.plurals.quote_count, list.size, list.size),
-                )
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(stringResource(R.string.quote_search_hint)) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.search_clear),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+            )
+            Box {
+                IconButton(onClick = { sortMenu = true }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = stringResource(R.string.sort),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                    QuotesSort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(option.labelRes)) },
+                            leadingIcon = {
+                                if (sort == option) Icon(Icons.Filled.Check, contentDescription = null)
+                            },
+                            onClick = {
+                                sort = option
+                                sortMenu = false
+                            },
+                        )
+                    }
+                }
             }
-            items(list, key = { "$bookId-${it.id}" }) { quote ->
-                ListItem(
-                    headlineContent = {
-                        Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    },
-                    supportingContent = {
-                        val labels = quote.displayColors.map { it.label(colorNames) }
-                        val position = stringResource(
-                            R.string.quote_position,
-                            quote.position.chapterIndex + 1,
-                            quote.position.paragraphIndex + 1,
+        }
+
+        if (groups.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyNotes(stringResource(R.string.search_nothing_found))
+            }
+        } else {
+            LazyColumn(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                groups.forEach { group ->
+                    val bookId = group.bookId
+                    val book = group.book
+                    val list = group.quotes
+                    item(key = "head-$bookId") {
+                        GroupHeader(
+                            book = book,
+                            coverFile = book?.let(coverFile),
+                            storedTitle = list.firstOrNull()?.bookTitle,
+                            countLabel = pluralStringResource(R.plurals.quote_count, list.size, list.size),
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            quote.displayColors.forEach { color ->
-                                Box(
-                                    Modifier
-                                        .padding(end = 4.dp)
-                                        .size(8.dp)
-                                        .background(color.uiColor(), RoundedCornerShape(50)),
+                    }
+                    items(list, key = { "$bookId-${it.id}" }) { quote ->
+                        ListItem(
+                            headlineContent = {
+                                Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            },
+                            supportingContent = {
+                                val labels = quote.displayColors.map { it.label(colorNames) }
+                                val position = stringResource(
+                                    R.string.quote_position,
+                                    quote.position.chapterIndex + 1,
+                                    quote.position.paragraphIndex + 1,
                                 )
-                            }
-                            Text((labels + position).joinToString(" · "))
-                        }
-                    },
-                    leadingContent = {
-                        Icon(
-                            Icons.Filled.FormatQuote,
-                            contentDescription = null,
-                            tint = quote.displayColors.first().uiColor(),
-                        )
-                    },
-                    trailingContent = {
-                        var menuOpen by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    quote.displayColors.forEach { color ->
+                                        Box(
+                                            Modifier
+                                                .padding(end = 4.dp)
+                                                .size(8.dp)
+                                                .background(color.uiColor(), RoundedCornerShape(50)),
+                                        )
+                                    }
+                                    Text((labels + position).joinToString(" · "))
+                                }
+                            },
+                            leadingContent = {
                                 Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(R.string.more),
+                                    Icons.Filled.FormatQuote,
+                                    contentDescription = null,
+                                    tint = quote.displayColors.first().uiColor(),
                                 )
-                            }
-                            DropdownMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.copy)) },
-                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                                    onClick = {
-                                        menuOpen = false
-                                        clipboard.setText(AnnotatedString(quote.text))
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.share)) },
-                                    leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                                    onClick = {
-                                        menuOpen = false
-                                        shareText(context, quote.text)
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.delete)) },
-                                    leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                                    onClick = {
-                                        menuOpen = false
-                                        pendingDelete = bookId to quote
-                                    },
-                                )
-                            }
-                        }
-                    },
-                    modifier = if (book != null) {
-                        Modifier.clickable { onOpen(book, quote.position) }
-                    } else {
-                        Modifier
-                    },
-                )
-                HorizontalDivider()
+                            },
+                            trailingContent = {
+                                var menuOpen by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = stringResource(R.string.more),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.copy)) },
+                                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                clipboard.setText(AnnotatedString(quote.text))
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.share)) },
+                                            leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                shareText(context, quote.text)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.delete)) },
+                                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                pendingDelete = bookId to quote
+                                            },
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = if (book != null) {
+                                Modifier.clickable { onOpen(book, quote.position) }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                }
             }
         }
     }
@@ -396,10 +515,20 @@ private fun QuotesTab(
     }
 }
 
+private fun compareBookTitles(a: QuoteGroup, b: QuoteGroup, deletedBookLabel: String): Int =
+    displayBookTitle(a, deletedBookLabel).lowercase()
+        .compareTo(displayBookTitle(b, deletedBookLabel).lowercase())
+
+private fun displayBookTitle(group: QuoteGroup, deletedBookLabel: String): String =
+    group.book?.title
+        ?: group.quotes.firstOrNull()?.bookTitle?.takeIf { it.isNotBlank() }
+        ?: deletedBookLabel
+
 @Composable
 private fun BookmarksTab(
     bookmarks: Map<String, List<Bookmark>>,
     books: List<Book>,
+    coverFile: (Book) -> File?,
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
 ) {
@@ -432,6 +561,7 @@ private fun BookmarksTab(
             item(key = "head-$bookId") {
                 GroupHeader(
                     book = book,
+                    coverFile = book?.let(coverFile),
                     storedTitle = list.firstOrNull()?.bookTitle,
                     countLabel = pluralStringResource(R.plurals.bookmark_count, list.size, list.size),
                 )
@@ -505,8 +635,26 @@ private fun BookmarksTab(
 
 /** Заголовок группы заметок одной книги. */
 @Composable
-private fun GroupHeader(book: Book?, storedTitle: String?, countLabel: String) {
+private fun GroupHeader(
+    book: Book?,
+    coverFile: File?,
+    storedTitle: String?,
+    countLabel: String,
+) {
     ListItem(
+        leadingContent = if (book != null) {
+            {
+                BookCover(
+                    book = book,
+                    coverFile = coverFile,
+                    width = 28.dp,
+                    height = 38.dp,
+                    compact = true,
+                )
+            }
+        } else {
+            null
+        },
         headlineContent = {
             Text(
                 book?.title
@@ -584,13 +732,21 @@ private fun BookRow(
 }
 
 @Composable
-private fun BookCover(book: Book, coverFile: File?) {
-    val cover by produceState<ImageBitmap?>(initialValue = null, coverFile?.path) {
-        value = coverFile?.let { withContext(Dispatchers.IO) { decodeImage(it, 256) } }
+private fun BookCover(
+    book: Book,
+    coverFile: File?,
+    width: Dp = 48.dp,
+    height: Dp = 64.dp,
+    compact: Boolean = false,
+) {
+    val cover by produceState<ImageBitmap?>(initialValue = null, coverFile?.path, compact) {
+        value = coverFile?.let {
+            withContext(Dispatchers.IO) { decodeImage(it, if (compact) 128 else 256) }
+        }
     }
     Box(
         modifier = Modifier
-            .size(width = 48.dp, height = 64.dp)
+            .size(width = width, height = height)
             .clip(RoundedCornerShape(6.dp))
             .background(
                 Brush.linearGradient(
@@ -611,7 +767,11 @@ private fun BookCover(book: Book, coverFile: File?) {
             Text(
                 book.title.firstOrNull()?.uppercase() ?: "?",
                 color = MaterialTheme.colorScheme.onPrimary,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (compact) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.titleMedium
+                },
             )
         }
     }
