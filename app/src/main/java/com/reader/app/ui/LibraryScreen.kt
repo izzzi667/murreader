@@ -23,9 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,8 +61,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -252,6 +257,9 @@ private fun QuotesTab(
     onDelete: (String, String) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var pendingDelete by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     val groups = remember(quotes, byId) {
         quotes.entries
             .map { (bookId, list) ->
@@ -315,8 +323,22 @@ private fun QuotesTab(
                         )
                     },
                     trailingContent = {
-                        IconButton(onClick = { onDelete(bookId, quote.id) }) {
-                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                        Row {
+                            IconButton(onClick = { clipboard.setText(AnnotatedString(quote.text)) }) {
+                                Icon(
+                                    Icons.Filled.ContentCopy,
+                                    contentDescription = stringResource(R.string.copy),
+                                )
+                            }
+                            IconButton(onClick = { shareText(context, quote.text) }) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(R.string.share),
+                                )
+                            }
+                            IconButton(onClick = { pendingDelete = bookId to quote }) {
+                                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                            }
                         }
                     },
                     modifier = if (book != null) {
@@ -329,6 +351,25 @@ private fun QuotesTab(
             }
         }
     }
+
+    pendingDelete?.let { (bookId, quote) ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.delete_quote_confirm)) },
+            text = { Text(quote.text, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete(bookId, quote.id)
+                        pendingDelete = null
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 }
 
 @Composable
@@ -339,6 +380,7 @@ private fun BookmarksTab(
     onDelete: (String, String) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
+    var pendingDelete by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
     val groups = remember(bookmarks, byId) {
         bookmarks.entries
             .map { (bookId, list) ->
@@ -396,7 +438,7 @@ private fun BookmarksTab(
                         )
                     },
                     trailingContent = {
-                        IconButton(onClick = { onDelete(bookId, bookmark.id) }) {
+                        IconButton(onClick = { pendingDelete = bookId to bookmark }) {
                             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                         }
                     },
@@ -409,6 +451,31 @@ private fun BookmarksTab(
                 HorizontalDivider()
             }
         }
+    }
+
+    pendingDelete?.let { (bookId, bookmark) ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.delete_bookmark_confirm)) },
+            text = {
+                Text(
+                    bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete(bookId, bookmark.id)
+                        pendingDelete = null
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 

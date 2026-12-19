@@ -43,6 +43,8 @@
     <string name="settings_tab_notes">Заметки</string>
     <string name="settings_tab_backup">Копия</string>
     <string name="deleted_book">Книга удалена</string>
+    <string name="delete_quote_confirm">Удалить цитату?</string>
+    <string name="delete_bookmark_confirm">Удалить закладку?</string>
     <string name="backup">Резервная копия</string>
     <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги и их файлы не копируются.</string>
     <string name="backup_export">Сохранить копию</string>

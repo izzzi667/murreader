@@ -221,6 +221,8 @@ fun NotesSheet(
     var tab by remember { mutableIntStateOf(0) }
     var editingQuote by remember { mutableStateOf<Quote?>(null) }
     var pickedColors by remember { mutableStateOf(emptyList<QuoteColor>()) }
+    var deletingBookmark by remember { mutableStateOf<Bookmark?>(null) }
+    var deletingQuote by remember { mutableStateOf<Quote?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -266,7 +268,7 @@ fun NotesSheet(
                                     )
                                 },
                                 trailingContent = {
-                                    IconButton(onClick = { onDeleteBookmark(bookmark.id) }) {
+                                    IconButton(onClick = { deletingBookmark = bookmark }) {
                                         Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                                     }
                                 },
@@ -319,7 +321,7 @@ fun NotesSheet(
                                                 contentDescription = stringResource(R.string.quote_colors),
                                             )
                                         }
-                                        IconButton(onClick = { onDeleteQuote(quote.id) }) {
+                                        IconButton(onClick = { deletingQuote = quote }) {
                                             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                                         }
                                     }
@@ -381,6 +383,50 @@ fun NotesSheet(
             },
             dismissButton = {
                 TextButton(onClick = { editingQuote = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    deletingBookmark?.let { bookmark ->
+        AlertDialog(
+            onDismissRequest = { deletingBookmark = null },
+            title = { Text(stringResource(R.string.delete_bookmark_confirm)) },
+            text = {
+                Text(
+                    bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteBookmark(bookmark.id)
+                        deletingBookmark = null
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBookmark = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    deletingQuote?.let { quote ->
+        AlertDialog(
+            onDismissRequest = { deletingQuote = null },
+            title = { Text(stringResource(R.string.delete_quote_confirm)) },
+            text = { Text(quote.text, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteQuote(quote.id)
+                        deletingQuote = null
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingQuote = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
