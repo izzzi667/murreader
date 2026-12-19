@@ -79,8 +79,6 @@
     <string name="empty_preview">Без текста</string>
     <string name="library">Библиотека</string>
     <string name="library_title">Моя библиотека</string>
-    <string name="library_subtitle">Книги, цитаты и закладки</string>
-    <string name="library_books_total">Книг в библиотеке: %1$d</string>
     <string name="library_tab_books">Книги</string>
     <string name="library_tab_quotes">Цитаты · %1$d</string>
     <string name="library_tab_bookmarks">Закладки · %1$d</string>

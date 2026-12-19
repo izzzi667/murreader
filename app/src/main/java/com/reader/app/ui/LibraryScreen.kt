@@ -7,6 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -82,8 +86,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -94,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,20 +104,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -130,6 +143,7 @@ import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
@@ -145,6 +159,13 @@ private val SpinePalette = listOf(
     Color(0xFF4F5A3A),
     Color(0xFF5A4A6B),
     Color(0xFF7B4A3A),
+)
+
+private val BookmarkRibbonColors = listOf(
+    Color(0xFFC94C4C),
+    Color(0xFFD9A441),
+    Color(0xFF4C8C8C),
+    Color(0xFFB05A8A),
 )
 
 private fun bookColorIndex(book: Book): Int =
@@ -195,6 +216,7 @@ fun LibraryScreen(
     var addMenu by remember { mutableStateOf(false) }
     val quoteCount = state.quotes.values.sumOf { it.size }
     val bookmarkCount = state.bookmarks.values.sumOf { it.size }
+    val bookmarkCounts = remember(state.bookmarks) { state.bookmarks.mapValues { it.value.size } }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -207,22 +229,11 @@ fun LibraryScreen(
             Column {
                 TopAppBar(
                     title = {
-                        Column {
-                            Text(
-                                stringResource(R.string.library_title),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                if (state.books.isEmpty()) {
-                                    stringResource(R.string.library_subtitle)
-                                } else {
-                                    stringResource(R.string.library_books_total, state.books.size)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            stringResource(R.string.library_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
                     },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
@@ -249,10 +260,21 @@ fun LibraryScreen(
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     icon = {
-                        Icon(
-                            Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (state.books.isNotEmpty()) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ) { Text(state.books.size.shortBadge()) }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = null,
+                            )
+                        }
                     },
                     label = { Text(stringResource(R.string.library_tab_books)) },
                     colors = itemColors,
@@ -343,6 +365,7 @@ fun LibraryScreen(
                     viewMode = settings.libraryViewMode,
                     viewModel = viewModel,
                     filter = bookFilter,
+                    bookmarkCounts = bookmarkCounts,
                     onFilterChange = { bookFilter = it },
                     onOpenBook = onOpenBook,
                     onBookMenu = { actionBook = it },
@@ -510,6 +533,7 @@ private fun BooksTab(
     viewMode: LibraryViewMode,
     viewModel: LibraryViewModel,
     filter: BooksFilter,
+    bookmarkCounts: Map<String, Int>,
     onFilterChange: (BooksFilter) -> Unit,
     onOpenBook: (String) -> Unit,
     onBookMenu: (Book) -> Unit,
@@ -643,6 +667,7 @@ private fun BooksTab(
                         progress = state.progress,
                         coverFile = viewModel::coverFile,
                         sectionTitle = sectionTitle,
+                        bookmarkCounts = bookmarkCounts,
                         viewMode = viewMode,
                         onViewModeChange = onViewModeChange,
                         onOpenBook = onOpenBook,
@@ -659,23 +684,46 @@ private fun BooksFilterTabs(
     filter: BooksFilter,
     onFilterChange: (BooksFilter) -> Unit,
 ) {
-    TabRow(
-        selectedTabIndex = filter.ordinal,
-        containerColor = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.primary,
-    ) {
-        BooksFilter.entries.forEach { option ->
-            Tab(
-                selected = filter == option,
-                onClick = { onFilterChange(option) },
-                text = {
+    Column {
+        Row(Modifier.fillMaxWidth()) {
+            BooksFilter.entries.forEach { option ->
+                val selected = filter == option
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clickable { onFilterChange(option) }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         stringResource(option.labelRes),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
+                        softWrap = false,
                     )
-                },
-            )
+                }
+            }
         }
+        Row(Modifier.fillMaxWidth()) {
+            BooksFilter.entries.forEach { option ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(2.dp)
+                        .background(
+                            if (filter == option) MaterialTheme.colorScheme.primary
+                            else Color.Transparent,
+                        ),
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -941,87 +989,125 @@ private fun ShelfBooks(
     progress: Map<String, Float>,
     coverFile: (Book) -> File?,
     sectionTitle: String,
+    bookmarkCounts: Map<String, Int>,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onOpenBook: (String) -> Unit,
     onBookMenu: (Book) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 32.dp
-        val gap = 4.dp
-        val minSpine = 40.dp
-        val usable = (maxWidth - horizontalPadding).coerceAtLeast(120.dp)
-        val columns = ((usable + gap) / (minSpine + gap)).toInt().coerceAtLeast(3)
-        val spineWidth = (usable - gap * (columns - 1).toFloat()) / columns.toFloat()
-        val rows = remember(books, columns) { books.chunked(columns) }
+    val scope = rememberCoroutineScope()
+    var openingBook by remember { mutableStateOf<Book?>(null) }
+    val openingProgress = remember { Animatable(0f) }
 
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "section") {
-                BooksTopRow(sectionTitle, viewMode, onViewModeChange)
-            }
-            item(key = "shelf-hint") {
-                Text(
-                    stringResource(R.string.library_shelf_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (inProgress.isNotEmpty()) {
-                item(key = "continue") {
-                    ContinueReadingSection(
-                        books = inProgress,
-                        progress = progress,
-                        coverFile = coverFile,
-                        onOpenBook = onOpenBook,
-                        onBookMenu = onBookMenu,
+    Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val horizontalPadding = 32.dp
+            val gap = 4.dp
+            val minSpine = 40.dp
+            val usable = (maxWidth - horizontalPadding).coerceAtLeast(120.dp)
+            val columns = ((usable + gap) / (minSpine + gap)).toInt().coerceAtLeast(3)
+            val spineWidth = (usable - gap * (columns - 1).toFloat()) / columns.toFloat()
+            val rows = remember(books, columns) { books.chunked(columns) }
+
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item(key = "section") {
+                    BooksTopRow(sectionTitle, viewMode, onViewModeChange)
+                }
+                item(key = "shelf-hint") {
+                    Text(
+                        stringResource(R.string.library_shelf_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            if (books.isEmpty()) {
-                item(key = "empty") { EmptyBooksSection() }
-            } else {
-                itemsIndexed(
-                    rows,
-                    key = { index, row -> "shelf-$index-${row.firstOrNull()?.id.orEmpty()}" },
-                ) { _, row ->
-                    Column {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(gap),
-                        ) {
-                            row.forEach { book ->
-                                BookSpine(
-                                    book = book,
-                                    width = spineWidth,
-                                    onClick = { onOpenBook(book.id) },
-                                    onMenu = { onBookMenu(book) },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.outlineVariant,
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            MaterialTheme.colorScheme.outlineVariant,
-                                        ),
-                                    ),
-                                ),
+                if (inProgress.isNotEmpty()) {
+                    item(key = "continue") {
+                        ContinueReadingSection(
+                            books = inProgress,
+                            progress = progress,
+                            coverFile = coverFile,
+                            onOpenBook = onOpenBook,
+                            onBookMenu = onBookMenu,
                         )
                     }
                 }
+                if (books.isEmpty()) {
+                    item(key = "empty") { EmptyBooksSection() }
+                } else {
+                    itemsIndexed(
+                        rows,
+                        key = { index, row -> "shelf-$index-${row.firstOrNull()?.id.orEmpty()}" },
+                    ) { _, row ->
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                            ) {
+                                row.forEach { book ->
+                                    BookSpine(
+                                        book = book,
+                                        width = spineWidth,
+                                        bookmarkCount = bookmarkCounts[book.id] ?: 0,
+                                        onClick = {
+                                            if (openingBook == null) {
+                                                openingBook = book
+                                                scope.launch {
+                                                    try {
+                                                        openingProgress.snapTo(0f)
+                                                        openingProgress.animateTo(
+                                                            1f,
+                                                            tween(
+                                                                durationMillis = 650,
+                                                                easing = FastOutSlowInEasing,
+                                                            ),
+                                                        )
+                                                        openingBook = null
+                                                        onOpenBook(book.id)
+                                                    } finally {
+                                                        if (openingBook?.id == book.id) {
+                                                            openingBook = null
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onMenu = { onBookMenu(book) },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.outlineVariant,
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                MaterialTheme.colorScheme.outlineVariant,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        openingBook?.let { book ->
+            BookOpeningOverlay(
+                book = book,
+                coverFile = coverFile(book),
+                progress = openingProgress.value,
+            )
         }
     }
 }
@@ -1031,73 +1117,330 @@ private fun ShelfBooks(
 private fun BookSpine(
     book: Book,
     width: Dp,
+    bookmarkCount: Int,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val hash = remember(book.id, book.title) { bookColorIndex(book) }
     val title = book.title.ifBlank { stringResource(R.string.opds_untitled) }
     val compactTitle = title.length > 34
-    val charWidth = if (compactTitle) 6.2f else 7.2f
-    val neededHeight = (title.length * charWidth + 34f).dp
-    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(360.dp)
+    val titleStyle = (if (compactTitle) {
+        MaterialTheme.typography.labelSmall
+    } else {
+        MaterialTheme.typography.labelMedium
+    }).copy(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Medium,
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.55f),
+            offset = Offset(0.8f, 0.8f),
+            blurRadius = 1.5f,
+        ),
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val textWidth = with(density) {
+        measurer.measure(title, style = titleStyle, maxLines = 1, softWrap = false)
+            .size.width.toDp()
+    }
+    val neededHeight = textWidth + 76.dp
+    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(460.dp)
     val base = SpinePalette[hash % SpinePalette.size]
-    val textColor = Color(0xFFFFF4E0)
+    val textColor = Color(0xFFFFF0D2)
+    val ribbonHeight = if (bookmarkCount > 0) 22.dp else 0.dp
+    val spineShape = RoundedCornerShape(
+        topStart = 6.dp,
+        topEnd = 6.dp,
+        bottomStart = 3.dp,
+        bottomEnd = 3.dp,
+    )
+
     Box(
         Modifier
             .width(width)
-            .height(height)
-            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
-            .clipToBounds()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        lerp(base, Color.White, 0.10f),
-                        base,
-                        lerp(base, Color.Black, 0.18f),
-                    ),
-                ),
-            )
-            .combinedClickable(onClick = onClick, onLongClick = onMenu),
+            .height(height + ribbonHeight),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(9.dp)
-                .background(Color.White.copy(alpha = 0.16f)),
-        )
-        Box(
-            Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 12.dp)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.22f)),
-        )
+        if (bookmarkCount > 0) {
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .height(ribbonHeight),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                val shown = minOf(bookmarkCount, 3)
+                repeat(shown) { index ->
+                    val ribbonColor =
+                        BookmarkRibbonColors[(index + hash) % BookmarkRibbonColors.size]
+                    Canvas(
+                        Modifier
+                            .width(9.dp)
+                            .height(ribbonHeight),
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val ribbon = Path().apply {
+                            moveTo(0f, h)
+                            lineTo(0f, h * 0.08f)
+                            lineTo(w * 0.5f, h * 0.28f)
+                            lineTo(w, h * 0.08f)
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(ribbon, ribbonColor)
+                        drawLine(
+                            Color.White.copy(alpha = 0.25f),
+                            Offset(w * 0.25f, h * 0.2f),
+                            Offset(w * 0.25f, h),
+                            strokeWidth = w * 0.14f,
+                        )
+                        drawLine(
+                            Color.Black.copy(alpha = 0.18f),
+                            Offset(w * 0.78f, h * 0.2f),
+                            Offset(w * 0.78f, h),
+                            strokeWidth = w * 0.12f,
+                        )
+                    }
+                }
+            }
+        }
+
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(4.dp)
-                .background(Color.Black.copy(alpha = 0.20f)),
-        )
-        Text(
-            text = title,
-            color = textColor,
-            style = if (compactTitle) {
-                MaterialTheme.typography.labelSmall
-            } else {
-                MaterialTheme.typography.labelMedium
-            },
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .rotate(-90f)
-                .requiredWidth((height - 30.dp).coerceAtLeast(40.dp)),
-        )
+                .width(width)
+                .height(height)
+                .shadow(3.dp, spineShape)
+                .clip(spineShape)
+                .clipToBounds()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            lerp(base, Color.Black, 0.42f),
+                            lerp(base, Color.White, 0.16f),
+                            base,
+                            lerp(base, Color.Black, 0.32f),
+                        ),
+                    ),
+                )
+                .combinedClickable(onClick = onClick, onLongClick = onMenu),
+        ) {
+            // Объёмная светотень по высоте корешка.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.07f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.12f),
+                            ),
+                        ),
+                    ),
+            )
+            // Каптал (полоска ткани) сверху.
+            Canvas(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(5.dp),
+            ) {
+                val segment = size.width / 5f
+                for (index in 0 until 5) {
+                    drawRect(
+                        if (index % 2 == 0) Color(0xFFE8D2AC) else lerp(base, Color.Black, 0.35f),
+                        topLeft = Offset(index * segment, 0f),
+                        size = Size(segment, size.height),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 5.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
+            // Бинты и золотые линии сверху и снизу.
+            listOf(13.dp, 20.dp).forEach { offset ->
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = offset)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Color.White.copy(alpha = 0.18f)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = offset + 2.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.Black.copy(alpha = 0.26f)),
+                )
+            }
+            listOf(13.dp, 20.dp).forEach { offset ->
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = offset)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = offset + 2.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.Black.copy(alpha = 0.22f)),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 30.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFD8B16A).copy(alpha = 0.55f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 30.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFD8B16A).copy(alpha = 0.55f)),
+            )
+            Text(
+                text = title,
+                color = textColor,
+                style = titleStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .rotate(-90f)
+                    .requiredWidth((height - 60.dp).coerceAtLeast(40.dp)),
+            )
+        }
+    }
+}
+
+/** Реалистичное раскрытие книги с полки: обложка отгибается вокруг левого корешка. */
+@Composable
+private fun BookOpeningOverlay(
+    book: Book,
+    coverFile: File?,
+    progress: Float,
+) {
+    val lift = FastOutSlowInEasing.transform((progress / 0.28f).coerceIn(0f, 1f))
+    val open = FastOutSlowInEasing.transform(((progress - 0.18f) / 0.58f).coerceIn(0f, 1f))
+    val zoom = ((progress - 0.76f) / 0.24f).coerceIn(0f, 1f)
+    val scrim = minOf(progress * 3f, 1f) * (1f - ((progress - 0.88f) / 0.12f).coerceIn(0f, 1f))
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f * scrim)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .width(210.dp)
+                .height(300.dp)
+                .graphicsLayer {
+                    val scale = (0.72f + 0.28f * lift) * (1f + 0.05f * zoom)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = lift * (1f - 0.15f * zoom)
+                    translationY = (1f - lift) * 44.dp.toPx()
+                },
+        ) {
+            // Страница книги с текстом.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .shadow(12.dp, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFFFF7EA)),
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        book.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    repeat(8) { index ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth(
+                                    when {
+                                        index == 7 -> 0.55f
+                                        index % 3 == 2 -> 0.86f
+                                        else -> 1f
+                                    },
+                                )
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color(0xFFD8CBB8)),
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 8.dp)
+                    .background(Color(0xFFE8DBC7)),
+            )
+            // Обложка, отгибающаяся вокруг левого края.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationY = -82f * open
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        cameraDistance = 10f * density
+                        alpha = 1f - 0.15f * zoom
+                    },
+            ) {
+                CoverArt(
+                    book = book,
+                    coverFile = coverFile,
+                    decodeSize = 512,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .shadow(10.dp, RoundedCornerShape(8.dp)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(5.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent),
+                            ),
+                        ),
+                )
+            }
+        }
     }
 }
 
