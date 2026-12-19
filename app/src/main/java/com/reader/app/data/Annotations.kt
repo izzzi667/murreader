@@ -25,16 +25,37 @@ data class Bookmark(
     val position: BookPosition,
     val preview: String,
     val createdAt: Long = 0L,
+    /** Название книги на момент сохранения: переживает удаление книги. */
+    val bookTitle: String = "",
 )
 
-/** Цитата: сохранённый фрагмент текста и место, откуда он взят. */
+/** Цвет цитаты: хранится именем, показывается оттенком в списке заметок. */
+@Serializable
+enum class QuoteColor { Default, Yellow, Green, Blue, Pink }
+
+/**
+ * Цитата: сохранённый фрагмент текста и место, откуда он взят.
+ *
+ * [colors] — цвета-метки: цитата может относиться сразу к нескольким.
+ * [start] и [end] — границы в тексте абзаца для подсветки; -1 значит «неизвестно».
+ * [bookTitle] хранится вместе с цитатой, чтобы она пережила удаление книги.
+ */
 @Serializable
 data class Quote(
     val id: String,
     val position: BookPosition,
     val text: String,
     val createdAt: Long = 0L,
-)
+    /** Устаревшее одиночное значение: у старых цитат был один цвет. */
+    val color: QuoteColor = QuoteColor.Default,
+    val colors: List<QuoteColor> = emptyList(),
+    val start: Int = -1,
+    val end: Int = -1,
+    val bookTitle: String = "",
+) {
+    /** Все цвета с учётом записей, сохранённых до появления списка цветов. */
+    val displayColors: List<QuoteColor> get() = colors.ifEmpty { listOf(color) }
+}
 
 /**
  * Закладки и цитаты хранятся в общем DataStore: по книге лежит JSON-список.
@@ -48,8 +69,36 @@ class AnnotationsStore(private val context: Context) {
         prefs[bookmarksKey(bookId)].decodeList<Bookmark>()
     }
 
+    /** Закладки всех книг разом: нужны на экране библиотеки. */
+    fun allBookmarks(): Flow<Map<String, List<Bookmark>>> = context.readerDataStore.data.map { prefs ->
+        prefs.asMap()
+            .mapNotNull { (key, value) ->
+                if (key.name.startsWith(BOOKMARKS_PREFIX) && value is String) {
+                    key.name.removePrefix(BOOKMARKS_PREFIX) to value.decodeList<Bookmark>()
+                } else {
+                    null
+                }
+            }
+            .filter { it.second.isNotEmpty() }
+            .toMap()
+    }
+
     fun quotes(bookId: String): Flow<List<Quote>> = context.readerDataStore.data.map { prefs ->
         prefs[quotesKey(bookId)].decodeList<Quote>()
+    }
+
+    /** Цитаты всех книг разом: нужны на экране библиотеки, книги могут уже не быть. */
+    fun allQuotes(): Flow<Map<String, List<Quote>>> = context.readerDataStore.data.map { prefs ->
+        prefs.asMap()
+            .mapNotNull { (key, value) ->
+                if (key.name.startsWith(QUOTES_PREFIX) && value is String) {
+                    key.name.removePrefix(QUOTES_PREFIX) to value.decodeList<Quote>()
+                } else {
+                    null
+                }
+            }
+            .filter { it.second.isNotEmpty() }
+            .toMap()
     }
 
     suspend fun addBookmark(bookId: String, bookmark: Bookmark) {
@@ -80,10 +129,30 @@ class AnnotationsStore(private val context: Context) {
         }
     }
 
+    /** Меняет цвета-метки цитаты, не трогая текст и позицию. */
+    suspend fun setQuoteColors(bookId: String, quoteId: String, colors: List<QuoteColor>) {
+        context.readerDataStore.edit { prefs ->
+            val key = quotesKey(bookId)
+            prefs[key] = json.encodeToString(
+                prefs[key].decodeList<Quote>().map {
+                    if (it.id == quoteId) it.copy(colors = colors, color = colors.firstOrNull() ?: it.color) else it
+                },
+            )
+        }
+    }
+
     private inline fun <reified T> String?.decodeList(): List<T> =
         this?.let { runCatching { json.decodeFromString<List<T>>(it) }.getOrDefault(emptyList()) } ?: emptyList()
 
-    private fun bookmarksKey(bookId: String) = stringPreferencesKey("bookmarks_$bookId")
+    private fun bookmarksKey(bookId: String) = stringPreferencesKey("$BOOKMARKS_PREFIX$bookId")
 
-    private fun quotesKey(bookId: String) = stringPreferencesKey("quotes_$bookId")
+    private fun quotesKey(bookId: String) = stringPreferencesKey("$QUOTES_PREFIX$bookId")
+
+    companion object {
+        /** Префикс ключей закладок. */
+        const val BOOKMARKS_PREFIX = "bookmarks_"
+
+        /** Префикс ключей цитат: по нему они находятся и без списка книг. */
+        const val QUOTES_PREFIX = "quotes_"
+    }
 }

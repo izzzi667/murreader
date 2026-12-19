@@ -44,6 +44,8 @@ data class ReaderSettings(
     val startScreen: StartScreen = StartScreen.Library,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
+    /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
+    val quoteColorNames: Map<QuoteColor, String> = emptyMap(),
 )
 
 data class ReadingProgress(
@@ -75,6 +77,9 @@ class SettingsStore(private val context: Context) {
             firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
             startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
+            quoteColorNames = QuoteColor.entries.mapNotNull { color ->
+                p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
+            }.toMap(),
         )
     }
 
@@ -158,6 +163,13 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_NOTE_DISPLAY] = value.name }
     }
 
+    /** Задаёт своё название цвета цитаты; пустая строка возвращает название по умолчанию. */
+    suspend fun updateQuoteColorName(color: QuoteColor, name: String) {
+        context.readerDataStore.edit { prefs ->
+            if (name.isBlank()) prefs.remove(colorNameKey(color)) else prefs[colorNameKey(color)] = name.trim()
+        }
+    }
+
     /** Последняя открытая книга: для запуска сразу в неё. */
     fun lastBookId(): Flow<String?> = context.readerDataStore.data.map { it[KEY_LAST_BOOK] }
 
@@ -221,6 +233,8 @@ class SettingsStore(private val context: Context) {
     private fun positionKey(bookId: String) = stringPreferencesKey("position_$bookId")
     private fun pagePositionKey(bookId: String) = stringPreferencesKey("page_position_$bookId")
     private fun percentKey(bookId: String) = floatPreferencesKey("$PERCENT_PREFIX$bookId")
+
+    private fun colorNameKey(color: QuoteColor) = stringPreferencesKey("quote_color_name_${color.name}")
 
     private fun encodePosition(position: BookPosition): String =
         "${position.chapterIndex}:${position.paragraphIndex}:${position.offset}"
