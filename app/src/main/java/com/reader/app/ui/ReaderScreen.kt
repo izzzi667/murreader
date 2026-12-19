@@ -92,6 +92,7 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -383,6 +384,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
     var showSync by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val cornerInset = rememberRoundedCornerInsets().bottomHorizontal
 
     // Яркость и режим «не гасить экран» действуют только на экране чтения.
     LaunchedEffect(settings.screenBrightness) {
@@ -427,9 +429,29 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                     },
             ) {
                 if (settings.mode == ReadingMode.Pages) {
-                    PagedReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+                    PagedReader(
+                        title,
+                        parsed,
+                        settings,
+                        state,
+                        assets,
+                        viewModel,
+                        onBack,
+                        onSync = { showSync = true },
+                        cornerInset = cornerInset,
+                    )
                 } else {
-                    ScrolledReader(title, parsed, settings, state, assets, viewModel, onBack, onSync = { showSync = true })
+                    ScrolledReader(
+                        title,
+                        parsed,
+                        settings,
+                        state,
+                        assets,
+                        viewModel,
+                        onBack,
+                        onSync = { showSync = true },
+                        cornerInset = cornerInset,
+                    )
                 }
             }
 
@@ -555,6 +577,7 @@ private fun ScrolledReader(
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
     onSync: () -> Unit,
+    cornerInset: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -746,6 +769,7 @@ private fun ScrolledReader(
                         onChapters = { showChapters = true },
                         onSync = onSync,
                         onFonts = { showFonts = true },
+                        cornerInset = cornerInset,
                     )
                 }
             },
@@ -930,6 +954,7 @@ private fun ScrolledReader(
                 onSeek = ::seek,
                 bookmarkTicks = bookmarkTicks,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                cornerInset = cornerInset,
             )
         }
     }
@@ -1164,6 +1189,7 @@ private fun PagedReader(
     viewModel: ReaderViewModel,
     onBack: () -> Unit,
     onSync: () -> Unit,
+    cornerInset: Dp = 0.dp,
 ) {
     val screenDensity = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -1429,6 +1455,7 @@ private fun PagedReader(
                         onChapters = { showChapters = true },
                         onSync = onSync,
                         onFonts = { showFonts = true },
+                        cornerInset = cornerInset,
                     )
                 }
             },
@@ -1779,6 +1806,7 @@ private fun PagedReader(
                 onSeek = ::seek,
                 bookmarkTicks = bookmarkTicks,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                cornerInset = cornerInset,
             )
         }
     }

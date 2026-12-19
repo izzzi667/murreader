@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.reader.app.R
 
@@ -137,9 +138,12 @@ internal fun ReaderBottomBar(
     onSync: () -> Unit,
     onFonts: () -> Unit,
     bookmarkTicks: List<Float> = emptyList(),
+    /** Отступ от скруглений экрана, чтобы счётчик не залезал на угол. */
+    cornerInset: Dp = 0.dp,
     /** Идёт пересборка страниц: показываем только трек, без заполнения. */
     progressLoading: Boolean = false,
 ) {
+    val horizontalPadding = maxOf(12.dp, cornerInset)
     Surface {
         Column(
             Modifier
@@ -152,7 +156,7 @@ internal fun ReaderBottomBar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = horizontalPadding)
                     .heightIn(min = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -188,7 +192,7 @@ internal fun ReaderBottomBar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = maxOf(4.dp, cornerInset)),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -359,6 +363,7 @@ internal fun ReaderFullscreenOverlay(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
     bookmarkTicks: List<Float> = emptyList(),
+    cornerInset: Dp = 0.dp,
 ) {
     if (clock == null && percent == null && !showProgress) return
     Row(
@@ -366,7 +371,7 @@ internal fun ReaderFullscreenOverlay(
             .fillMaxWidth()
             .navigationBarsPadding()
             .height(FullscreenOverlayHeight)
-            .padding(horizontal = 12.dp, vertical = 2.dp),
+            .padding(horizontal = maxOf(12.dp, cornerInset), vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showProgress) {
