@@ -157,6 +157,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { settingsStore.updateLibraryViewMode(mode) }
     }
 
+    fun bookFile(book: Book): File = repository.booksFile(book)
+
+    fun setBookRead(book: Book, read: Boolean) {
+        viewModelScope.launch {
+            if (read) settingsStore.markBookRead(book.id) else settingsStore.markBookUnread(book.id)
+        }
+    }
+
     override suspend fun exportBackup(uri: Uri): String = runCatching {
         backupManager.exportTo(uri)
         "Копия сохранена"

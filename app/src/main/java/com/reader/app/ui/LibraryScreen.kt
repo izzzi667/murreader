@@ -1,8 +1,12 @@
 package com.reader.app.ui
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -69,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -82,6 +87,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,6 +107,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +123,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
 import com.reader.app.data.Book
+import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
 import com.reader.app.data.LibraryViewMode
@@ -177,8 +185,10 @@ fun LibraryScreen(
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.import(uris)
     }
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
+    var actionBook by remember { mutableStateOf<Book?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var bookFilter by rememberSaveable { mutableStateOf(BooksFilter.All) }
     var showSettings by remember { mutableStateOf(false) }
@@ -335,7 +345,7 @@ fun LibraryScreen(
                     filter = bookFilter,
                     onFilterChange = { bookFilter = it },
                     onOpenBook = onOpenBook,
-                    onDelete = { bookToDelete = it },
+                    onBookMenu = { actionBook = it },
                     onViewModeChange = viewModel::setLibraryViewMode,
                 )
 
@@ -376,12 +386,119 @@ fun LibraryScreen(
         )
     }
 
+    actionBook?.let { book ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isRead = (state.progress[book.id] ?: 0f) >= READ_MIN
+        ModalBottomSheet(
+            onDismissRequest = { actionBook = null },
+            sheetState = sheetState,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                Text(
+                    book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                )
+                book.author?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                BookMenuItem(
+                    icon = if (isRead) Icons.Filled.Close else Icons.Filled.Check,
+                    text = stringResource(
+                        if (isRead) R.string.mark_as_unread else R.string.mark_as_read,
+                    ),
+                    onClick = {
+                        viewModel.setBookRead(book, !isRead)
+                        actionBook = null
+                    },
+                )
+                BookMenuItem(
+                    icon = Icons.Filled.Share,
+                    text = stringResource(R.string.share),
+                    onClick = {
+                        actionBook = null
+                        shareBook(context, book, viewModel.bookFile(book))
+                    },
+                )
+                BookMenuItem(
+                    icon = Icons.Filled.Delete,
+                    text = stringResource(R.string.delete),
+                    onClick = {
+                        actionBook = null
+                        bookToDelete = book
+                    },
+                )
+            }
+        }
+    }
+
     if (showSettings) {
         SettingsSheet(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
         )
+    }
+}
+
+@Composable
+private fun BookMenuItem(
+    icon: ImageVector,
+    text: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+private fun shareBook(context: Context, book: Book, file: File) {
+    if (!file.exists()) return
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = when (book.format) {
+                BookFormat.EPUB -> "application/epub+zip"
+                BookFormat.FB2 -> "application/x-fictionbook+xml"
+                BookFormat.FB2_ZIP -> "application/fb2+zip"
+                BookFormat.TXT -> "text/plain"
+                BookFormat.HTML -> "text/html"
+                BookFormat.MOBI -> "application/x-mobipocket-ebook"
+                BookFormat.AZW3 -> "application/vnd.amazon.ebook"
+            }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, book.title)
+            clipData = ClipData.newUri(context.contentResolver, book.title, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, null))
     }
 }
 
@@ -395,7 +512,7 @@ private fun BooksTab(
     filter: BooksFilter,
     onFilterChange: (BooksFilter) -> Unit,
     onOpenBook: (String) -> Unit,
-    onDelete: (Book) -> Unit,
+    onBookMenu: (Book) -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
     val inProgress = remember(state.books, state.progress) {
@@ -458,6 +575,7 @@ private fun BooksTab(
                                     progress = state.progress,
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
+                                    onBookMenu = onBookMenu,
                                 )
                             }
                         }
@@ -470,7 +588,7 @@ private fun BooksTab(
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
                                     onClick = { onOpenBook(book.id) },
-                                    onDelete = { onDelete(book) },
+                                    onMenu = { onBookMenu(book) },
                                 )
                             }
                         }
@@ -498,6 +616,7 @@ private fun BooksTab(
                                     progress = state.progress,
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
+                                    onBookMenu = onBookMenu,
                                 )
                             }
                         }
@@ -512,7 +631,7 @@ private fun BooksTab(
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
                                     onClick = { onOpenBook(book.id) },
-                                    onDelete = { onDelete(book) },
+                                    onMenu = { onBookMenu(book) },
                                 )
                             }
                         }
@@ -527,7 +646,7 @@ private fun BooksTab(
                         viewMode = viewMode,
                         onViewModeChange = onViewModeChange,
                         onOpenBook = onOpenBook,
-                        onDelete = onDelete,
+                        onBookMenu = onBookMenu,
                     )
                 }
             }
@@ -649,6 +768,7 @@ private fun ContinueReadingSection(
     progress: Map<String, Float>,
     coverFile: (Book) -> File?,
     onOpenBook: (String) -> Unit,
+    onBookMenu: (Book) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(books, key = { it.id }) { book ->
@@ -657,25 +777,28 @@ private fun ContinueReadingSection(
                 coverFile = coverFile(book),
                 progress = progress[book.id] ?: 0f,
                 onClick = { onOpenBook(book.id) },
+                onLongPress = { onBookMenu(book) },
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueBookCard(
     book: Book,
     coverFile: File?,
     progress: Float,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     Card(
-        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier
             .width(236.dp)
-            .height(110.dp),
+            .height(110.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
         Row(
             Modifier
@@ -736,12 +859,12 @@ private fun GridBookCard(
     coverFile: File?,
     progress: Float?,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     Column(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onDelete),
+            .combinedClickable(onClick = onClick, onLongClick = onMenu),
     ) {
         Box(
             Modifier
@@ -797,14 +920,14 @@ private fun GridBookCard(
                 overflow = TextOverflow.Ellipsis,
             )
             IconButton(
-                onClick = onDelete,
+                onClick = onMenu,
                 modifier = Modifier.size(28.dp),
             ) {
                 Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.delete),
+                    Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.more),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -821,7 +944,7 @@ private fun ShelfBooks(
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onOpenBook: (String) -> Unit,
-    onDelete: (Book) -> Unit,
+    onBookMenu: (Book) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalPadding = 32.dp
@@ -854,6 +977,7 @@ private fun ShelfBooks(
                         progress = progress,
                         coverFile = coverFile,
                         onOpenBook = onOpenBook,
+                        onBookMenu = onBookMenu,
                     )
                 }
             }
@@ -875,7 +999,7 @@ private fun ShelfBooks(
                                     book = book,
                                     width = spineWidth,
                                     onClick = { onOpenBook(book.id) },
-                                    onDelete = { onDelete(book) },
+                                    onMenu = { onBookMenu(book) },
                                 )
                             }
                         }
@@ -908,10 +1032,14 @@ private fun BookSpine(
     book: Book,
     width: Dp,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     val hash = remember(book.id, book.title) { bookColorIndex(book) }
-    val height = (116 + hash % 54).dp
+    val title = book.title.ifBlank { stringResource(R.string.opds_untitled) }
+    val compactTitle = title.length > 34
+    val charWidth = if (compactTitle) 6.2f else 7.2f
+    val neededHeight = (title.length * charWidth + 34f).dp
+    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(360.dp)
     val base = SpinePalette[hash % SpinePalette.size]
     val textColor = Color(0xFFFFF4E0)
     Box(
@@ -929,7 +1057,7 @@ private fun BookSpine(
                     ),
                 ),
             )
-            .combinedClickable(onClick = onClick, onLongClick = onDelete),
+            .combinedClickable(onClick = onClick, onLongClick = onMenu),
     ) {
         Box(
             Modifier
@@ -954,9 +1082,13 @@ private fun BookSpine(
                 .background(Color.Black.copy(alpha = 0.20f)),
         )
         Text(
-            text = book.title.ifBlank { stringResource(R.string.opds_untitled) },
+            text = title,
             color = textColor,
-            style = MaterialTheme.typography.labelMedium,
+            style = if (compactTitle) {
+                MaterialTheme.typography.labelSmall
+            } else {
+                MaterialTheme.typography.labelMedium
+            },
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -969,19 +1101,21 @@ private fun BookSpine(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookRow(
     book: Book,
     coverFile: File?,
     progress: Float?,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     Card(
-        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onMenu),
     ) {
         Row(
             Modifier.padding(10.dp),
@@ -1032,8 +1166,8 @@ private fun BookRow(
                     }
                 }
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
             }
         }
     }

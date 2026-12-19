@@ -1,6 +1,7 @@
 package com.reader.app.ui
 
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,8 +42,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -57,8 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.reader.app.R
@@ -110,6 +112,12 @@ interface SettingsActions {
     fun setQuoteColorName(color: QuoteColor, name: String) {
         settingsScope.launch { settingsStore.updateQuoteColorName(color, name) }
     }
+    fun setScreenBrightness(value: Float) {
+        settingsScope.launch { settingsStore.updateScreenBrightness(value) }
+    }
+    fun setKeepScreenOn(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateKeepScreenOn(enabled) }
+    }
 
     suspend fun exportBackup(uri: Uri): String
     suspend fun importBackup(uri: Uri): String
@@ -139,11 +147,11 @@ fun SettingsSheet(
     ) { uri -> if (uri != null) pendingImport = uri }
 
     val tabs = listOf(
-        R.string.settings_tab_reading,
-        R.string.settings_tab_screen,
+        R.string.settings_tab_reader,
         R.string.settings_tab_notes,
         R.string.settings_tab_sources,
         R.string.settings_tab_backup,
+        R.string.settings_tab_about,
     )
 
     Dialog(
@@ -162,25 +170,11 @@ fun SettingsSheet(
                                 }
                             },
                         )
-                        TabRow(
-                            selectedTabIndex = tab,
-                            containerColor = MaterialTheme.colorScheme.background,
-                        ) {
-                            tabs.forEachIndexed { index, titleRes ->
-                                Tab(
-                                    selected = tab == index,
-                                    onClick = { tab = index },
-                                    text = {
-                                        Text(
-                                            stringResource(titleRes),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    },
-                                )
-                            }
-                        }
+                        SettingsTabRow(
+                            tabs = tabs,
+                            selected = tab,
+                            onSelect = { tab = it },
+                        )
                     }
                 },
             ) { padding ->
@@ -190,13 +184,11 @@ fun SettingsSheet(
                 when (tab) {
                     0 -> SettingsTabScroll(contentModifier) {
                         ReadingTab(settings, actions)
-                    }
-
-                    1 -> SettingsTabScroll(contentModifier) {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
                         ScreenTab(settings, actions)
                     }
 
-                    2 -> SettingsTabScroll(contentModifier) {
+                    1 -> SettingsTabScroll(contentModifier) {
                         NotesTab(
                             settings = settings,
                             actions = actions,
@@ -207,18 +199,22 @@ fun SettingsSheet(
                         )
                     }
 
-                    3 -> SettingsTabScroll(contentModifier) {
+                    2 -> SettingsTabScroll(contentModifier) {
                         OpdsCatalogsTab()
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         KosyncSettingsTab()
                     }
 
-                    else -> SettingsTabScroll(contentModifier) {
+                    3 -> SettingsTabScroll(contentModifier) {
                         BackupTab(
                             backupMessage = backupMessage,
                             onExport = { exportLauncher.launch("murreader-backup.json") },
                             onImport = { importLauncher.launch(arrayOf("*/*")) },
                         )
+                    }
+
+                    else -> SettingsTabScroll(contentModifier) {
+                        AboutTab()
                     }
                 }
             }
@@ -268,6 +264,58 @@ fun SettingsSheet(
                 TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+/** Компактная строка вкладок без лишних отступов: все названия помещаются на телефон. */
+@Composable
+private fun SettingsTabRow(
+    tabs: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column {
+        Row(Modifier.fillMaxWidth()) {
+            tabs.forEachIndexed { index, titleRes ->
+                val isSelected = selected == index
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(titleRes),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.sp,
+                            letterSpacing = 0.sp,
+                        ),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            tabs.indices.forEach { index ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(2.dp)
+                        .background(
+                            if (selected == index) MaterialTheme.colorScheme.primary
+                            else Color.Transparent,
+                        ),
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -474,6 +522,10 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
         Text(stringResource(R.string.status_progress), Modifier.weight(1f))
         Switch(checked = settings.showProgress, onCheckedChange = actions::setShowProgress)
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.keep_screen_on), Modifier.weight(1f))
+        Switch(checked = settings.keepScreenOn, onCheckedChange = actions::setKeepScreenOn)
+    }
     Text(
         stringResource(R.string.fullscreen_elements),
         style = MaterialTheme.typography.labelLarge,
@@ -582,6 +634,110 @@ private fun BackupTab(
     }
     backupMessage?.let {
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+// ---------- О программе ----------
+
+private enum class AboutLicense(
+    @StringRes val titleRes: Int,
+    @StringRes val licenseRes: Int,
+    @StringRes val noticeRes: Int,
+) {
+    Compose(
+        R.string.about_license_compose,
+        R.string.about_license_apache,
+        R.string.about_license_apache_notice,
+    ),
+    Kotlin(
+        R.string.about_license_kotlin,
+        R.string.about_license_apache,
+        R.string.about_license_apache_notice,
+    ),
+    Jsoup(
+        R.string.about_license_jsoup,
+        R.string.about_license_mit,
+        R.string.about_license_mit_notice,
+    ),
+}
+
+@Composable
+private fun AboutTab() {
+    val context = LocalContext.current
+    val version = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }.getOrNull().orEmpty().ifBlank { "0.1.0" }
+    }
+    var selectedLicense by remember { mutableStateOf<AboutLicense?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            stringResource(R.string.about_version, version),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.about_description),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        HorizontalDivider()
+        Text(stringResource(R.string.about_licenses), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.about_licenses_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        AboutLicense.entries.forEach { license ->
+            Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedLicense = license },
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(license.titleRes),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            stringResource(license.licenseRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    selectedLicense?.let { license ->
+        AlertDialog(
+            onDismissRequest = { selectedLicense = null },
+            title = { Text(stringResource(license.titleRes)) },
+            text = { Text(stringResource(license.noticeRes)) },
+            confirmButton = {
+                TextButton(onClick = { selectedLicense = null }) {
+                    Text(stringResource(R.string.close))
+                }
+            },
+        )
     }
 }
 

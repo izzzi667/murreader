@@ -1,5 +1,6 @@
 package com.reader.app.ui
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +17,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -55,6 +58,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -513,6 +517,16 @@ fun NoteSheet(
 @Composable
 fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    var brightness by remember(settings.screenBrightness) {
+        mutableFloatStateOf(
+            if (settings.screenBrightness >= 0f) {
+                settings.screenBrightness.coerceIn(0.05f, 1f)
+            } else {
+                systemBrightness(context)
+            },
+        )
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier
@@ -521,6 +535,27 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(stringResource(R.string.fonts_and_text), style = MaterialTheme.typography.titleMedium)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Brightness6,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.screen_brightness), Modifier.weight(1f))
+                Slider(
+                    value = brightness,
+                    onValueChange = { value ->
+                        brightness = value
+                        applyScreenBrightness(context, value)
+                    },
+                    onValueChangeFinished = { viewModel.setScreenBrightness(brightness) },
+                    valueRange = 0.05f..1f,
+                    modifier = Modifier.weight(1.6f),
+                )
+            }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReaderFont.entries.forEach { font ->
@@ -587,6 +622,14 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
         }
     }
 }
+
+private fun systemBrightness(context: Context): Float = runCatching {
+    val raw = android.provider.Settings.System.getInt(
+        context.contentResolver,
+        android.provider.Settings.System.SCREEN_BRIGHTNESS,
+    )
+    (raw / 255f).coerceIn(0.05f, 1f)
+}.getOrDefault(0.5f)
 
 // ---------- Имя закладки ----------
 

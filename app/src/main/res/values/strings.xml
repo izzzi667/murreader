@@ -42,11 +42,24 @@
         <item quantity="many">%1$d закладок</item>
         <item quantity="other">%1$d закладки</item>
     </plurals>
-    <string name="settings_tab_reading">Чтение</string>
-    <string name="settings_tab_screen">Экран</string>
+    <string name="settings_tab_reader">Читалка</string>
     <string name="settings_tab_notes">Заметки</string>
     <string name="settings_tab_sources">Сервисы</string>
     <string name="settings_tab_backup">Копия</string>
+    <string name="settings_tab_about">О программе</string>
+    <string name="screen_brightness">Яркость экрана</string>
+    <string name="keep_screen_on">Не гасить экран во время чтения</string>
+    <string name="about_version">Версия %1$s</string>
+    <string name="about_description">Уютная читалка своих книг: EPUB, FB2, TXT, HTML, MOBI и AZW3. Прогресс, цитаты и закладки хранятся локально.</string>
+    <string name="about_licenses">Лицензии</string>
+    <string name="about_licenses_hint">Приложение использует следующие открытые библиотеки:</string>
+    <string name="about_license_compose">Jetpack Compose и AndroidX</string>
+    <string name="about_license_kotlin">Kotlin, kotlinx.coroutines и kotlinx.serialization</string>
+    <string name="about_license_jsoup">Jsoup — разбор HTML</string>
+    <string name="about_license_apache">Apache License 2.0</string>
+    <string name="about_license_mit">MIT License</string>
+    <string name="about_license_apache_notice">Copyright © The Android Open Source Project и JetBrains.\n\nЛицензия Apache 2.0 разрешает использование, изменение и распространение исходного кода при сохранении уведомлений об авторских правах и условий лицензии. Текст лицензии: https://www.apache.org/licenses/LICENSE-2.0</string>
+    <string name="about_license_mit_notice">Copyright © Jonathan Hedley.\n\nЛицензия MIT разрешает бесплатное использование, копирование, изменение и распространение программы при условии сохранения уведомления об авторских правах и текста лицензии.</string>
     <string name="deleted_book">Книга удалена</string>
     <string name="delete_quote_confirm">Удалить цитату?</string>
     <string name="delete_bookmark_confirm">Удалить закладку?</string>
@@ -81,7 +94,9 @@
     <string name="library_filter_read">Прочитано</string>
     <string name="library_filter_unread">Не читал</string>
     <string name="library_filter_empty">В этом разделе пока нет книг</string>
-    <string name="library_shelf_hint">Нажмите на корешок, чтобы открыть книгу. Долгое нажатие — удалить.</string>
+    <string name="library_shelf_hint">Нажмите на корешок, чтобы открыть книгу. Долгое нажатие — действия с книгой.</string>
+    <string name="mark_as_read">Пометить прочитанной</string>
+    <string name="mark_as_unread">Пометить непрочитанной</string>
     <string name="library_empty_title">Библиотека пуста</string>
     <string name="library_empty_hint">Нажмите +, чтобы добавить книги (TXT, EPUB, FB2, FB2.ZIP, HTML, MOBI, AZW3)</string>
     <string name="delete_book_title">Удалить книгу?</string>

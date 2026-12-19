@@ -51,6 +51,10 @@ data class ReaderSettings(
     val startScreen: StartScreen = StartScreen.Library,
     /** Как показывать библиотеку: списком, обложками или полкой с корешками. */
     val libraryViewMode: LibraryViewMode = LibraryViewMode.Grid,
+    /** Яркость экрана в читалке (0.05..1) или -1 — системная. */
+    val screenBrightness: Float = -1f,
+    /** Не гасить экран, пока открыта читалка. */
+    val keepScreenOn: Boolean = false,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
@@ -87,6 +91,8 @@ class SettingsStore(private val context: Context) {
             firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
             startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
             libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
+            screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
+            keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
@@ -178,6 +184,17 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = value.name }
     }
 
+    suspend fun updateScreenBrightness(value: Float) {
+        context.readerDataStore.edit { prefs ->
+            if (value < 0f) prefs.remove(KEY_SCREEN_BRIGHTNESS)
+            else prefs[KEY_SCREEN_BRIGHTNESS] = value.coerceIn(0.05f, 1f)
+        }
+    }
+
+    suspend fun updateKeepScreenOn(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_KEEP_SCREEN_ON] = enabled }
+    }
+
     suspend fun updateNoteDisplay(value: NoteDisplay) {
         context.readerDataStore.edit { it[KEY_NOTE_DISPLAY] = value.name }
     }
@@ -248,6 +265,26 @@ class SettingsStore(private val context: Context) {
         p[progressTimeKey(bookId)]
     }
 
+    /** Помечает книгу прочитанной, не трогая текущую позицию. */
+    suspend fun markBookRead(bookId: String) {
+        context.readerDataStore.edit { prefs ->
+            prefs[percentKey(bookId)] = 1f
+            prefs[progressTimeKey(bookId)] = System.currentTimeMillis()
+        }
+    }
+
+    /** Помечает книгу непрочитанной: сбрасывает процент и сохранённые позиции. */
+    suspend fun markBookUnread(bookId: String) {
+        context.readerDataStore.edit { prefs ->
+            prefs.remove(percentKey(bookId))
+            prefs.remove(progressKey(bookId))
+            prefs.remove(pageKey(bookId))
+            prefs.remove(positionKey(bookId))
+            prefs.remove(pagePositionKey(bookId))
+            prefs.remove(progressTimeKey(bookId))
+        }
+    }
+
     /** Доли прочитанного по всем книгам — для полосок прогресса на полке. */
     fun bookPercents(): Flow<Map<String, Float>> = context.readerDataStore.data.map { prefs ->
         prefs.asMap().mapNotNull { (key, value) ->
@@ -302,6 +339,8 @@ class SettingsStore(private val context: Context) {
         val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
         val KEY_START_SCREEN = stringPreferencesKey("start_screen")
         val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
+        val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         const val PERCENT_PREFIX = "percent_"

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -273,10 +274,22 @@ object ReaderVolumeKeys {
 
 // ---------- Служебные элементы ----------
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/** Яркость окна приложения: null — вернуть системную. */
+internal fun applyScreenBrightness(context: Context, value: Float?) {
+    val window = context.findActivity()?.window ?: return
+    window.attributes = window.attributes.apply {
+        screenBrightness = if (value == null) {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        } else {
+            value.coerceIn(0.05f, 1f)
+        }
+    }
 }
 
 /** Скрывает или показывает системные строки состояния и навигации. */
@@ -329,6 +342,24 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
     var showSync by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    // Яркость и режим «не гасить экран» действуют только на экране чтения.
+    LaunchedEffect(settings.screenBrightness) {
+        applyScreenBrightness(context, settings.screenBrightness.takeIf { it >= 0f })
+    }
+    DisposableEffect(Unit) {
+        onDispose { applyScreenBrightness(context, null) }
+    }
+    DisposableEffect(settings.keepScreenOn) {
+        val window = context.findActivity()?.window
+        if (settings.keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
 
     val parsed = state.parsed
     val error = state.error
