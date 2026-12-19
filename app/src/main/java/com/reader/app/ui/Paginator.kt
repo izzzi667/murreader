@@ -63,14 +63,24 @@ fun AnnotatedString.withLinks(
             val start = range.first.coerceIn(0, length)
             val end = (range.last + 1).coerceIn(start, length)
             if (start < end) {
+                addStyle(SpanStyle(color = color), start, end)
+                // Скобки не подчёркиваем: линия сливается с их штрихами и выглядит
+                // криво. Подчёркивание (и верхний индекс) получает только сам маркер,
+                // а тап ловит аннотация на всём диапазоне.
+                var markerStart = start
+                var markerEnd = end
+                if (end - start >= 3 && this@withLinks[start] == '[' && this@withLinks[end - 1] == ']') {
+                    markerStart += 1
+                    markerEnd -= 1
+                }
                 addStyle(
                     SpanStyle(
                         color = color,
                         textDecoration = TextDecoration.Underline,
                         baselineShift = if (superscript) BaselineShift.Superscript else null,
                     ),
-                    start,
-                    end,
+                    markerStart,
+                    markerEnd,
                 )
                 // Цель примечания живёт в самой разметке текста: тап по подчёркнутому
                 // маркеру всегда попадёт в то, что нарисовано, без сверки по смещениям.

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,7 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -310,8 +315,12 @@ private fun chapterLabel(titles: List<String?>, chapterIndex: Int): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteSheet(text: String, onDismiss: () -> Unit) {
+fun NoteSheet(text: String, onQuote: ((String) -> Unit)? = null, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var selection by remember { mutableStateOf<IntRange?>(null) }
+    val selectedText = selection?.let { text.substringClamped(it.first, it.last + 1) }.orEmpty()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier
@@ -321,7 +330,33 @@ fun NoteSheet(text: String, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(stringResource(R.string.note), style = MaterialTheme.typography.titleMedium)
-            Text(text, style = MaterialTheme.typography.bodyLarge)
+            // Текст примечания можно выделять так же, как текст книги.
+            SelectableReaderText(
+                text = AnnotatedString(text),
+                style = MaterialTheme.typography.bodyLarge,
+                searchQuery = "",
+                selection = selection,
+                onSelectionStart = { selection = it },
+                onSelectionChange = { selection = it },
+            )
+            if (selectedText.isNotBlank()) {
+                SelectionActionBar(
+                    text = selectedText,
+                    onCopy = {
+                        clipboard.setText(AnnotatedString(selectedText))
+                        selection = null
+                    },
+                    onQuote = {
+                        onQuote?.invoke(selectedText)
+                        selection = null
+                    },
+                    onShare = {
+                        shareText(context, selectedText)
+                        selection = null
+                    },
+                    onDismiss = { selection = null },
+                )
+            }
         }
     }
 }
@@ -442,6 +477,7 @@ fun SelectionActionBar(
     text: String,
     onCopy: () -> Unit,
     onQuote: () -> Unit,
+    onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -460,13 +496,17 @@ fun SelectionActionBar(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onCopy) {
+                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp))
+                    Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp), maxLines = 1)
                 }
-                TextButton(onClick = onQuote) {
+                TextButton(onClick = onQuote, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Filled.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp))
+                    Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp), maxLines = 1)
+                }
+                TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.share), Modifier.padding(start = 6.dp), maxLines = 1)
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDismiss) {

@@ -4,9 +4,12 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +25,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -72,6 +77,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,6 +97,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -125,6 +132,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // ---------- Элементы режима прокрутки ----------
 
@@ -209,7 +217,7 @@ private fun pageAt(pages: List<ReaderPage>, chapterIndex: Int, offset: Int): Int
 private fun ReaderPage.position(layouts: List<ChapterLayout>): BookPosition =
     BookPosition(chapterIndex, layouts.getOrNull(chapterIndex)?.paragraphAt(chapterOffset) ?: 0)
 
-private fun String.substringClamped(from: Int, to: Int): String {
+internal fun String.substringClamped(from: Int, to: Int): String {
     val start = from.coerceIn(0, length)
     val end = to.coerceIn(start, length)
     return substring(start, end)
@@ -222,6 +230,15 @@ private fun previewText(text: String, limit: Int = 140): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ")
         .take(limit)
+
+/** Отдаёт выделенный текст в системное меню «Поделиться». */
+internal fun shareText(context: Context, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, null))
+}
 
 /** Открывает примечание: текст может быть уже извлечён или достаётся из книги. */
 private fun CoroutineScope.openNote(
@@ -380,6 +397,7 @@ private fun ScrolledReader(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val flat = remember(parsed) { flatten(parsed) }
     val items = flat.first
     val ranges = flat.second
@@ -636,6 +654,10 @@ private fun ScrolledReader(
                     }
                     clearSelection()
                 },
+                onShare = {
+                    shareText(context, selectedText)
+                    clearSelection()
+                },
                 onDismiss = ::clearSelection,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -660,7 +682,13 @@ private fun ScrolledReader(
     if (showFonts) {
         FontSheet(settings, viewModel, onDismiss = { showFonts = false })
     }
-    shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
+    shownNote?.let { note ->
+        NoteSheet(
+            text = note,
+            onQuote = { quote -> currentPosition?.let { viewModel.addQuote(it, quote) } },
+            onDismiss = { shownNote = null },
+        )
+    }
     pendingBookmark?.let { (position, defaultName) ->
         BookmarkNameDialog(
             defaultName = defaultName,
@@ -717,7 +745,7 @@ private fun ScrolledReader(
  * Выделенный диапазон подсвечивается, а панель действий показывает сама читалка.
  */
 @Composable
-private fun SelectableReaderText(
+internal fun SelectableReaderText(
     text: AnnotatedString,
     style: TextStyle,
     modifier: Modifier = Modifier,
@@ -748,60 +776,111 @@ private fun SelectableReaderText(
             .withHighlights(selection?.let { listOf(it) } ?: emptyList(), selectionColor)
     }
 
-    Text(
-        text = displayed,
-        style = style,
-        modifier = modifier
-            .pointerInput(text.text) {
-                var anchor = 0
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { position ->
-                        val result = layout ?: return@detectDragGesturesAfterLongPress
-                        if (text.isEmpty()) return@detectDragGesturesAfterLongPress
-                        val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
-                        val word = result.getWordBoundary(offset)
-                        anchor = word.start
-                        if (word.length > 0) currentOnSelectionStart(word.start until word.end)
+    Box(modifier) {
+        Text(
+            text = displayed,
+            style = style,
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(text.text) {
+                    var anchor = 0
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { position ->
+                            val result = layout ?: return@detectDragGesturesAfterLongPress
+                            if (text.isEmpty()) return@detectDragGesturesAfterLongPress
+                            val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
+                            val word = result.getWordBoundary(offset)
+                            anchor = word.start
+                            if (word.length > 0) currentOnSelectionStart(word.start until word.end)
+                        },
+                        onDrag = { change, _ ->
+                            val result = layout ?: return@detectDragGesturesAfterLongPress
+                            val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
+                            val from = minOf(anchor, offset)
+                            val to = maxOf(anchor, offset)
+                            if (to > from) currentOnSelectionChange(from until to)
+                        },
+                    )
+                }
+                .then(
+                    if (onTap != null) {
+                        Modifier.pointerInput(text.text) {
+                            detectTapGestures(
+                                // Долгое нажатие уже обрабатывает выделение.
+                                onLongPress = {},
+                                onTap = { position ->
+                                    val result = layout ?: return@detectTapGestures
+                                    val offset = result.getOffsetForPosition(position)
+                                    // Аннотацию берём из самого нарисованного текста:
+                                    // она всегда совпадает с видимой ссылкой. У края глифа
+                                    // getOffsetForPosition может вернуть соседний символ,
+                                    // поэтому заглядываем на один в обе стороны.
+                                    val annotations = result.layoutInput.text
+                                    val note = listOf(offset, offset - 1, offset + 1)
+                                        .firstNotNullOfOrNull { o ->
+                                            annotations.getStringAnnotations(NOTE_ANNOTATION_TAG, o, o)
+                                                .firstOrNull()
+                                                ?.item
+                                        }
+                                    currentOnTap?.invoke(offset, position, note)
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
                     },
-                    onDrag = { change, _ ->
-                        val result = layout ?: return@detectDragGesturesAfterLongPress
-                        val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
-                        val from = minOf(anchor, offset)
-                        val to = maxOf(anchor, offset)
-                        if (to > from) currentOnSelectionChange(from until to)
-                    },
-                )
+                ),
+            onTextLayout = { layout = it },
+        )
+
+        val result = layout
+        val range = selection
+        if (result != null && range != null && !range.isEmpty()) {
+            val maxIndex = text.length - 1
+            val startBox = result.getBoundingBox(range.first.coerceIn(0, maxIndex))
+            val endBox = result.getBoundingBox(range.last.coerceIn(0, maxIndex))
+            val color = MaterialTheme.colorScheme.primary
+            SelectionHandle(anchor = Offset(startBox.left, startBox.bottom), color = color) { position ->
+                val offset = result.getOffsetForPosition(position).coerceIn(0, text.length)
+                val newStart = offset.coerceAtMost(range.last).coerceAtLeast(0)
+                if (newStart != range.first) currentOnSelectionChange(newStart until range.last + 1)
             }
-            .then(
-                if (onTap != null) {
-                    Modifier.pointerInput(text.text) {
-                        detectTapGestures(
-                            // Долгое нажатие уже обрабатывает выделение.
-                            onLongPress = {},
-                            onTap = { position ->
-                                val result = layout ?: return@detectTapGestures
-                                val offset = result.getOffsetForPosition(position)
-                                // Аннотацию берём из самого нарисованного текста:
-                                // она всегда совпадает с видимой ссылкой. У края глифа
-                                // getOffsetForPosition может вернуть соседний символ,
-                                // поэтому заглядываем на один в обе стороны.
-                                val annotations = result.layoutInput.text
-                                val note = listOf(offset, offset - 1, offset + 1)
-                                    .firstNotNullOfOrNull { o ->
-                                        annotations.getStringAnnotations(NOTE_ANNOTATION_TAG, o, o)
-                                            .firstOrNull()
-                                            ?.item
-                                    }
-                                currentOnTap?.invoke(offset, position, note)
-                            },
-                        )
-                    }
-                } else {
-                    Modifier
-                },
-            ),
-        onTextLayout = { layout = it },
-    )
+            SelectionHandle(anchor = Offset(endBox.right, endBox.bottom), color = color) { position ->
+                val offset = result.getOffsetForPosition(position).coerceIn(0, text.length)
+                val newEnd = offset.coerceAtLeast(range.first + 1).coerceAtMost(text.length)
+                if (newEnd != range.last + 1) currentOnSelectionChange(range.first until newEnd)
+            }
+        }
+    }
+}
+
+/** Кружок-ручка у края выделения: его можно тянуть, чтобы поправить границу. */
+@Composable
+private fun SelectionHandle(anchor: Offset, color: Color, onDrag: (Offset) -> Unit) {
+    val touchSize = 32.dp
+    val touchPx = with(LocalDensity.current) { touchSize.toPx() }
+    val radiusPx = with(LocalDensity.current) { 7.dp.toPx() }
+    // Ручка висит чуть ниже строки, центр кружка — в точке [anchor] + отступ вниз.
+    val stem = with(LocalDensity.current) { 10.dp.toPx() }
+    val topLeft = Offset(anchor.x - touchPx / 2, anchor.y + stem - touchPx / 2)
+    val currentTopLeft by rememberUpdatedState(topLeft)
+    val currentOnDrag by rememberUpdatedState(onDrag)
+
+    Box(
+        Modifier
+            .offset { IntOffset(currentTopLeft.x.roundToInt(), currentTopLeft.y.roundToInt()) }
+            .size(touchSize)
+            .pointerInput(Unit) {
+                detectDragGestures { change, _ ->
+                    change.consume()
+                    currentOnDrag(currentTopLeft + change.position)
+                }
+            },
+    ) {
+        Canvas(Modifier.size(touchSize)) {
+            drawCircle(color = color, radius = radiusPx, center = Offset(touchPx / 2, touchPx / 2))
+        }
+    }
 }
 
 // ---------- Постраничный режим ----------
@@ -823,6 +902,7 @@ private fun PagedReader(
     val headingSize = (settings.fontSizeSp * 1.35f).sp
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val quotes by viewModel.quotes.collectAsStateWithLifecycle()
@@ -1221,6 +1301,10 @@ private fun PagedReader(
                     }
                     clearSelection()
                 },
+                onShare = {
+                    shareText(context, selectedText)
+                    clearSelection()
+                },
                 onDismiss = ::clearSelection,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1269,7 +1353,17 @@ private fun PagedReader(
             onDismiss = { showSearch = false },
         )
     }
-    shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
+    shownNote?.let { note ->
+        NoteSheet(
+            text = note,
+            onQuote = { quote ->
+                pages.getOrNull(pagerState.currentPage)?.let { page ->
+                    viewModel.addQuote(page.position(layouts), quote)
+                }
+            },
+            onDismiss = { shownNote = null },
+        )
+    }
     pendingBookmark?.let { (position, defaultName) ->
         BookmarkNameDialog(
             defaultName = defaultName,

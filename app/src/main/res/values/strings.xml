@@ -17,6 +17,7 @@
     <string name="notes_hint">Долгое нажатие на текст выделяет фрагмент — его можно сохранить как цитату.</string>
     <string name="copy">Копировать</string>
     <string name="quote">Цитата</string>
+    <string name="share">Поделиться</string>
     <string name="close">Закрыть</string>
     <string name="delete">Удалить</string>
     <string name="contents">Содержание</string>
