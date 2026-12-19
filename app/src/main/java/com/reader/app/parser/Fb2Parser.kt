@@ -25,6 +25,14 @@ object Fb2Parser {
         return parseDocument(parser, fallbackTitle)
     }
 
+    private data class PendingNoteLink(
+        val chapterIndex: Int,
+        val paragraphIndex: Int,
+        val start: Int,
+        val end: Int,
+        val noteId: String,
+    )
+
     private fun parseDocument(parser: XmlPullParser, fallbackTitle: String): ParsedBook {
         val chapters = mutableListOf<ParsedBook.Chapter>()
         var chapterTitle: String? = null
@@ -41,6 +49,17 @@ object Fb2Parser {
         val pendingImages = mutableListOf<PendingImage>()
         val referencedIds = mutableSetOf<String>()
         val resolvedImages = mutableMapOf<String, Pair<Pair<Int, Int>, String>>()
+
+        // Примечания: тело <body name="notes"> и ссылки на него из текста.
+        var notesBody = false
+        var noteId: String? = null
+        var inNoteTitle = false
+        val noteBuf = StringBuilder()
+        val notes = mutableMapOf<String, String>()
+        val pendingLinks = mutableListOf<PendingNoteLink>()
+        var inAnchor = false
+        var anchorStart = 0
+        var anchorHref: String? = null
 
         val bookTitleBuf = StringBuilder()
         var inBookTitle = false
@@ -77,43 +96,66 @@ object Fb2Parser {
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
-                XmlPullParser.START_TAG -> when (parser.name) {
-                    "body" -> inBody = true
-                    "section" -> {
-                        sectionDepth++
-                        if (sectionDepth == 1) flushChapter()
-                    }
-                    "coverpage" -> coverpageDepth++
-                    "book-title" -> inBookTitle = true
-                    "author" -> if (authors.isEmpty()) {
-                        inAuthor = true
-                        currentAuthor = StringBuilder()
-                    }
-                    "title" -> if (inBody && sectionDepth >= 1) {
-                        inTitle = true
-                        titleBuf.setLength(0)
-                    }
-                    "p", "v", "subtitle", "text-author" -> {
-                        inParagraph = true
-                        paraBuf.setLength(0)
-                    }
-                    "empty-line" -> if (inBody) chapterParagraphs += ""
-                    "image" -> if (inBody && coverpageDepth == 0) {
-                        val href = parser.getAttributeValue(null, "l:href")
-                            ?: parser.getAttributeValue(null, "href")
-                        if (href != null) addImage(href)
-                    }
-                    "binary" -> {
-                        inBinary = true
-                        binaryId = parser.getAttributeValue(null, "id")
-                        binaryType = parser.getAttributeValue(null, "content-type")
-                        binaryBuf.setLength(0)
+                XmlPullParser.START_TAG -> {
+                    if (notesBody) {
+                        when (parser.name) {
+                            "section" -> {
+                                sectionDepth++
+                                if (sectionDepth == 1) {
+                                    noteId = parser.getAttributeValue(null, "id")
+                                    noteBuf.setLength(0)
+                                }
+                            }
+                            "title" -> inNoteTitle = true
+                        }
+                    } else when (parser.name) {
+                        "body" -> {
+                            inBody = true
+                            notesBody = parser.getAttributeValue(null, "name") == "notes"
+                        }
+                        "section" -> {
+                            sectionDepth++
+                            if (sectionDepth == 1) flushChapter()
+                        }
+                        "coverpage" -> coverpageDepth++
+                        "book-title" -> inBookTitle = true
+                        "author" -> if (authors.isEmpty()) {
+                            inAuthor = true
+                            currentAuthor = StringBuilder()
+                        }
+                        "title" -> if (inBody && sectionDepth >= 1) {
+                            inTitle = true
+                            titleBuf.setLength(0)
+                        }
+                        "p", "v", "subtitle", "text-author" -> {
+                            inParagraph = true
+                            paraBuf.setLength(0)
+                        }
+                        "empty-line" -> if (inBody) chapterParagraphs += ""
+                        "image" -> if (inBody && coverpageDepth == 0) {
+                            val href = parser.getAttributeValue(null, "l:href")
+                                ?: parser.getAttributeValue(null, "href")
+                            if (href != null) addImage(href)
+                        }
+                        "a" -> if (inBody && inParagraph) {
+                            inAnchor = true
+                            anchorStart = paraBuf.length
+                            anchorHref = parser.getAttributeValue(null, "l:href")
+                                ?: parser.getAttributeValue(null, "href")
+                        }
+                        "binary" -> {
+                            inBinary = true
+                            binaryId = parser.getAttributeValue(null, "id")
+                            binaryType = parser.getAttributeValue(null, "content-type")
+                            binaryBuf.setLength(0)
+                        }
                     }
                 }
 
                 XmlPullParser.TEXT -> {
                     val text = parser.text
                     when {
+                        notesBody -> if (sectionDepth >= 1 && noteId != null && !inNoteTitle) noteBuf.append(text)
                         inBinary -> binaryBuf.append(text)
                         inBookTitle -> bookTitleBuf.append(text)
                         inAuthor -> currentAuthor.append(text).append(' ')
@@ -122,51 +164,84 @@ object Fb2Parser {
                     }
                 }
 
-                XmlPullParser.END_TAG -> when (parser.name) {
-                    "body" -> {
-                        inBody = false
-                        flushChapter()
-                    }
-                    "section" -> {
-                        sectionDepth--
-                        if (sectionDepth == 0) flushChapter()
-                    }
-                    "coverpage" -> if (coverpageDepth > 0) coverpageDepth--
-                    "book-title" -> inBookTitle = false
-                    "author" -> if (inAuthor) {
-                        inAuthor = false
-                        val a = currentAuthor.toString().trim().replace(Regex("\\s+"), " ")
-                        if (a.isNotEmpty()) authors += a
-                    }
-                    "title" -> if (inTitle) {
-                        inTitle = false
-                        val t = titleBuf.toString().trim().replace(Regex("\\s+"), " ")
-                        if (t.isNotEmpty()) {
-                            if (chapterParagraphs.isEmpty() && chapterTitle == null) {
-                                chapterTitle = t
-                            } else {
-                                chapterParagraphs += t
+                XmlPullParser.END_TAG -> {
+                    if (notesBody) {
+                        when (parser.name) {
+                            "section" -> {
+                                sectionDepth--
+                                val id = noteId
+                                if (sectionDepth == 0 && id != null) {
+                                    notes[id] = noteBuf.toString().trim().replace(Regex("\\s+"), " ")
+                                    noteId = null
+                                }
+                            }
+                            "title" -> inNoteTitle = false
+                            "body" -> {
+                                notesBody = false
+                                inBody = false
                             }
                         }
-                    }
-                    "p", "v", "subtitle", "text-author" -> if (inParagraph) {
-                        inParagraph = false
-                        flushParagraph()
-                    }
-                    "binary" -> {
-                        val id = binaryId
-                        // Декодируем только те картинки, на которые есть ссылки в тексте.
-                        if (id != null && id in referencedIds) {
-                            val bytes = decodeBase64(binaryBuf.toString())
-                            val dimensions = bytes?.let { ImageInfo.dimensions(it) }
-                            if (bytes != null && dimensions != null) {
-                                resolvedImages[id] = dimensions to (binaryType ?: ImageInfo.mediaType(bytes))
+                    } else when (parser.name) {
+                        "body" -> {
+                            inBody = false
+                            flushChapter()
+                        }
+                        "section" -> {
+                            sectionDepth--
+                            if (sectionDepth == 0) flushChapter()
+                        }
+                        "coverpage" -> if (coverpageDepth > 0) coverpageDepth--
+                        "book-title" -> inBookTitle = false
+                        "author" -> if (inAuthor) {
+                            inAuthor = false
+                            val a = currentAuthor.toString().trim().replace(Regex("\\s+"), " ")
+                            if (a.isNotEmpty()) authors += a
+                        }
+                        "title" -> if (inTitle) {
+                            inTitle = false
+                            val t = titleBuf.toString().trim().replace(Regex("\\s+"), " ")
+                            if (t.isNotEmpty()) {
+                                if (chapterParagraphs.isEmpty() && chapterTitle == null) {
+                                    chapterTitle = t
+                                } else {
+                                    chapterParagraphs += t
+                                }
                             }
                         }
-                        inBinary = false
-                        binaryId = null
-                        binaryType = null
-                        binaryBuf.setLength(0)
+                        "p", "v", "subtitle", "text-author" -> if (inParagraph) {
+                            inParagraph = false
+                            flushParagraph()
+                        }
+                        "a" -> if (inAnchor) {
+                            val href = anchorHref
+                            val end = paraBuf.length
+                            if (href != null && href.startsWith("#") && end > anchorStart) {
+                                pendingLinks += PendingNoteLink(
+                                    chapterIndex = chapters.size,
+                                    paragraphIndex = chapterParagraphs.size,
+                                    start = anchorStart,
+                                    end = end,
+                                    noteId = href.removePrefix("#"),
+                                )
+                            }
+                            inAnchor = false
+                            anchorHref = null
+                        }
+                        "binary" -> {
+                            val id = binaryId
+                            // Декодируем только те картинки, на которые есть ссылки в тексте.
+                            if (id != null && id in referencedIds) {
+                                val bytes = decodeBase64(binaryBuf.toString())
+                                val dimensions = bytes?.let { ImageInfo.dimensions(it) }
+                                if (bytes != null && dimensions != null) {
+                                    resolvedImages[id] = dimensions to (binaryType ?: ImageInfo.mediaType(bytes))
+                                }
+                            }
+                            inBinary = false
+                            binaryId = null
+                            binaryType = null
+                            binaryBuf.setLength(0)
+                        }
                     }
                 }
             }
@@ -188,6 +263,18 @@ object Fb2Parser {
             }
             if (images.isNotEmpty()) {
                 chapters[chapterIndex] = chapter.copy(images = chapter.images + images)
+            }
+        }
+
+        // Прикрепляем ссылки на примечания: текст берём из тела notes.
+        pendingLinks.groupBy { it.chapterIndex }.forEach { (chapterIndex, links) ->
+            val chapter = chapters.getOrNull(chapterIndex) ?: return@forEach
+            val resolved = links.mapNotNull { link ->
+                val text = notes[link.noteId] ?: return@mapNotNull null
+                NoteLink(link.paragraphIndex, link.start, link.end, link.noteId, text)
+            }
+            if (resolved.isNotEmpty()) {
+                chapters[chapterIndex] = chapter.copy(noteLinks = chapter.noteLinks + resolved)
             }
         }
 

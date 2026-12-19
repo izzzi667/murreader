@@ -29,6 +29,8 @@ data class ReaderSettings(
     val showClock: Boolean = true,
     val showStatus: Boolean = true,
     val showProgress: Boolean = true,
+    val fullscreenClock: Boolean = false,
+    val fullscreenProgress: Boolean = false,
 )
 
 data class ReadingProgress(
@@ -52,6 +54,8 @@ class SettingsStore(private val context: Context) {
             showClock = p[KEY_SHOW_CLOCK] ?: true,
             showStatus = p[KEY_SHOW_STATUS] ?: true,
             showProgress = p[KEY_SHOW_PROGRESS] ?: true,
+            fullscreenClock = p[KEY_FULLSCREEN_CLOCK] ?: false,
+            fullscreenProgress = p[KEY_FULLSCREEN_PROGRESS] ?: false,
         )
     }
 
@@ -101,6 +105,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateShowProgress(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_SHOW_PROGRESS] = enabled }
+    }
+
+    suspend fun updateFullscreenClock(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_FULLSCREEN_CLOCK] = enabled }
+    }
+
+    suspend fun updateFullscreenProgress(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_FULLSCREEN_PROGRESS] = enabled }
     }
 
     fun progress(bookId: String): Flow<ReadingProgress?> = context.readerDataStore.data.map { p ->
@@ -167,6 +179,8 @@ class SettingsStore(private val context: Context) {
         val KEY_SHOW_CLOCK = booleanPreferencesKey("show_clock")
         val KEY_SHOW_STATUS = booleanPreferencesKey("show_status")
         val KEY_SHOW_PROGRESS = booleanPreferencesKey("show_progress")
+        val KEY_FULLSCREEN_CLOCK = booleanPreferencesKey("fullscreen_clock")
+        val KEY_FULLSCREEN_PROGRESS = booleanPreferencesKey("fullscreen_progress")
     }
 }
 

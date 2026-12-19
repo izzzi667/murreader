@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -105,8 +106,11 @@ import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
+import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -128,6 +132,7 @@ private data class ReaderItem(
     val chapterIndex: Int,
     val paragraphIndex: Int,
     val image: ChapterImage? = null,
+    val noteLinks: List<NoteLink> = emptyList(),
 )
 
 /** Файл книги для доступа к иллюстрациям. */
@@ -154,10 +159,11 @@ private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
 
         addImages(0)
         chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
+            val links = chapter.noteLinks.filter { it.paragraphIndex == paragraphIndex }
             items += if (paragraph.isBlank()) {
-                ReaderItem("", ItemKind.Spacer, chapterIndex, paragraphIndex)
+                ReaderItem("", ItemKind.Spacer, chapterIndex, paragraphIndex, noteLinks = links)
             } else {
-                ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex, paragraphIndex)
+                ReaderItem(paragraph, ItemKind.Paragraph, chapterIndex, paragraphIndex, noteLinks = links)
             }
             addImages(paragraphIndex + 1)
         }
@@ -212,6 +218,43 @@ private fun previewText(text: String, limit: Int = 140): String =
         .filter { it.isNotEmpty() }
         .joinToString(" ")
         .take(limit)
+
+/** Открывает примечание: текст может быть уже извлечён или достаётся из книги. */
+private fun CoroutineScope.openNote(
+    link: NoteLink,
+    assets: ReaderAssets?,
+    notFound: String,
+    onText: (String) -> Unit,
+) {
+    val inline = link.noteText
+    if (inline != null) {
+        onText(inline)
+        return
+    }
+    val book = assets ?: return
+    launch {
+        val text = withContext(Dispatchers.IO) { BookNotes.load(book.file, book.format, link.target) }
+        onText(text ?: notFound)
+    }
+}
+
+/** Ссылки страницы: диапазоны уже пересчитаны в координаты её текста. */
+private fun pageLinks(
+    page: ReaderPage,
+    layouts: List<ChapterLayout>,
+    chapter: ParsedBook.Chapter?,
+): List<Pair<IntRange, NoteLink>> {
+    if (chapter == null) return emptyList()
+    val layout = layouts.getOrNull(page.chapterIndex) ?: return emptyList()
+    val pageStart = page.chapterOffset
+    val pageEnd = pageStart + page.content.length
+    return chapter.noteLinks.mapNotNull { link ->
+        val paragraphStart = layout.paragraphStarts.getOrNull(link.paragraphIndex) ?: return@mapNotNull null
+        val start = maxOf(paragraphStart + link.start, pageStart)
+        val end = minOf(paragraphStart + link.end, pageEnd)
+        if (end <= start) null else (start - pageStart until end - pageStart) to link
+    }
+}
 
 // ---------- Кнопки громкости ----------
 
@@ -346,9 +389,12 @@ private fun ScrolledReader(
     var showChapters by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showFonts by remember { mutableStateOf(false) }
     var restored by remember(items) { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
+    var shownNote by remember { mutableStateOf<String?>(null) }
     val clock = rememberClock()
+    val noteNotFound = stringResource(R.string.note_not_found)
 
     // Выделение живёт в пределах одного абзаца: диапазон символов + номер элемента.
     var selection by remember { mutableStateOf<IntRange?>(null) }
@@ -409,7 +455,21 @@ private fun ScrolledReader(
     }
     BackHandler(onBack = ::saveAndBack)
 
-    val percent = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
+    val fraction = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
+    val percent = (fraction * 100).toInt()
+    val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
+        chapter.title ?: stringResource(R.string.chapter_number, index + 1)
+    }
+    val ticks = ranges.mapIndexedNotNull { index, range ->
+        if (range.isEmpty()) null else ChapterTick(range.first.toFloat() / items.size, chapterNames[index])
+    }
+
+    fun seek(target: Float) {
+        if (items.isEmpty()) return
+        val index = (target * items.size).toInt().coerceIn(0, items.lastIndex)
+        clearSelection()
+        scope.launch { listState.scrollToItem(index) }
+    }
 
     SystemBarsVisible(chromeVisible)
 
@@ -419,15 +479,23 @@ private fun ScrolledReader(
                 if (chromeVisible) {
                     ReaderTopBar(
                         title = title,
-                        hasContent = items.isNotEmpty(),
-                        bookmarked = currentBookmarked,
+                        onLibrary = ::saveAndBack,
+                        onSettings = { showSettings = true },
+                    )
+                }
+            },
+            bottomBar = {
+                if (chromeVisible && items.isNotEmpty()) {
+                    ReaderBottomBar(
+                        progress = fraction,
+                        ticks = ticks,
                         clock = clock,
-                        status = "${(percent * 100).toInt()}%",
-                        progress = percent,
+                        percent = percent,
                         showClock = settings.showClock,
-                        showStatus = settings.showStatus,
+                        showPercent = settings.showStatus,
                         showProgress = settings.showProgress,
-                        onBack = ::saveAndBack,
+                        bookmarked = currentBookmarked,
+                        onSeek = ::seek,
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
@@ -435,9 +503,9 @@ private fun ScrolledReader(
                                 viewModel.toggleBookmark(position, preview)
                             }
                         },
-                        onChapters = { showChapters = true },
                         onNotes = { showNotes = true },
-                        onSettings = { showSettings = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
                     )
                 }
             },
@@ -478,12 +546,21 @@ private fun ScrolledReader(
                                     .fillMaxWidth(),
                                 searchQuery = searchState.query,
                                 selection = if (selectionItem == index) selection else null,
+                                linkRanges = item.noteLinks.map { it.range },
                                 onSelectionStart = { range ->
                                     selectionItem = index
                                     selection = range
                                 },
                                 onSelectionChange = { range ->
                                     if (selectionItem == index) selection = range
+                                },
+                                onTap = { offset, _ ->
+                                    val link = item.noteLinks.firstOrNull { it.contains(offset) }
+                                    when {
+                                        link != null -> scope.openNote(link, assets, noteNotFound) { shownNote = it }
+                                        selection != null -> clearSelection()
+                                        else -> chromeVisible = !chromeVisible
+                                    }
                                 },
                             )
 
@@ -545,8 +622,24 @@ private fun ScrolledReader(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
             )
         }
+
+        if (!chromeVisible) {
+            ReaderFullscreenOverlay(
+                progress = fraction,
+                ticks = ticks,
+                clock = clock.takeIf { settings.fullscreenClock },
+                percent = percent.takeIf { settings.fullscreenProgress },
+                showProgress = settings.fullscreenProgress,
+                onSeek = ::seek,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 
+    if (showFonts) {
+        FontSheet(settings, viewModel, onDismiss = { showFonts = false })
+    }
+    shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
     if (showSettings) {
         SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
     }
@@ -599,42 +692,63 @@ private fun SelectableReaderText(
     modifier: Modifier = Modifier,
     searchQuery: String,
     selection: IntRange?,
+    linkRanges: List<IntRange> = emptyList(),
     onSelectionStart: (IntRange) -> Unit,
     onSelectionChange: (IntRange) -> Unit,
+    onTap: ((offset: Int, position: Offset) -> Unit)? = null,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+    val linkColor = MaterialTheme.colorScheme.primary
 
-    val displayed = remember(text, searchQuery, selection, searchColor, selectionColor) {
+    val displayed = remember(text, searchQuery, selection, linkRanges, searchColor, selectionColor, linkColor) {
         text
             .withHighlights(highlightRanges(text.text, searchQuery), searchColor)
+            .withLinks(linkRanges, linkColor)
             .withHighlights(selection?.let { listOf(it) } ?: emptyList(), selectionColor)
     }
 
     Text(
         text = displayed,
         style = style,
-        modifier = modifier.pointerInput(text.text) {
-            var anchor = 0
-            detectDragGesturesAfterLongPress(
-                onDragStart = { position ->
-                    val result = layout ?: return@detectDragGesturesAfterLongPress
-                    if (text.isEmpty()) return@detectDragGesturesAfterLongPress
-                    val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
-                    val word = result.getWordBoundary(offset)
-                    anchor = word.start
-                    if (word.length > 0) onSelectionStart(word.start until word.end)
+        modifier = modifier
+            .pointerInput(text.text) {
+                var anchor = 0
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { position ->
+                        val result = layout ?: return@detectDragGesturesAfterLongPress
+                        if (text.isEmpty()) return@detectDragGesturesAfterLongPress
+                        val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
+                        val word = result.getWordBoundary(offset)
+                        anchor = word.start
+                        if (word.length > 0) onSelectionStart(word.start until word.end)
+                    },
+                    onDrag = { change, _ ->
+                        val result = layout ?: return@detectDragGesturesAfterLongPress
+                        val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
+                        val from = minOf(anchor, offset)
+                        val to = maxOf(anchor, offset)
+                        if (to > from) onSelectionChange(from until to)
+                    },
+                )
+            }
+            .then(
+                if (onTap != null && linkRanges.isNotEmpty()) {
+                    Modifier.pointerInput(text.text, linkRanges) {
+                        detectTapGestures(
+                            // Долгое нажатие уже обрабатывает выделение.
+                            onLongPress = {},
+                            onTap = { position ->
+                                val result = layout ?: return@detectTapGestures
+                                onTap(result.getOffsetForPosition(position), position)
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
                 },
-                onDrag = { change, _ ->
-                    val result = layout ?: return@detectDragGesturesAfterLongPress
-                    val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
-                    val from = minOf(anchor, offset)
-                    val to = maxOf(anchor, offset)
-                    if (to > from) onSelectionChange(from until to)
-                },
-            )
-        },
+            ),
         onTextLayout = { layout = it },
     )
 }
@@ -667,8 +781,11 @@ private fun PagedReader(
     var showChapters by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showFonts by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
+    var shownNote by remember { mutableStateOf<String?>(null) }
     val clock = rememberClock()
+    val noteNotFound = stringResource(R.string.note_not_found)
 
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
     val pagerState = rememberPagerState { pages.size }
@@ -777,7 +894,24 @@ private fun PagedReader(
     BackHandler(onBack = ::saveAndBack)
 
     val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
-    val status = if (pages.isEmpty()) "" else "${pagerState.currentPage + 1} / ${pages.size}"
+    val percentText = (percent * 100).toInt()
+    val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
+        chapter.title ?: stringResource(R.string.chapter_number, index + 1)
+    }
+    val chapterFirstPage = remember(pages) {
+        val map = mutableMapOf<Int, Int>()
+        pages.forEachIndexed { index, page -> map.putIfAbsent(page.chapterIndex, index) }
+        map
+    }
+    val ticks = chapterFirstPage.entries
+        .sortedBy { it.value }
+        .map { (chapter, page) -> ChapterTick(page.toFloat() / pages.size, chapterNames[chapter]) }
+
+    fun seek(target: Float) {
+        if (pages.isEmpty()) return
+        clearSelection()
+        scope.launch { pagerState.scrollToPage((target * pages.size).toInt().coerceIn(0, pages.lastIndex)) }
+    }
 
     SystemBarsVisible(chromeVisible)
 
@@ -787,15 +921,23 @@ private fun PagedReader(
                 if (chromeVisible) {
                     ReaderTopBar(
                         title = title,
-                        hasContent = pages.isNotEmpty(),
-                        bookmarked = currentBookmarked,
-                        clock = clock,
-                        status = status,
+                        onLibrary = ::saveAndBack,
+                        onSettings = { showSettings = true },
+                    )
+                }
+            },
+            bottomBar = {
+                if (chromeVisible && pages.isNotEmpty()) {
+                    ReaderBottomBar(
                         progress = percent,
+                        ticks = ticks,
+                        clock = clock,
+                        percent = percentText,
                         showClock = settings.showClock,
-                        showStatus = settings.showStatus,
+                        showPercent = settings.showStatus,
                         showProgress = settings.showProgress,
-                        onBack = ::saveAndBack,
+                        bookmarked = currentBookmarked,
+                        onSeek = ::seek,
                         onSearch = { showSearch = true },
                         onToggleBookmark = {
                             currentPosition?.let { position ->
@@ -805,9 +947,9 @@ private fun PagedReader(
                                 viewModel.toggleBookmark(position, preview)
                             }
                         },
-                        onChapters = { showChapters = true },
                         onNotes = { showNotes = true },
-                        onSettings = { showSettings = true },
+                        onChapters = { showChapters = true },
+                        onFonts = { showFonts = true },
                     )
                 }
             },
@@ -819,6 +961,7 @@ private fun PagedReader(
             ) {
                 val widthPx = with(screenDensity) { (maxWidth - 44.dp).toPx().toInt() }
                 val heightPx = with(screenDensity) { (maxHeight - 32.dp).toPx().toInt() }
+                val textWidthPx = with(screenDensity) { (maxWidth - 44.dp).toPx() }
 
                 LaunchedEffect(
                     parsed,
@@ -943,18 +1086,33 @@ private fun PagedReader(
                                 )
                             }
                         } else {
+                            val linksOnPage = remember(pageData, layouts, parsed) {
+                                pageData?.let {
+                                    pageLinks(it, layouts, parsed.chapters.getOrNull(it.chapterIndex))
+                                } ?: emptyList()
+                            }
                             SelectableReaderText(
                                 text = pageData?.content ?: AnnotatedString(""),
                                 style = textStyle,
                                 modifier = Modifier.fillMaxWidth(),
                                 searchQuery = searchState.query,
                                 selection = if (selectionPage == page) selection else null,
+                                linkRanges = linksOnPage.map { it.first },
                                 onSelectionStart = { range ->
                                     selectionPage = page
                                     selection = range
                                 },
                                 onSelectionChange = { range ->
                                     if (selectionPage == page) selection = range
+                                },
+                                onTap = { offset, position ->
+                                    val link = linksOnPage.firstOrNull { offset >= it.first.first && offset <= it.first.last + 1 }?.second
+                                    when {
+                                        link != null -> scope.openNote(link, assets, noteNotFound) { shownNote = it }
+                                        position.x < textWidthPx * 0.3f -> turnPage(-1)
+                                        position.x > textWidthPx * 0.7f -> turnPage(1)
+                                        else -> chromeVisible = !chromeVisible
+                                    }
                                 },
                             )
                         }
@@ -1002,11 +1160,6 @@ private fun PagedReader(
         SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
     }
     if (showChapters) {
-        val chapterFirstPage = remember(pages) {
-            val map = mutableMapOf<Int, Int>()
-            pages.forEachIndexed { index, page -> map.putIfAbsent(page.chapterIndex, index) }
-            map
-        }
         ChaptersSheet(
             titles = parsed.chapters.map { it.title },
             onSelect = { chapterIndex ->
@@ -1042,114 +1195,10 @@ private fun PagedReader(
             onDismiss = { showSearch = false },
         )
     }
+    shownNote?.let { NoteSheet(text = it, onDismiss = { shownNote = null }) }
 }
 
 // ---------- Общие части ----------
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReaderTopBar(
-    title: String,
-    hasContent: Boolean,
-    bookmarked: Boolean,
-    clock: String,
-    status: String,
-    progress: Float,
-    showClock: Boolean,
-    showStatus: Boolean,
-    showProgress: Boolean,
-    onBack: () -> Unit,
-    onSearch: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onChapters: () -> Unit,
-    onNotes: () -> Unit,
-    onSettings: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Column {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    if (showClock || showStatus) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val statusStyle = MaterialTheme.typography.labelSmall
-                            val statusColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            if (showClock) {
-                                Text(clock, style = statusStyle, color = statusColor)
-                            }
-                            if (showClock && showStatus) {
-                                Text("·", style = statusStyle, color = statusColor)
-                            }
-                            if (showStatus) {
-                                Text(status, style = statusStyle, color = statusColor)
-                            }
-                        }
-                    }
-                }
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-                }
-            },
-            actions = {
-                if (hasContent) {
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
-                    }
-                    IconButton(onClick = onToggleBookmark) {
-                        Icon(
-                            if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                            contentDescription = stringResource(
-                                if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
-                            ),
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
-                        }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.contents)) },
-                                leadingIcon = { Icon(Icons.Filled.Menu, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    onChapters()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.notes)) },
-                                leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    onNotes()
-                                },
-                            )
-                        }
-                    }
-                }
-                TextButton(onClick = onSettings) {
-                    Text("Aa", style = MaterialTheme.typography.titleMedium)
-                }
-            },
-        )
-        if (showProgress) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1201,6 +1250,25 @@ private fun SettingsSheet(settings: ReaderSettings, viewModel: ReaderViewModel, 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.status_progress), Modifier.weight(1f))
                 Switch(checked = settings.showProgress, onCheckedChange = viewModel::setShowProgress)
+            }
+            Text(
+                stringResource(R.string.fullscreen_elements),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.status_clock), Modifier.weight(1f))
+                Switch(
+                    checked = settings.fullscreenClock,
+                    onCheckedChange = viewModel::setFullscreenClock,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.status_progress), Modifier.weight(1f))
+                Switch(
+                    checked = settings.fullscreenProgress,
+                    onCheckedChange = viewModel::setFullscreenProgress,
+                )
             }
             Text(
                 stringResource(R.string.status_hint),
@@ -1350,13 +1418,13 @@ private fun PaperTexture.label(): String = when (this) {
     PaperTexture.Linen -> "Лён"
 }
 
-private fun ReaderFont.label(): String = when (this) {
+internal fun ReaderFont.label(): String = when (this) {
     ReaderFont.Sans -> "Без засечек"
     ReaderFont.Serif -> "С засечками"
     ReaderFont.Mono -> "Моно"
 }
 
-private fun ReaderAlign.label(): String = when (this) {
+internal fun ReaderAlign.label(): String = when (this) {
     ReaderAlign.Start -> "Слева"
     ReaderAlign.Justify -> "По ширине"
     ReaderAlign.Center -> "Центр"

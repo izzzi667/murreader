@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -24,6 +25,7 @@ class BookTextCacheTest {
                 title = "Глава",
                 paragraphs = listOf("Первый абзац.", "", "Третий абзац."),
                 images = listOf(ChapterImage("pic.png", 1, 10, 20, "image/png", "Кот")),
+                noteLinks = listOf(NoteLink(0, 1, 2, "n1", "Текст примечания")),
             ),
             ParsedBook.Chapter(title = null, paragraphs = emptyList()),
         ),

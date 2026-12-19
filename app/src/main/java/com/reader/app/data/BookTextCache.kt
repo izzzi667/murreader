@@ -1,13 +1,14 @@
 package com.reader.app.data
 
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-private const val TEXT_CACHE_VERSION = 1
+private const val TEXT_CACHE_VERSION = 2
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
@@ -48,7 +49,16 @@ class BookTextCache(private val dir: File) {
                         alt = input.readNullableString(),
                     )
                 }
-                ParsedBook.Chapter(chapterTitle, paragraphs, images)
+                val noteLinks = List(input.readInt()) {
+                    NoteLink(
+                        paragraphIndex = input.readInt(),
+                        start = input.readInt(),
+                        end = input.readInt(),
+                        target = input.readString(),
+                        noteText = input.readNullableString(),
+                    )
+                }
+                ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks)
             }
             ParsedBook(title, author, chapters)
         }.also { file.setLastModified(System.currentTimeMillis()) }
@@ -76,6 +86,14 @@ class BookTextCache(private val dir: File) {
                         out.writeInt(image.height)
                         out.writeString(image.mediaType)
                         out.writeNullableString(image.alt)
+                    }
+                    out.writeInt(chapter.noteLinks.size)
+                    chapter.noteLinks.forEach { link ->
+                        out.writeInt(link.paragraphIndex)
+                        out.writeInt(link.start)
+                        out.writeInt(link.end)
+                        out.writeString(link.target)
+                        out.writeNullableString(link.noteText)
                     }
                 }
             }

@@ -10,7 +10,28 @@ data class ParsedBook(
         val paragraphs: List<String>,
         /** Иллюстрации главы, привязанные к абзацам. */
         val images: List<ChapterImage> = emptyList(),
+        /** Ссылки на примечания внутри абзацев. */
+        val noteLinks: List<NoteLink> = emptyList(),
     )
+}
+
+/**
+ * Ссылка-примечание в тексте: диапазон символов абзаца [paragraphIndex].
+ *
+ * [noteText] заполнен, если текст примечания удалось достать сразу при разборе (FB2);
+ * иначе текст достаётся по [target] при открытии (EPUB/HTML: «путь#id»).
+ */
+data class NoteLink(
+    val paragraphIndex: Int,
+    val start: Int,
+    val end: Int,
+    val target: String,
+    val noteText: String? = null,
+) {
+    val range: IntRange get() = start until end
+
+    /** Попадание тапа: край диапазона включён, чтобы легко попасть по мелкому маркеру. */
+    fun contains(offset: Int): Boolean = offset in start..end
 }
 
 /**

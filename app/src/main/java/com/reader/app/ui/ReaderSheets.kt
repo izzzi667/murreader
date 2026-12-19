@@ -3,6 +3,8 @@ package com.reader.app.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,14 +25,18 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -55,6 +61,9 @@ import com.reader.app.R
 import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
 import com.reader.app.data.Quote
+import com.reader.app.data.ReaderAlign
+import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderSettings
 
 // ---------- Поиск по книге ----------
 
@@ -294,6 +303,91 @@ private fun EmptyNotes(text: String) {
 @Composable
 private fun chapterLabel(titles: List<String?>, chapterIndex: Int): String =
     titles.getOrNull(chapterIndex) ?: stringResource(R.string.chapter_number, chapterIndex + 1)
+
+// ---------- Примечание ----------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteSheet(text: String, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.note), style = MaterialTheme.typography.titleMedium)
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+// ---------- Быстрые настройки шрифта ----------
+
+/** Компактная шторка шрифта: то, что чаще всего меняют во время чтения. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.fonts_and_text), style = MaterialTheme.typography.titleMedium)
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderFont.entries.forEach { font ->
+                    FilterChip(
+                        selected = settings.font == font,
+                        onClick = { viewModel.setFont(font) },
+                        label = { Text(font.label()) },
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Размер шрифта", Modifier.weight(1f))
+                OutlinedIconButton(onClick = { viewModel.setFontSize(settings.fontSizeSp - 1f) }) { Text("−") }
+                Text(
+                    "${settings.fontSizeSp.toInt()}",
+                    Modifier.padding(horizontal = 14.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                OutlinedIconButton(onClick = { viewModel.setFontSize(settings.fontSizeSp + 1f) }) { Text("+") }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Межстрочный", Modifier.weight(1f))
+                Slider(
+                    value = settings.lineHeight,
+                    onValueChange = viewModel::setLineHeight,
+                    valueRange = 1.1f..2.2f,
+                    modifier = Modifier.weight(1.6f),
+                )
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderAlign.entries.forEach { align ->
+                    FilterChip(
+                        selected = settings.align == align,
+                        onClick = { viewModel.setAlign(align) },
+                        label = { Text(align.label()) },
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Переносы слов", Modifier.weight(1f))
+                Switch(checked = settings.hyphenation, onCheckedChange = viewModel::setHyphenation)
+            }
+        }
+    }
+}
 
 // ---------- Панель действий при выделении ----------
 

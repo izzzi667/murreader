@@ -25,6 +25,14 @@
     <string name="remove_bookmark">Убрать закладку</string>
     <string name="chapter_number">Глава %1$d</string>
     <string name="empty_preview">Без текста</string>
+    <string name="library">Библиотека</string>
+    <string name="settings">Настройки</string>
+    <string name="cancel">Отмена</string>
+    <string name="go_to">Перейти</string>
+    <string name="fonts_and_text">Шрифт и текст</string>
+    <string name="fullscreen_elements">В полноэкранном режиме</string>
+    <string name="note">Примечание</string>
+    <string name="note_not_found">Примечание не найдено</string>
 
     <!-- Строка состояния читалки -->
     <string name="status_bar">Строка состояния</string>

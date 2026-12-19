@@ -21,8 +21,10 @@ internal object HtmlTextExtractor {
         out: MutableList<String> = mutableListOf(),
         images: MutableList<ChapterImage> = mutableListOf(),
         resolveImage: ((Element) -> ChapterImage?)? = null,
+        links: MutableList<NoteLink> = mutableListOf(),
+        resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)? = null,
     ): MutableList<String> {
-        walk(element, out, images, resolveImage)
+        walk(element, out, images, resolveImage, links, resolveLink)
         return out
     }
 
@@ -31,6 +33,8 @@ internal object HtmlTextExtractor {
         out: MutableList<String>,
         images: MutableList<ChapterImage>,
         resolveImage: ((Element) -> ChapterImage?)?,
+        links: MutableList<NoteLink>,
+        resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)?,
     ) {
         val tag = element.normalName()
         if (tag == "img" || tag == "image") {
@@ -40,7 +44,15 @@ internal object HtmlTextExtractor {
         if (tag in BLOCK_TAGS) {
             collectImages(element, out.size, images, resolveImage)
             val text = element.text().trim().replace(Regex("\\s+"), " ")
-            if (text.isNotEmpty()) out += text
+            if (text.isNotEmpty()) {
+                val paragraphIndex = out.size
+                out += text
+                if (resolveLink != null) {
+                    collectLinks(element, text).forEach { (anchor, start, end) ->
+                        resolveLink.invoke(anchor, paragraphIndex, start, end)?.let { links += it }
+                    }
+                }
+            }
             return
         }
         if (element.children().isEmpty()) {
@@ -49,7 +61,23 @@ internal object HtmlTextExtractor {
             if (text.isNotEmpty()) out += text
             return
         }
-        element.children().forEach { walk(it, out, images, resolveImage) }
+        element.children().forEach { walk(it, out, images, resolveImage, links, resolveLink) }
+    }
+
+    /** Ссылки внутри блока: текст ссылки ищем в уже нормализованном тексте абзаца. */
+    private fun collectLinks(block: Element, text: String): List<Triple<Element, Int, Int>> {
+        val result = mutableListOf<Triple<Element, Int, Int>>()
+        var searchFrom = 0
+        block.select("a[href]").forEach { anchor ->
+            val label = anchor.text().trim().replace(Regex("\\s+"), " ")
+            if (label.isEmpty()) return@forEach
+            val start = text.indexOf(label, searchFrom)
+            if (start >= 0) {
+                searchFrom = start + label.length
+                result += Triple(anchor, start, start + label.length)
+            }
+        }
+        return result
     }
 
     /** Картинки внутри блока: в порядке документа, все перед текстом этого блока. */

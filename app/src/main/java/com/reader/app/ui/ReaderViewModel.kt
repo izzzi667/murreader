@@ -258,6 +258,14 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
     fun setShowProgress(enabled: Boolean) {
         viewModelScope.launch { settingsStore.updateShowProgress(enabled) }
     }
+
+    fun setFullscreenClock(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateFullscreenClock(enabled) }
+    }
+
+    fun setFullscreenProgress(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateFullscreenProgress(enabled) }
+    }
 }
 
 class ReaderViewModelFactory(

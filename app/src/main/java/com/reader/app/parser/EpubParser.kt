@@ -53,8 +53,11 @@ object EpubParser {
                 val chapterDir = chapterPath.substringBeforeLast('/', "")
                 val paragraphs = mutableListOf<String>()
                 val images = mutableListOf<ChapterImage>()
-                HtmlTextExtractor.extract(body, paragraphs, images) { img ->
+                val noteLinks = mutableListOf<NoteLink>()
+                HtmlTextExtractor.extract(body, paragraphs, images, { img ->
                     resolveEpubImage(zip, img, chapterDir, mediaTypes)
+                }, noteLinks) { anchor, paragraphIndex, start, end ->
+                    resolveEpubLink(anchor, chapterPath, chapterDir, paragraphIndex, start, end)
                 }
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
@@ -64,7 +67,7 @@ object EpubParser {
                 HtmlTextExtractor.dropDuplicateHeading(paragraphs, chapterTitle)
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
-                chapters += ParsedBook.Chapter(chapterTitle, paragraphs, images)
+                chapters += ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks)
             }
 
             return ParsedBook(
@@ -80,8 +83,7 @@ object EpubParser {
         img: Element,
         chapterDir: String,
         mediaTypes: Map<String, String>,
-    ): ChapterImage? {
-        val src = img.attr("src")
+    ): ChapterImage? {        val src = img.attr("src")
             .ifBlank { img.attr("xlink:href") }
             .ifBlank { img.attr("href") }
         if (src.isBlank() || src.startsWith("data:")) return null
@@ -119,6 +121,24 @@ object EpubParser {
         children().filter { it.localName() == name }
 
     private fun Element.localName(): String = tagName().substringAfterLast(':')
+
+    /** Ссылка на примечание внутри книги: разрешаем её путь относительно главы. */
+    private fun resolveEpubLink(
+        anchor: Element,
+        chapterPath: String,
+        chapterDir: String,
+        paragraphIndex: Int,
+        start: Int,
+        end: Int,
+    ): NoteLink? {
+        val href = anchor.attr("href")
+        if (href.isBlank() || '#' !in href) return null
+        if (href.startsWith("http", true) || href.startsWith("mailto:", true)) return null
+        val pathPart = href.substringBefore('#')
+        val fragment = href.substringAfter('#')
+        val path = if (pathPart.isEmpty()) chapterPath else resolve(chapterDir, pathPart)
+        return NoteLink(paragraphIndex, start, end, "$path#$fragment")
+    }
 
     internal fun resolve(baseDir: String, href: String): String {
         val decoded = URLDecoder.decode(href, "UTF-8")

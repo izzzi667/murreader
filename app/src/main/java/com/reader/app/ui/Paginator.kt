@@ -7,6 +7,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import com.reader.app.parser.ChapterImage
@@ -43,6 +44,25 @@ fun AnnotatedString.withHighlights(ranges: List<IntRange>, background: Color): A
             val start = range.first.coerceIn(0, length)
             val end = (range.last + 1).coerceIn(start, length)
             if (start < end) addStyle(SpanStyle(background = background), start, end)
+        }
+    }
+}
+
+/** Копия строки со стилем ссылки на [ranges] — примечания в тексте. */
+fun AnnotatedString.withLinks(ranges: List<IntRange>, color: Color): AnnotatedString {
+    if (ranges.isEmpty()) return this
+    return buildAnnotatedString {
+        append(this@withLinks)
+        for (range in ranges) {
+            val start = range.first.coerceIn(0, length)
+            val end = (range.last + 1).coerceIn(start, length)
+            if (start < end) {
+                addStyle(
+                    SpanStyle(color = color, textDecoration = TextDecoration.Underline),
+                    start,
+                    end,
+                )
+            }
         }
     }
 }
