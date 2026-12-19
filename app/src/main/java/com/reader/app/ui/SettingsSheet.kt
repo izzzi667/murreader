@@ -1,0 +1,503 @@
+package com.reader.app.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.reader.app.R
+import com.reader.app.data.NoteDisplay
+import com.reader.app.data.PageTurn
+import com.reader.app.data.PaperTexture
+import com.reader.app.data.QuoteColor
+import com.reader.app.data.ReaderAlign
+import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReaderTheme
+import com.reader.app.data.ReadingMode
+import com.reader.app.data.SettingsStore
+import com.reader.app.data.StartScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * Действия шторки настроек: их умеют выполнять и читалка, и библиотека,
+ * поэтому шторка не зависит от конкретной ViewModel.
+ */
+interface SettingsActions {
+    val settingsStore: SettingsStore
+    val settingsScope: CoroutineScope
+
+    fun setFontSize(size: Float) { settingsScope.launch { settingsStore.updateFontSize(size) } }
+    fun setLineHeight(value: Float) { settingsScope.launch { settingsStore.updateLineHeight(value) } }
+    fun setTheme(theme: ReaderTheme) { settingsScope.launch { settingsStore.updateTheme(theme) } }
+    fun setMode(mode: ReadingMode) { settingsScope.launch { settingsStore.updateMode(mode) } }
+    fun setPageTurn(turn: PageTurn) { settingsScope.launch { settingsStore.updatePageTurn(turn) } }
+    fun setTexture(texture: PaperTexture) { settingsScope.launch { settingsStore.updateTexture(texture) } }
+    fun setFont(font: ReaderFont) { settingsScope.launch { settingsStore.updateFont(font) } }
+    fun setAlign(align: ReaderAlign) { settingsScope.launch { settingsStore.updateAlign(align) } }
+    fun setHyphenation(enabled: Boolean) { settingsScope.launch { settingsStore.updateHyphenation(enabled) } }
+    fun setShowClock(enabled: Boolean) { settingsScope.launch { settingsStore.updateShowClock(enabled) } }
+    fun setShowStatus(enabled: Boolean) { settingsScope.launch { settingsStore.updateShowStatus(enabled) } }
+    fun setShowProgress(enabled: Boolean) { settingsScope.launch { settingsStore.updateShowProgress(enabled) } }
+    fun setFullscreenClock(enabled: Boolean) { settingsScope.launch { settingsStore.updateFullscreenClock(enabled) } }
+    fun setFullscreenProgress(enabled: Boolean) { settingsScope.launch { settingsStore.updateFullscreenProgress(enabled) } }
+    fun setPageMarginHorizontal(value: Float) { settingsScope.launch { settingsStore.updatePageMarginHorizontal(value) } }
+    fun setPageMarginVertical(value: Float) { settingsScope.launch { settingsStore.updatePageMarginVertical(value) } }
+    fun setParagraphGap(value: Int) { settingsScope.launch { settingsStore.updateParagraphGap(value) } }
+    fun setFirstLineIndent(enabled: Boolean) { settingsScope.launch { settingsStore.updateFirstLineIndent(enabled) } }
+    fun setStartScreen(value: StartScreen) { settingsScope.launch { settingsStore.updateStartScreen(value) } }
+    fun setNoteDisplay(value: NoteDisplay) { settingsScope.launch { settingsStore.updateNoteDisplay(value) } }
+    fun setQuoteColorName(color: QuoteColor, name: String) {
+        settingsScope.launch { settingsStore.updateQuoteColorName(color, name) }
+    }
+
+    suspend fun exportBackup(uri: Uri): String
+    suspend fun importBackup(uri: Uri): String
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsSheet(settings: ReaderSettings, actions: SettingsActions, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableIntStateOf(0) }
+    var editingColor by remember { mutableStateOf<QuoteColor?>(null) }
+    var colorName by remember { mutableStateOf("") }
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) scope.launch { backupMessage = actions.exportBackup(uri) }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) pendingImport = uri }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall)
+            TabRow(selectedTabIndex = tab) {
+                listOf(R.string.settings_tab_reading, R.string.settings_tab_screen, R.string.settings_tab_notes)
+                    .forEachIndexed { index, title ->
+                        Tab(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            text = { Text(stringResource(title)) },
+                        )
+                    }
+            }
+
+            Column(
+                Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (tab) {
+                    0 -> ReadingTab(settings, actions)
+                    1 -> ScreenTab(settings, actions)
+                    else -> NotesTab(
+                        settings = settings,
+                        actions = actions,
+                        backupMessage = backupMessage,
+                        onEditColor = { color ->
+                            editingColor = color
+                            colorName = settings.quoteColorNames[color].orEmpty()
+                        },
+                        onExport = { exportLauncher.launch("murreader-backup.json") },
+                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    )
+                }
+            }
+        }
+    }
+
+    editingColor?.let { color ->
+        AlertDialog(
+            onDismissRequest = { editingColor = null },
+            title = { Text(stringResource(R.string.quote_color_name)) },
+            text = {
+                OutlinedTextField(
+                    value = colorName,
+                    onValueChange = { colorName = it },
+                    singleLine = true,
+                    label = { Text(color.label(settings.quoteColorNames)) },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        actions.setQuoteColorName(color, colorName)
+                        editingColor = null
+                    },
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingColor = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text(stringResource(R.string.backup_import)) },
+            text = { Text(stringResource(R.string.backup_import_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImport = null
+                        scope.launch { backupMessage = actions.importBackup(uri) }
+                    },
+                ) { Text(stringResource(R.string.backup_import)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
+    Text("Режим чтения", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReadingMode.entries.forEach { mode ->
+            FilterChip(
+                selected = settings.mode == mode,
+                onClick = { actions.setMode(mode) },
+                label = { Text(mode.label()) },
+            )
+        }
+    }
+
+    if (settings.mode == ReadingMode.Pages) {
+        Text("Перелистывание", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PageTurn.entries.forEach { turn ->
+                FilterChip(
+                    selected = settings.pageTurn == turn,
+                    onClick = { actions.setPageTurn(turn) },
+                    label = { Text(turn.label()) },
+                )
+            }
+        }
+    }
+
+    HorizontalDivider()
+    Text("Шрифт", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReaderFont.entries.forEach { font ->
+            FilterChip(
+                selected = settings.font == font,
+                onClick = { actions.setFont(font) },
+                label = { Text(font.label()) },
+            )
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Размер шрифта", Modifier.weight(1f))
+        OutlinedIconButton(onClick = { actions.setFontSize(settings.fontSizeSp - 1f) }) { Text("−") }
+        Text(
+            "${settings.fontSizeSp.toInt()}",
+            Modifier.padding(horizontal = 14.dp),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        OutlinedIconButton(onClick = { actions.setFontSize(settings.fontSizeSp + 1f) }) { Text("+") }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Межстрочный", Modifier.weight(1f))
+        Slider(
+            value = settings.lineHeight,
+            onValueChange = actions::setLineHeight,
+            valueRange = 1.1f..2.2f,
+            modifier = Modifier.weight(1.6f),
+        )
+    }
+
+    Text("Выравнивание", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReaderAlign.entries.forEach { align ->
+            FilterChip(
+                selected = settings.align == align,
+                onClick = { actions.setAlign(align) },
+                label = { Text(align.label()) },
+            )
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Переносы слов", Modifier.weight(1f))
+        Switch(checked = settings.hyphenation, onCheckedChange = actions::setHyphenation)
+    }
+
+    HorizontalDivider()
+    Text("Поля страницы", style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Слева и справа", Modifier.weight(1f))
+        Slider(
+            value = settings.pageMarginHorizontal,
+            onValueChange = actions::setPageMarginHorizontal,
+            valueRange = 8f..40f,
+            modifier = Modifier.weight(1.4f),
+        )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Сверху и снизу", Modifier.weight(1f))
+        Slider(
+            value = settings.pageMarginVertical,
+            onValueChange = actions::setPageMarginVertical,
+            valueRange = 8f..40f,
+            modifier = Modifier.weight(1.4f),
+        )
+    }
+
+    Text("Абзацы", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0 to "Плотно", 1 to "Обычно", 2 to "Свободно").forEach { (value, label) ->
+            FilterChip(
+                selected = settings.paragraphGap == value,
+                onClick = { actions.setParagraphGap(value) },
+                label = { Text(label) },
+            )
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Красная строка", Modifier.weight(1f))
+        Switch(checked = settings.firstLineIndent, onCheckedChange = actions::setFirstLineIndent)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
+    Text("Тема", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReaderTheme.entries.forEach { theme ->
+            FilterChip(
+                selected = settings.theme == theme,
+                onClick = { actions.setTheme(theme) },
+                label = { Text(theme.label()) },
+            )
+        }
+    }
+
+    Text("Фон", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaperTexture.entries.forEach { texture ->
+            FilterChip(
+                selected = settings.texture == texture,
+                onClick = { actions.setTexture(texture) },
+                label = { Text(texture.label()) },
+            )
+        }
+    }
+
+    HorizontalDivider()
+    Text(stringResource(R.string.status_bar), style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.status_clock), Modifier.weight(1f))
+        Switch(checked = settings.showClock, onCheckedChange = actions::setShowClock)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.status_counter), Modifier.weight(1f))
+        Switch(checked = settings.showStatus, onCheckedChange = actions::setShowStatus)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.status_progress), Modifier.weight(1f))
+        Switch(checked = settings.showProgress, onCheckedChange = actions::setShowProgress)
+    }
+    Text(
+        stringResource(R.string.fullscreen_elements),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.status_clock), Modifier.weight(1f))
+        Switch(checked = settings.fullscreenClock, onCheckedChange = actions::setFullscreenClock)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.status_progress), Modifier.weight(1f))
+        Switch(checked = settings.fullscreenProgress, onCheckedChange = actions::setFullscreenProgress)
+    }
+    Text(
+        stringResource(R.string.status_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    HorizontalDivider()
+    Text("При запуске открывать", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StartScreen.entries.forEach { screen ->
+            FilterChip(
+                selected = settings.startScreen == screen,
+                onClick = { actions.setStartScreen(screen) },
+                label = { Text(if (screen == StartScreen.Library) "Библиотеку" else "Последнюю книгу") },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotesTab(
+    settings: ReaderSettings,
+    actions: SettingsActions,
+    backupMessage: String?,
+    onEditColor: (QuoteColor) -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
+    Text(stringResource(R.string.note_display), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NoteDisplay.entries.forEach { display ->
+            FilterChip(
+                selected = settings.noteDisplay == display,
+                onClick = { actions.setNoteDisplay(display) },
+                label = {
+                    Text(
+                        when (display) {
+                            NoteDisplay.Superscript -> stringResource(R.string.note_display_superscript)
+                            NoteDisplay.Brackets -> stringResource(R.string.note_display_brackets)
+                            NoteDisplay.Hidden -> stringResource(R.string.note_display_hidden)
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    HorizontalDivider()
+    Text(stringResource(R.string.quote_colors), style = MaterialTheme.typography.titleMedium)
+    QuoteColor.entries.forEach { color ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .background(color.uiColor(), CircleShape),
+            )
+            Text(
+                color.label(settings.quoteColorNames),
+                Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp),
+            )
+            IconButton(onClick = { onEditColor(color) }) {
+                Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.quote_color_name))
+            }
+        }
+    }
+    Text(
+        stringResource(R.string.quote_colors_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    HorizontalDivider()
+    Text(stringResource(R.string.backup), style = MaterialTheme.typography.titleMedium)
+    Text(
+        stringResource(R.string.backup_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onExport) { Text(stringResource(R.string.backup_export)) }
+        TextButton(onClick = onImport) { Text(stringResource(R.string.backup_import)) }
+    }
+    backupMessage?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+// ---------- Подписи значений ----------
+
+internal fun ReaderTheme.label(): String = when (this) {
+    ReaderTheme.System -> "Система"
+    ReaderTheme.Light -> "Светлая"
+    ReaderTheme.Sepia -> "Сепия"
+    ReaderTheme.Dark -> "Тёмная"
+}
+
+internal fun ReadingMode.label(): String = when (this) {
+    ReadingMode.Scroll -> "Прокрутка"
+    ReadingMode.Pages -> "Постранично"
+}
+
+internal fun PageTurn.label(): String = when (this) {
+    PageTurn.Slide -> "Сдвиг"
+    PageTurn.Flip -> "Перелистывание"
+}
+
+internal fun PaperTexture.label(): String = when (this) {
+    PaperTexture.None -> "Нет"
+    PaperTexture.Paper -> "Бумага"
+    PaperTexture.Kraft -> "Крафт"
+    PaperTexture.Linen -> "Лён"
+}
+
+internal fun ReaderFont.label(): String = when (this) {
+    ReaderFont.Sans -> "Без засечек"
+    ReaderFont.Serif -> "С засечками"
+    ReaderFont.Mono -> "Моно"
+}
+
+internal fun ReaderAlign.label(): String = when (this) {
+    ReaderAlign.Start -> "Слева"
+    ReaderAlign.Justify -> "По ширине"
+    ReaderAlign.Center -> "Центр"
+}

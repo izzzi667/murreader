@@ -1,7 +1,9 @@
 package com.reader.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,17 +18,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -68,6 +76,7 @@ import com.reader.app.R
 import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
 import com.reader.app.data.Quote
+import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
@@ -205,9 +214,13 @@ fun NotesSheet(
     onDeleteBookmark: (String) -> Unit,
     onDeleteQuote: (String) -> Unit,
     onDismiss: () -> Unit,
+    colorNames: Map<QuoteColor, String> = emptyMap(),
+    onRecolorQuote: (String, List<QuoteColor>) -> Unit = { _, _ -> },
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tab by remember { mutableIntStateOf(0) }
+    var editingQuote by remember { mutableStateOf<Quote?>(null) }
+    var pickedColors by remember { mutableStateOf(emptyList<QuoteColor>()) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -268,12 +281,41 @@ fun NotesSheet(
                                     Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
                                 },
                                 supportingContent = {
-                                    Text(chapterLabel(chapterTitles, quote.position.chapterIndex))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        quote.displayColors.forEach { color ->
+                                            Box(
+                                                Modifier
+                                                    .padding(end = 4.dp)
+                                                    .size(8.dp)
+                                                    .background(color.uiColor(), CircleShape),
+                                            )
+                                        }
+                                        Text(chapterLabel(chapterTitles, quote.position.chapterIndex))
+                                    }
                                 },
-                                leadingContent = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Filled.FormatQuote,
+                                        contentDescription = null,
+                                        tint = quote.displayColors.first().uiColor(),
+                                    )
+                                },
                                 trailingContent = {
-                                    IconButton(onClick = { onDeleteQuote(quote.id) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                editingQuote = quote
+                                                pickedColors = quote.displayColors
+                                            },
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Palette,
+                                                contentDescription = stringResource(R.string.quote_colors),
+                                            )
+                                        }
+                                        IconButton(onClick = { onDeleteQuote(quote.id) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                        }
                                     }
                                 },
                                 modifier = Modifier.clickable { onJump(quote.position) },
@@ -291,10 +333,55 @@ fun NotesSheet(
             )
         }
     }
+
+    editingQuote?.let { quote ->
+        AlertDialog(
+            onDismissRequest = { editingQuote = null },
+            title = { Text(stringResource(R.string.quote_colors)) },
+            text = {
+                Column {
+                    Text(quote.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(12.dp))
+                    QuoteColor.entries.forEach { color ->
+                        val selected = color in pickedColors
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    pickedColors = if (selected) pickedColors - color else pickedColors + color
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(14.dp).background(color.uiColor(), CircleShape))
+                            Text(
+                                color.label(colorNames),
+                                Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp),
+                            )
+                            if (selected) Icon(Icons.Filled.Check, contentDescription = null)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRecolorQuote(quote.id, pickedColors.ifEmpty { listOf(QuoteColor.Default) })
+                        editingQuote = null
+                    },
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingQuote = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 }
 
 @Composable
-private fun EmptyNotes(text: String) {
+internal fun EmptyNotes(text: String) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -315,7 +402,12 @@ private fun chapterLabel(titles: List<String?>, chapterIndex: Int): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteSheet(text: String, onQuote: ((String) -> Unit)? = null, onDismiss: () -> Unit) {
+fun NoteSheet(
+    text: String,
+    onQuote: ((String, List<QuoteColor>) -> Unit)? = null,
+    onDismiss: () -> Unit,
+    colorNames: Map<QuoteColor, String> = emptyMap(),
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -346,8 +438,8 @@ fun NoteSheet(text: String, onQuote: ((String) -> Unit)? = null, onDismiss: () -
                         clipboard.setText(AnnotatedString(selectedText))
                         selection = null
                     },
-                    onQuote = {
-                        onQuote?.invoke(selectedText)
+                    onQuote = { colors ->
+                        onQuote?.invoke(selectedText, colors)
                         selection = null
                     },
                     onShare = {
@@ -355,6 +447,7 @@ fun NoteSheet(text: String, onQuote: ((String) -> Unit)? = null, onDismiss: () -
                         selection = null
                     },
                     onDismiss = { selection = null },
+                    colorNames = colorNames,
                 )
             }
         }
@@ -476,11 +569,14 @@ fun BookmarkNameDialog(defaultName: String, onConfirm: (String) -> Unit, onDismi
 fun SelectionActionBar(
     text: String,
     onCopy: () -> Unit,
-    onQuote: () -> Unit,
+    onQuote: (List<QuoteColor>) -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    colorNames: Map<QuoteColor, String> = emptyMap(),
 ) {
+    var paletteOpen by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(emptyList<QuoteColor>()) }
     Surface(
         shape = RoundedCornerShape(20.dp),
         tonalElevation = 6.dp,
@@ -500,9 +596,45 @@ fun SelectionActionBar(
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp), maxLines = 1)
                 }
-                TextButton(onClick = onQuote, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Filled.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp), maxLines = 1)
+                Box {
+                    TextButton(onClick = { paletteOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Icon(Icons.Filled.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp), maxLines = 1)
+                    }
+                    // Цвета-метки выбираются при сохранении: их может быть несколько.
+                    DropdownMenu(expanded = paletteOpen, onDismissRequest = { paletteOpen = false }) {
+                        QuoteColor.entries.forEach { color ->
+                            val selected = color in picked
+                            DropdownMenuItem(
+                                text = { Text(color.label(colorNames)) },
+                                leadingIcon = {
+                                    Box(
+                                        Modifier
+                                            .size(14.dp)
+                                            .background(color.uiColor(), CircleShape),
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (selected) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                                onClick = {
+                                    picked = if (selected) picked - color else picked + color
+                                },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.save_quote)) },
+                            leadingIcon = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
+                            onClick = {
+                                paletteOpen = false
+                                onQuote(picked.ifEmpty { listOf(QuoteColor.Default) })
+                                picked = emptyList()
+                            },
+                        )
+                    }
                 }
                 TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -516,3 +648,21 @@ fun SelectionActionBar(
         }
     }
 }
+
+/** Подпись цвета цитаты: своё название пользователя или встроенное. */
+@Composable
+internal fun QuoteColor.label(overrides: Map<QuoteColor, String> = emptyMap()): String =
+    overrides[this] ?: stringResource(defaultNameRes())
+
+/** Встроенное название цвета. */
+internal fun QuoteColor.defaultNameRes(): Int = when (this) {
+    QuoteColor.Default -> R.string.quote_color_default
+    QuoteColor.Yellow -> R.string.quote_color_yellow
+    QuoteColor.Green -> R.string.quote_color_green
+    QuoteColor.Blue -> R.string.quote_color_blue
+    QuoteColor.Pink -> R.string.quote_color_pink
+}
+
+/** Цвет цитаты для интерфейса. */
+@Composable
+internal fun QuoteColor.uiColor(): Color = tint(MaterialTheme.colorScheme.primary)

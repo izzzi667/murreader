@@ -1,31 +1,27 @@
 package com.reader.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.reader.app.data.AnnotationsStore
+import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
 import com.reader.app.data.BookPosition
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
 import com.reader.app.data.LibraryRepository
-import com.reader.app.data.NoteDisplay
-import com.reader.app.data.PageTurn
-import com.reader.app.data.PaperTexture
 import com.reader.app.data.Quote
-import com.reader.app.data.ReaderAlign
-import com.reader.app.data.ReaderFont
+import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
-import com.reader.app.data.ReaderTheme
-import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
-import com.reader.app.data.StartScreen
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.withNoteDisplay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -62,11 +58,18 @@ data class SearchUiState(
     val searching: Boolean = false,
 )
 
-class ReaderViewModel(application: Application, private val bookId: String) : AndroidViewModel(application) {
+class ReaderViewModel(
+    application: Application,
+    private val bookId: String,
+    /** Позиция, с которой открыть книгу (переход к цитате из библиотеки). */
+    private val startPosition: BookPosition? = null,
+) : AndroidViewModel(application), SettingsActions {
 
     private val repository = LibraryRepository(application)
-    private val settingsStore = SettingsStore(application)
+    override val settingsStore = SettingsStore(application)
+    override val settingsScope: CoroutineScope get() = viewModelScope
     private val annotationsStore = AnnotationsStore(application)
+    private val backupManager = BackupManager(application)
 
     /** Кэш разбивки на страницы: одно и то же открытие книги больше не пересчитывается. */
     internal val pageCache = PageCache(File(application.filesDir, "cache/pages"))
@@ -118,8 +121,8 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
             settingsStore.saveLastBookId(bookId)
             val paragraph = settingsStore.progress(bookId).firstOrNull()?.paragraphIndex ?: 0
             val page = settingsStore.pageProgress(bookId).firstOrNull() ?: 0
-            val position = settingsStore.position(bookId).firstOrNull()
-            val pagePosition = settingsStore.pagePosition(bookId).firstOrNull()
+            val position = startPosition ?: settingsStore.position(bookId).firstOrNull()
+            val pagePosition = startPosition ?: settingsStore.pagePosition(bookId).firstOrNull()
             val file = repository.booksFile(book)
             val fingerprint = textCacheFingerprint(bookId, file.length(), file.lastModified())
             val cached = withContext(Dispatchers.IO) { textCache.read(bookId, fingerprint) }
@@ -197,7 +200,13 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
             } else {
                 annotationsStore.addBookmark(
                     bookId,
-                    Bookmark(UUID.randomUUID().toString(), position, preview, System.currentTimeMillis()),
+                    Bookmark(
+                        id = UUID.randomUUID().toString(),
+                        position = position,
+                        preview = preview,
+                        createdAt = System.currentTimeMillis(),
+                        bookTitle = _state.value.book?.title.orEmpty(),
+                    ),
                 )
             }
         }
@@ -207,19 +216,46 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
         viewModelScope.launch { annotationsStore.removeBookmark(bookId, id) }
     }
 
-    fun addQuote(position: BookPosition, text: String) {
+    /**
+     * Сохраняет цитату. [start] и [end] — границы выделения в абзаце: по ним
+     * цитата подсвечивается в тексте; -1 значит «границы неизвестны».
+     */
+    fun addQuote(
+        position: BookPosition,
+        text: String,
+        colors: List<QuoteColor>,
+        start: Int = -1,
+        end: Int = -1,
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        // Текст храним без краевых пробелов: смещение начала сдвигаем на их длину.
+        val lead = text.indexOf(trimmed).coerceAtLeast(0)
+        val quoteStart = if (start >= 0) start + lead else -1
+        val quoteEnd = if (quoteStart >= 0) quoteStart + trimmed.length else -1
         viewModelScope.launch {
             annotationsStore.addQuote(
                 bookId,
-                Quote(UUID.randomUUID().toString(), position, trimmed, System.currentTimeMillis()),
+                Quote(
+                    id = UUID.randomUUID().toString(),
+                    position = position,
+                    text = trimmed,
+                    createdAt = System.currentTimeMillis(),
+                    colors = colors,
+                    start = quoteStart,
+                    end = quoteEnd,
+                    bookTitle = _state.value.book?.title.orEmpty(),
+                ),
             )
         }
     }
 
     fun deleteQuote(id: String) {
         viewModelScope.launch { annotationsStore.removeQuote(bookId, id) }
+    }
+
+    fun setQuoteColors(id: String, colors: List<QuoteColor>) {
+        viewModelScope.launch { annotationsStore.setQuoteColors(bookId, id, colors) }
     }
 
     // ---------- Прогресс ----------
@@ -233,94 +269,26 @@ class ReaderViewModel(application: Application, private val bookId: String) : An
     }
 
     // ---------- Настройки ----------
+    // Установка значений приходит из [SettingsActions]: так шторка настроек
+    // работает и в читалке, и в библиотеке.
 
-    fun setFontSize(size: Float) {
-        viewModelScope.launch { settingsStore.updateFontSize(size) }
-    }
+    override suspend fun exportBackup(uri: Uri): String = runCatching {
+        backupManager.exportTo(uri)
+        "Копия сохранена"
+    }.getOrElse { "Не удалось сохранить копию" }
 
-    fun setLineHeight(value: Float) {
-        viewModelScope.launch { settingsStore.updateLineHeight(value) }
-    }
-
-    fun setTheme(theme: ReaderTheme) {
-        viewModelScope.launch { settingsStore.updateTheme(theme) }
-    }
-
-    fun setMode(mode: ReadingMode) {
-        viewModelScope.launch { settingsStore.updateMode(mode) }
-    }
-
-    fun setPageTurn(pageTurn: PageTurn) {
-        viewModelScope.launch { settingsStore.updatePageTurn(pageTurn) }
-    }
-
-    fun setTexture(texture: PaperTexture) {
-        viewModelScope.launch { settingsStore.updateTexture(texture) }
-    }
-
-    fun setFont(font: ReaderFont) {
-        viewModelScope.launch { settingsStore.updateFont(font) }
-    }
-
-    fun setAlign(align: ReaderAlign) {
-        viewModelScope.launch { settingsStore.updateAlign(align) }
-    }
-
-    fun setHyphenation(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateHyphenation(enabled) }
-    }
-
-    fun setShowClock(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateShowClock(enabled) }
-    }
-
-    fun setShowStatus(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateShowStatus(enabled) }
-    }
-
-    fun setShowProgress(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateShowProgress(enabled) }
-    }
-
-    fun setFullscreenClock(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateFullscreenClock(enabled) }
-    }
-
-    fun setFullscreenProgress(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateFullscreenProgress(enabled) }
-    }
-
-    fun setPageMarginHorizontal(value: Float) {
-        viewModelScope.launch { settingsStore.updatePageMarginHorizontal(value) }
-    }
-
-    fun setPageMarginVertical(value: Float) {
-        viewModelScope.launch { settingsStore.updatePageMarginVertical(value) }
-    }
-
-    fun setParagraphGap(value: Int) {
-        viewModelScope.launch { settingsStore.updateParagraphGap(value) }
-    }
-
-    fun setFirstLineIndent(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.updateFirstLineIndent(enabled) }
-    }
-
-    fun setStartScreen(value: StartScreen) {
-        viewModelScope.launch { settingsStore.updateStartScreen(value) }
-    }
-
-    fun setNoteDisplay(value: NoteDisplay) {
-        viewModelScope.launch { settingsStore.updateNoteDisplay(value) }
-    }
+    override suspend fun importBackup(uri: Uri): String = runCatching {
+        "Восстановлено записей: ${backupManager.importFrom(uri)}"
+    }.getOrElse { "Не удалось прочитать копию" }
 }
 
 class ReaderViewModelFactory(
     private val application: Application,
     private val bookId: String,
+    private val startPosition: BookPosition? = null,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
-        return ReaderViewModel(application, bookId) as T
+        return ReaderViewModel(application, bookId, startPosition) as T
     }
 }

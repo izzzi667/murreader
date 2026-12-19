@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -115,6 +115,7 @@ internal fun ReaderBottomBar(
     onNotes: () -> Unit,
     onChapters: () -> Unit,
     onFonts: () -> Unit,
+    bookmarkTicks: List<Float> = emptyList(),
 ) {
     Surface {
         Column(
@@ -129,7 +130,7 @@ internal fun ReaderBottomBar(
                 )
             }
             if (showProgress) {
-                ReaderProgressBar(progress = progress, ticks = ticks, onSeek = onSeek)
+                ReaderProgressBar(progress = progress, ticks = ticks, onSeek = onSeek, bookmarkTicks = bookmarkTicks)
             }
             Row(
                 Modifier
@@ -150,10 +151,10 @@ internal fun ReaderBottomBar(
                     )
                 }
                 IconButton(onClick = onNotes) {
-                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.notes))
+                    Icon(Icons.Filled.EditNote, contentDescription = stringResource(R.string.notes))
                 }
                 IconButton(onClick = onChapters) {
-                    Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.contents))
+                    Icon(Icons.AutoMirrored.Filled.Toc, contentDescription = stringResource(R.string.contents))
                 }
                 TextButton(onClick = onFonts) {
                     Text("Aa", style = MaterialTheme.typography.titleMedium)
@@ -202,9 +203,11 @@ internal fun ReaderProgressBar(
     ticks: List<ChapterTick>,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    bookmarkTicks: List<Float> = emptyList(),
 ) {
     var seeking by remember { mutableStateOf(false) }
     var target by remember(progress) { mutableStateOf(progress.coerceIn(0f, 1f)) }
+    val bookmarkColor = MaterialTheme.colorScheme.tertiary
 
     if (seeking) {
         Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -273,6 +276,15 @@ internal fun ReaderProgressBar(
                 val filled = size.width * progress.coerceIn(0f, 1f)
                 drawLine(fill, Offset(0f, centerY), Offset(filled, centerY), stroke, StrokeCap.Round)
                 drawCircle(fill, radius = 3.dp.toPx(), center = Offset(filled, centerY))
+
+                // Закладки: точки под полосой, чтобы их было видно и без текста.
+                bookmarkTicks.forEach { fraction ->
+                    drawCircle(
+                        bookmarkColor,
+                        radius = 2.5.dp.toPx(),
+                        center = Offset(size.width * fraction.coerceIn(0f, 1f), centerY + 7.dp.toPx()),
+                    )
+                }
             }
         }
     }
@@ -288,6 +300,7 @@ internal fun ReaderFullscreenOverlay(
     showProgress: Boolean,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    bookmarkTicks: List<Float> = emptyList(),
 ) {
     if (clock == null && percent == null && !showProgress) return
     Column(modifier.fillMaxWidth().padding(bottom = 2.dp)) {
@@ -298,6 +311,7 @@ internal fun ReaderFullscreenOverlay(
                 ticks = ticks,
                 onSeek = onSeek,
                 modifier = Modifier.padding(bottom = 2.dp),
+                bookmarkTicks = bookmarkTicks,
             )
         }
     }

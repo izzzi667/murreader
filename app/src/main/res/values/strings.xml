@@ -17,6 +17,37 @@
     <string name="notes_hint">Долгое нажатие на текст выделяет фрагмент — его можно сохранить как цитату.</string>
     <string name="copy">Копировать</string>
     <string name="quote">Цитата</string>
+    <string name="quote_color_default">Основной</string>
+    <string name="quote_color_yellow">Жёлтый</string>
+    <string name="quote_color_green">Зелёный</string>
+    <string name="quote_color_blue">Голубой</string>
+    <string name="quote_color_pink">Розовый</string>
+    <string name="quote_colors">Цвета цитат</string>
+    <string name="quote_color_name">Название цвета</string>
+    <string name="quote_colors_hint">Цвета можно переименовать под себя: они становятся метками цитат, и одна цитата может попасть сразу в несколько.</string>
+    <string name="save_quote">Сохранить цитату</string>
+    <string name="quote_position">Глава %1$d · абзац %2$d</string>
+    <plurals name="quote_count">
+        <item quantity="one">%1$d цитата</item>
+        <item quantity="few">%1$d цитаты</item>
+        <item quantity="many">%1$d цитат</item>
+        <item quantity="other">%1$d цитаты</item>
+    </plurals>
+    <plurals name="bookmark_count">
+        <item quantity="one">%1$d закладка</item>
+        <item quantity="few">%1$d закладки</item>
+        <item quantity="many">%1$d закладок</item>
+        <item quantity="other">%1$d закладки</item>
+    </plurals>
+    <string name="settings_tab_reading">Чтение</string>
+    <string name="settings_tab_screen">Экран</string>
+    <string name="settings_tab_notes">Заметки</string>
+    <string name="deleted_book">Книга удалена</string>
+    <string name="backup">Резервная копия</string>
+    <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги и их файлы не копируются.</string>
+    <string name="backup_export">Сохранить копию</string>
+    <string name="backup_import">Восстановить</string>
+    <string name="backup_import_confirm">Восстановить данные из копии? Совпадающие записи будут заменены.</string>
     <string name="share">Поделиться</string>
     <string name="close">Закрыть</string>
     <string name="delete">Удалить</string>
@@ -27,6 +58,7 @@
     <string name="chapter_number">Глава %1$d</string>
     <string name="empty_preview">Без текста</string>
     <string name="library">Библиотека</string>
+    <string name="library_tab_books">Книги</string>
     <string name="settings">Настройки</string>
     <string name="cancel">Отмена</string>
     <string name="go_to">Перейти</string>
