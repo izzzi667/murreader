@@ -49,6 +49,12 @@
     <string name="settings_tab_about">О программе</string>
     <string name="screen_brightness">Яркость экрана</string>
     <string name="keep_screen_on">Не гасить экран во время чтения</string>
+    <string name="settings_library">Библиотека</string>
+    <string name="library_open_animation">Анимация открытия книги</string>
+    <string name="library_open_animation_hint">Показывать, как раскрывается обложка, при открытии книги из списка, сетки или с полки.</string>
+    <string name="library_sort_added">Сначала новые</string>
+    <string name="library_sort_title">По названию</string>
+    <string name="library_sort_author">По автору</string>
     <string name="about_version">Версия %1$s</string>
     <string name="about_description">Уютная читалка своих книг: EPUB, FB2, TXT, HTML, MOBI и AZW3. Прогресс, цитаты и закладки хранятся локально.</string>
     <string name="about_licenses">Лицензии</string>

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
@@ -140,7 +143,7 @@ private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     val ranges = mutableListOf<IntRange>()
     book.chapters.forEachIndexed { chapterIndex, chapter ->
         val start = items.size
-        chapter.title?.let { items += ReaderItem(it, ItemKind.Heading, chapterIndex, 0) }
+        items += ReaderItem(chapter.title.orEmpty(), ItemKind.Heading, chapterIndex, 0)
 
         fun addImages(anchor: Int) {
             chapter.images.filter { it.afterParagraph == anchor }.forEach { image ->
@@ -420,6 +423,48 @@ private fun ErrorView(message: String, onBack: () -> Unit) {
         Text(message, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(16.dp))
         Button(onClick = onBack) { Text("Назад") }
+    }
+}
+
+@Composable
+private fun ChapterHeading(
+    chapterIndex: Int,
+    title: String,
+    fontFamily: FontFamily,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(top = 28.dp, bottom = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(22.dp)
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.chapter_number, chapterIndex + 1).uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                letterSpacing = 1.sp,
+            )
+        }
+        if (title.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily),
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        )
     }
 }
 
@@ -718,10 +763,11 @@ private fun ScrolledReader(
                                 },
                             )
 
-                            ItemKind.Heading -> Text(
-                                item.text,
-                                style = MaterialTheme.typography.titleLarge.copy(fontFamily = settings.font.family),
-                                modifier = bookmarkModifier.padding(top = 24.dp, bottom = 8.dp),
+                            ItemKind.Heading -> ChapterHeading(
+                                chapterIndex = item.chapterIndex,
+                                title = item.text,
+                                fontFamily = settings.font.family,
+                                modifier = bookmarkModifier,
                             )
 
                             ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
@@ -1038,6 +1084,8 @@ private fun PagedReader(
     val measurer = rememberTextMeasurer()
     val textStyle = bodyTextStyle(settings)
     val headingSize = (settings.fontSizeSp * 1.35f).sp
+    val headingColor = MaterialTheme.colorScheme.primary
+    val headingBackground = headingColor.copy(alpha = 0.10f)
     val bookmarkTint = MaterialTheme.colorScheme.tertiary
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -1068,9 +1116,17 @@ private fun PagedReader(
     val layouts = remember(parsed, settings.paragraphGap, settings.firstLineIndent) {
         layoutBook(parsed, indentFor(settings), settings.paragraphGap)
     }
-    val chapterTexts = remember(parsed, headingSize, settings.paragraphGap, settings.firstLineIndent) {
+    val chapterTexts = remember(
+        parsed,
+        headingSize,
+        settings.paragraphGap,
+        settings.firstLineIndent,
+        headingColor,
+        headingBackground,
+    ) {
         parsed.chapters.map {
-            layoutChapter(it, indentFor(settings), settings.paragraphGap).toAnnotatedString(headingSize)
+            layoutChapter(it, indentFor(settings), settings.paragraphGap)
+                .toAnnotatedString(headingSize, headingColor, headingBackground)
         }
     }
 

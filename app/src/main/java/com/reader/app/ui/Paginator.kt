@@ -32,11 +32,24 @@ class ReaderPage(
     val image: ChapterImage? = null,
 )
 
-/** Размечает текст главы: заголовок жирным и крупнее, остальное — обычным стилем. */
-fun ChapterLayout.toAnnotatedString(headingSize: TextUnit): AnnotatedString = buildAnnotatedString {
+/** Размечает текст главы: заголовок жирным, крупнее и цветом главы, остальное — обычным стилем. */
+fun ChapterLayout.toAnnotatedString(
+    headingSize: TextUnit,
+    headingColor: Color = Color.Unspecified,
+    headingBackground: Color = Color.Unspecified,
+): AnnotatedString = buildAnnotatedString {
     append(text)
     if (titleLength > 0) {
-        addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = headingSize), 0, titleLength)
+        addStyle(
+            SpanStyle(
+                fontWeight = FontWeight.Bold,
+                fontSize = headingSize,
+                color = headingColor,
+                background = headingBackground,
+            ),
+            0,
+            titleLength,
+        )
     }
 }
 

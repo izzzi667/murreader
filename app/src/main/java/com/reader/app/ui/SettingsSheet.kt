@@ -118,6 +118,9 @@ interface SettingsActions {
     fun setKeepScreenOn(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateKeepScreenOn(enabled) }
     }
+    fun setLibraryOpenAnimation(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
+    }
 
     suspend fun exportBackup(uri: Uri): String
     suspend fun importBackup(uri: Uri): String
@@ -186,6 +189,20 @@ fun SettingsSheet(
                         ReadingTab(settings, actions)
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                         ScreenTab(settings, actions)
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text(stringResource(R.string.settings_library), style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.library_open_animation), Modifier.weight(1f))
+                            Switch(
+                                checked = settings.libraryOpenAnimation,
+                                onCheckedChange = actions::setLibraryOpenAnimation,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.library_open_animation_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     1 -> SettingsTabScroll(contentModifier) {

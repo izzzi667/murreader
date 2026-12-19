@@ -10,6 +10,7 @@ import com.reader.app.data.Book
 import com.reader.app.data.Bookmark
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
 import com.reader.app.data.ReaderSettings
@@ -155,6 +156,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setLibraryViewMode(mode: LibraryViewMode) {
         viewModelScope.launch { settingsStore.updateLibraryViewMode(mode) }
+    }
+
+    fun setLibrarySort(sort: LibrarySort) {
+        viewModelScope.launch { settingsStore.updateLibrarySort(sort) }
     }
 
     fun bookFile(book: Book): File = repository.booksFile(book)

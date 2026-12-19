@@ -139,6 +139,7 @@ import com.reader.app.data.Book
 import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
+import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
@@ -148,6 +149,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.ln
 
 /** Цвета книжных корешков: тёплая библиотечная палитра, не зависящая от темы. */
 private val SpinePalette = listOf(
@@ -173,6 +175,53 @@ private fun bookColorIndex(book: Book): Int =
 
 private fun bookBaseColor(book: Book): Color =
     SpinePalette[bookColorIndex(book) % SpinePalette.size]
+
+/** Толщина корешка растёт с объёмом книги (по размеру файла). */
+private fun spineWidthFor(book: Book): Dp {
+    val kb = (book.sizeBytes.coerceAtLeast(1024L) / 1024.0).toFloat()
+    val ratio = (ln(kb.toDouble()).toFloat() / ln(6000f)).coerceIn(0f, 1f)
+    return (26f + 32f * ratio).dp
+}
+
+private fun packShelfRows(books: List<Book>, available: Dp, gap: Dp): List<List<Book>> {
+    val rows = mutableListOf<List<Book>>()
+    var current = mutableListOf<Book>()
+    var used = 0.dp
+    books.forEach { book ->
+        val width = spineWidthFor(book)
+        val addition = if (current.isEmpty()) width else width + gap
+        if (current.isNotEmpty() && used + addition > available) {
+            rows += current
+            current = mutableListOf(book)
+            used = width
+        } else {
+            current += book
+            used = used + addition
+        }
+    }
+    if (current.isNotEmpty()) rows += current
+    return rows
+}
+
+private fun sortBooks(books: List<Book>, sort: LibrarySort): List<Book> = when (sort) {
+    LibrarySort.Added -> books.sortedByDescending { it.addedAt }
+    LibrarySort.Title -> books.sortedWith { a, b ->
+        a.title.compareTo(b.title, ignoreCase = true)
+    }
+
+    LibrarySort.Author -> books.sortedWith(
+        compareBy<Book> { it.author.isNullOrBlank() }
+            .thenBy { it.author.orEmpty().lowercase() }
+            .thenBy { it.title.lowercase() },
+    )
+}
+
+@StringRes
+private fun LibrarySort.labelRes(): Int = when (this) {
+    LibrarySort.Added -> R.string.library_sort_added
+    LibrarySort.Title -> R.string.library_sort_title
+    LibrarySort.Author -> R.string.library_sort_author
+}
 
 private const val READING_MIN = 0.001f
 private const val READ_MIN = 0.999f
@@ -217,6 +266,31 @@ fun LibraryScreen(
     val quoteCount = state.quotes.values.sumOf { it.size }
     val bookmarkCount = state.bookmarks.values.sumOf { it.size }
     val bookmarkCounts = remember(state.bookmarks) { state.bookmarks.mapValues { it.value.size } }
+    val scope = rememberCoroutineScope()
+    var openingBook by remember { mutableStateOf<Book?>(null) }
+    val openingProgress = remember { Animatable(0f) }
+
+    fun openBookAnimated(book: Book) {
+        if (openingBook != null) return
+        if (!settings.libraryOpenAnimation) {
+            onOpenBook(book.id)
+            return
+        }
+        openingBook = book
+        scope.launch {
+            try {
+                openingProgress.snapTo(0f)
+                openingProgress.animateTo(
+                    1f,
+                    tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                )
+                openingBook = null
+                onOpenBook(book.id)
+            } finally {
+                if (openingBook?.id == book.id) openingBook = null
+            }
+        }
+    }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -363,11 +437,13 @@ fun LibraryScreen(
                 0 -> BooksTab(
                     state = state,
                     viewMode = settings.libraryViewMode,
+                    sort = settings.librarySort,
                     viewModel = viewModel,
                     filter = bookFilter,
                     bookmarkCounts = bookmarkCounts,
                     onFilterChange = { bookFilter = it },
-                    onOpenBook = onOpenBook,
+                    onSortChange = viewModel::setLibrarySort,
+                    onOpenBook = { book -> openBookAnimated(book) },
                     onBookMenu = { actionBook = it },
                     onViewModeChange = viewModel::setLibraryViewMode,
                 )
@@ -387,6 +463,14 @@ fun LibraryScreen(
                     coverFile = viewModel::coverFile,
                     onOpen = { book, position -> onOpenBookAt(book.id, position) },
                     onDelete = viewModel::deleteBookmark,
+                )
+            }
+
+            openingBook?.let { book ->
+                BookOpeningOverlay(
+                    book = book,
+                    coverFile = viewModel.coverFile(book),
+                    progress = openingProgress.value,
                 )
             }
         }
@@ -531,11 +615,13 @@ private fun shareBook(context: Context, book: Book, file: File) {
 private fun BooksTab(
     state: LibraryUiState,
     viewMode: LibraryViewMode,
+    sort: LibrarySort,
     viewModel: LibraryViewModel,
     filter: BooksFilter,
     bookmarkCounts: Map<String, Int>,
     onFilterChange: (BooksFilter) -> Unit,
-    onOpenBook: (String) -> Unit,
+    onSortChange: (LibrarySort) -> Unit,
+    onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
@@ -545,16 +631,15 @@ private fun BooksTab(
             percent > READING_MIN && percent < READ_MIN
         }.sortedByDescending { state.progress[it.id] ?: 0f }
     }
-    val visibleBooks = remember(state.books, state.progress, filter) {
+    val sortedBooks = remember(state.books, sort) { sortBooks(state.books, sort) }
+    val visibleBooks = remember(sortedBooks, state.progress, filter) {
         when (filter) {
-            BooksFilter.All -> state.books
-            BooksFilter.Reading -> state.books
-                .filter { (state.progress[it.id] ?: 0f) > READING_MIN &&
-                    (state.progress[it.id] ?: 0f) < READ_MIN }
-                .sortedByDescending { state.progress[it.id] ?: 0f }
+            BooksFilter.All -> sortedBooks
+            BooksFilter.Reading -> sortedBooks.filter { (state.progress[it.id] ?: 0f) > READING_MIN &&
+                (state.progress[it.id] ?: 0f) < READ_MIN }
 
-            BooksFilter.Read -> state.books.filter { (state.progress[it.id] ?: 0f) >= READ_MIN }
-            BooksFilter.Unread -> state.books.filter { (state.progress[it.id] ?: 0f) <= READING_MIN }
+            BooksFilter.Read -> sortedBooks.filter { (state.progress[it.id] ?: 0f) >= READ_MIN }
+            BooksFilter.Unread -> sortedBooks.filter { (state.progress[it.id] ?: 0f) <= READING_MIN }
         }
     }
     // Лента «Продолжить чтение» нужна только в общем разделе, чтобы не дублировать
@@ -590,7 +675,7 @@ private fun BooksTab(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         item(key = "section") {
-                            BooksTopRow(sectionTitle, viewMode, onViewModeChange)
+                            BooksTopRow(sectionTitle, sort, onSortChange, viewMode, onViewModeChange)
                         }
                         if (continueBooks.isNotEmpty()) {
                             item(key = "continue") {
@@ -611,7 +696,7 @@ private fun BooksTab(
                                     book = book,
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
-                                    onClick = { onOpenBook(book.id) },
+                                    onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
                                 )
                             }
@@ -631,7 +716,7 @@ private fun BooksTab(
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         item(key = "section", span = { GridItemSpan(maxLineSpan) }) {
-                            BooksTopRow(sectionTitle, viewMode, onViewModeChange)
+                            BooksTopRow(sectionTitle, sort, onSortChange, viewMode, onViewModeChange)
                         }
                         if (continueBooks.isNotEmpty()) {
                             item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
@@ -654,7 +739,7 @@ private fun BooksTab(
                                     book = book,
                                     coverFile = viewModel.coverFile(book),
                                     progress = state.progress[book.id],
-                                    onClick = { onOpenBook(book.id) },
+                                    onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
                                 )
                             }
@@ -668,6 +753,8 @@ private fun BooksTab(
                         coverFile = viewModel::coverFile,
                         sectionTitle = sectionTitle,
                         bookmarkCounts = bookmarkCounts,
+                        sort = sort,
+                        onSortChange = onSortChange,
                         viewMode = viewMode,
                         onViewModeChange = onViewModeChange,
                         onOpenBook = onOpenBook,
@@ -747,9 +834,12 @@ private fun EmptyBooksSection() {
 @Composable
 private fun BooksTopRow(
     title: String,
+    sort: LibrarySort,
+    onSortChange: (LibrarySort) -> Unit,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
+    var sortMenu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -772,6 +862,38 @@ private fun BooksTopRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Box {
+            IconButton(
+                onClick = { sortMenu = true },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = stringResource(R.string.sort),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = sortMenu,
+                onDismissRequest = { sortMenu = false },
+            ) {
+                LibrarySort.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(option.labelRes())) },
+                        leadingIcon = {
+                            if (sort == option) {
+                                Icon(Icons.Filled.Check, contentDescription = null)
+                            }
+                        },
+                        onClick = {
+                            sortMenu = false
+                            onSortChange(option)
+                        },
+                    )
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             LibraryViewMode.entries.forEach { mode ->
                 val selected = viewMode == mode
@@ -815,7 +937,7 @@ private fun ContinueReadingSection(
     books: List<Book>,
     progress: Map<String, Float>,
     coverFile: (Book) -> File?,
-    onOpenBook: (String) -> Unit,
+    onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -824,7 +946,7 @@ private fun ContinueReadingSection(
                 book = book,
                 coverFile = coverFile(book),
                 progress = progress[book.id] ?: 0f,
-                onClick = { onOpenBook(book.id) },
+                onClick = { onOpenBook(book) },
                 onLongPress = { onBookMenu(book) },
             )
         }
@@ -990,124 +1112,86 @@ private fun ShelfBooks(
     coverFile: (Book) -> File?,
     sectionTitle: String,
     bookmarkCounts: Map<String, Int>,
+    sort: LibrarySort,
+    onSortChange: (LibrarySort) -> Unit,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
-    onOpenBook: (String) -> Unit,
+    onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var openingBook by remember { mutableStateOf<Book?>(null) }
-    val openingProgress = remember { Animatable(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val gap = 4.dp
+        val available = (maxWidth - 32.dp).coerceAtLeast(120.dp)
+        val rows = remember(books, available, gap) { packShelfRows(books, available, gap) }
 
-    Box(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val horizontalPadding = 32.dp
-            val gap = 4.dp
-            val minSpine = 40.dp
-            val usable = (maxWidth - horizontalPadding).coerceAtLeast(120.dp)
-            val columns = ((usable + gap) / (minSpine + gap)).toInt().coerceAtLeast(3)
-            val spineWidth = (usable - gap * (columns - 1).toFloat()) / columns.toFloat()
-            val rows = remember(books, columns) { books.chunked(columns) }
-
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item(key = "section") {
-                    BooksTopRow(sectionTitle, viewMode, onViewModeChange)
-                }
-                item(key = "shelf-hint") {
-                    Text(
-                        stringResource(R.string.library_shelf_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "section") {
+                BooksTopRow(sectionTitle, sort, onSortChange, viewMode, onViewModeChange)
+            }
+            item(key = "shelf-hint") {
+                Text(
+                    stringResource(R.string.library_shelf_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (inProgress.isNotEmpty()) {
+                item(key = "continue") {
+                    ContinueReadingSection(
+                        books = inProgress,
+                        progress = progress,
+                        coverFile = coverFile,
+                        onOpenBook = onOpenBook,
+                        onBookMenu = onBookMenu,
                     )
                 }
-                if (inProgress.isNotEmpty()) {
-                    item(key = "continue") {
-                        ContinueReadingSection(
-                            books = inProgress,
-                            progress = progress,
-                            coverFile = coverFile,
-                            onOpenBook = onOpenBook,
-                            onBookMenu = onBookMenu,
+            }
+            if (books.isEmpty()) {
+                item(key = "empty") { EmptyBooksSection() }
+            } else {
+                itemsIndexed(
+                    rows,
+                    key = { index, row -> "shelf-$index-${row.firstOrNull()?.id.orEmpty()}" },
+                ) { _, row ->
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            row.forEach { book ->
+                                BookSpine(
+                                    book = book,
+                                    width = spineWidthFor(book),
+                                    bookmarkCount = bookmarkCounts[book.id] ?: 0,
+                                    onClick = { onOpenBook(book) },
+                                    onMenu = { onBookMenu(book) },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                        ),
+                                    ),
+                                ),
                         )
                     }
                 }
-                if (books.isEmpty()) {
-                    item(key = "empty") { EmptyBooksSection() }
-                } else {
-                    itemsIndexed(
-                        rows,
-                        key = { index, row -> "shelf-$index-${row.firstOrNull()?.id.orEmpty()}" },
-                    ) { _, row ->
-                        Column {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(gap),
-                            ) {
-                                row.forEach { book ->
-                                    BookSpine(
-                                        book = book,
-                                        width = spineWidth,
-                                        bookmarkCount = bookmarkCounts[book.id] ?: 0,
-                                        onClick = {
-                                            if (openingBook == null) {
-                                                openingBook = book
-                                                scope.launch {
-                                                    try {
-                                                        openingProgress.snapTo(0f)
-                                                        openingProgress.animateTo(
-                                                            1f,
-                                                            tween(
-                                                                durationMillis = 650,
-                                                                easing = FastOutSlowInEasing,
-                                                            ),
-                                                        )
-                                                        openingBook = null
-                                                        onOpenBook(book.id)
-                                                    } finally {
-                                                        if (openingBook?.id == book.id) {
-                                                            openingBook = null
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        onMenu = { onBookMenu(book) },
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.outlineVariant,
-                                                MaterialTheme.colorScheme.surfaceVariant,
-                                                MaterialTheme.colorScheme.outlineVariant,
-                                            ),
-                                        ),
-                                    ),
-                            )
-                        }
-                    }
-                }
             }
-        }
-
-        openingBook?.let { book ->
-            BookOpeningOverlay(
-                book = book,
-                coverFile = coverFile(book),
-                progress = openingProgress.value,
-            )
         }
     }
 }
@@ -1162,20 +1246,23 @@ private fun BookSpine(
         contentAlignment = Alignment.BottomCenter,
     ) {
         if (bookmarkCount > 0) {
+            val shown = minOf(bookmarkCount, 3)
+            val ribbonGap = 2.dp
+            val ribbonWidth = ((width - 6.dp - ribbonGap * (shown - 1).toFloat()) / shown.toFloat())
+                .coerceIn(4.dp, 9.dp)
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
                     .height(ribbonHeight),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(ribbonGap),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                val shown = minOf(bookmarkCount, 3)
                 repeat(shown) { index ->
                     val ribbonColor =
                         BookmarkRibbonColors[(index + hash) % BookmarkRibbonColors.size]
                     Canvas(
                         Modifier
-                            .width(9.dp)
+                            .width(ribbonWidth)
                             .height(ribbonHeight),
                     ) {
                         val w = size.width

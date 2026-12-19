@@ -18,6 +18,7 @@ enum class ReaderAlign { Start, Justify, Center }
 enum class PaperTexture { None, Paper, Kraft, Linen }
 enum class StartScreen { Library, LastBook }
 enum class LibraryViewMode { List, Grid, Shelf }
+enum class LibrarySort { Added, Title, Author }
 
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
@@ -51,6 +52,10 @@ data class ReaderSettings(
     val startScreen: StartScreen = StartScreen.Library,
     /** Как показывать библиотеку: списком, обложками или полкой с корешками. */
     val libraryViewMode: LibraryViewMode = LibraryViewMode.Grid,
+    /** Сортировка списка книг в библиотеке. */
+    val librarySort: LibrarySort = LibrarySort.Added,
+    /** Проигрывать анимацию раскрытия книги при открытии. */
+    val libraryOpenAnimation: Boolean = true,
     /** Яркость экрана в читалке (0.05..1) или -1 — системная. */
     val screenBrightness: Float = -1f,
     /** Не гасить экран, пока открыта читалка. */
@@ -91,6 +96,8 @@ class SettingsStore(private val context: Context) {
             firstLineIndent = p[KEY_FIRST_LINE_INDENT] ?: false,
             startScreen = p[KEY_START_SCREEN].toEnum(StartScreen.Library),
             libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
+            librarySort = p[KEY_LIBRARY_SORT].toEnum(LibrarySort.Added),
+            libraryOpenAnimation = p[KEY_LIBRARY_OPEN_ANIMATION] ?: true,
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
@@ -182,6 +189,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateLibraryViewMode(value: LibraryViewMode) {
         context.readerDataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = value.name }
+    }
+
+    suspend fun updateLibrarySort(value: LibrarySort) {
+        context.readerDataStore.edit { it[KEY_LIBRARY_SORT] = value.name }
+    }
+
+    suspend fun updateLibraryOpenAnimation(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_LIBRARY_OPEN_ANIMATION] = enabled }
     }
 
     suspend fun updateScreenBrightness(value: Float) {
@@ -339,6 +354,8 @@ class SettingsStore(private val context: Context) {
         val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
         val KEY_START_SCREEN = stringPreferencesKey("start_screen")
         val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
+        val KEY_LIBRARY_OPEN_ANIMATION = booleanPreferencesKey("library_open_animation")
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
