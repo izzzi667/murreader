@@ -406,7 +406,6 @@ private fun ScrolledReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
-    var settingsTab by rememberSaveable { mutableStateOf(0) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
@@ -763,8 +762,6 @@ private fun ScrolledReader(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
-            tab = settingsTab,
-            onTabChange = { settingsTab = it },
         )
     }
     if (showChapters) {
@@ -987,7 +984,6 @@ private fun PagedReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
-    var settingsTab by rememberSaveable { mutableStateOf(0) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
@@ -1561,8 +1557,6 @@ private fun PagedReader(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
-            tab = settingsTab,
-            onTabChange = { settingsTab = it },
         )
     }
     if (showFonts) {

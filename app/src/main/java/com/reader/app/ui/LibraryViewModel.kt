@@ -59,6 +59,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refresh()
+        // Книга могла появиться из другого экрана (OPDS, импорт) или исчезнуть.
+        viewModelScope.launch {
+            repository.changes.collect { refresh() }
+        }
         viewModelScope.launch {
             settingsStore.bookPercents().collect { percents ->
                 _state.update { it.copy(progress = percents) }

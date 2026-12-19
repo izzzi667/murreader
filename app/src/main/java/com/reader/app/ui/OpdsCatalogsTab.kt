@@ -1,0 +1,297 @@
+package com.reader.app.ui
+
+import android.app.Application
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.reader.app.R
+import com.reader.app.data.OpdsCatalog
+import com.reader.app.data.OpdsRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** Управление списком OPDS-каталогов из настроек. */
+class OpdsCatalogsViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = OpdsRepository(application)
+
+    val catalogs: StateFlow<List<OpdsCatalog>> = repository.catalogs()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun save(catalog: OpdsCatalog) {
+        viewModelScope.launch {
+            runCatching { repository.saveCatalog(catalog) }
+                .onSuccess { _message.value = "Каталог сохранён: ${it.name}" }
+                .onFailure { _message.value = "Не удалось сохранить каталог: ${it.message ?: "ошибка"}" }
+        }
+    }
+
+    fun delete(catalog: OpdsCatalog) {
+        viewModelScope.launch {
+            runCatching { repository.deleteCatalog(catalog.id) }
+                .onSuccess { _message.value = "Каталог удалён" }
+                .onFailure { _message.value = "Не удалось удалить каталог: ${it.message ?: "ошибка"}" }
+        }
+    }
+
+    fun consumeMessage() {
+        _message.value = null
+    }
+}
+
+@Composable
+fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
+    val catalogs by viewModel.catalogs.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    var editing by remember { mutableStateOf<OpdsCatalog?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<OpdsCatalog?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.opds_catalogs), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.opds_catalogs_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (catalogs.isEmpty()) {
+            Text(
+                stringResource(R.string.opds_empty_catalogs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            catalogs.forEach { catalog ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Cloud,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(catalog.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            catalog.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { editing = catalog }) {
+                        Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.opds_edit_catalog))
+                    }
+                    IconButton(onClick = { pendingDelete = catalog }) {
+                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+
+        OutlinedButton(onClick = { adding = true }) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.opds_add_catalog))
+        }
+
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+
+    if (adding || editing != null) {
+        CatalogEditorDialog(
+            initial = editing,
+            onDismiss = {
+                adding = false
+                editing = null
+            },
+            onSave = { catalog ->
+                viewModel.save(catalog)
+                adding = false
+                editing = null
+            },
+        )
+    }
+
+    pendingDelete?.let { catalog ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.opds_delete_catalog)) },
+            text = { Text(stringResource(R.string.opds_delete_catalog_confirm, catalog.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.delete(catalog)
+                        pendingDelete = null
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+/** Небольшой мостик, чтобы не тянуть lifecycle-импорт в каждый файл настроек. */
+@Composable
+internal fun CatalogEditorDialog(
+    initial: OpdsCatalog?,
+    onDismiss: () -> Unit,
+    onSave: (OpdsCatalog) -> Unit,
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+    var url by remember(initial) { mutableStateOf(initial?.url ?: "https://") }
+    var username by remember(initial) { mutableStateOf(initial?.username.orEmpty()) }
+    var password by remember(initial) { mutableStateOf(initial?.password.orEmpty()) }
+    var selfSigned by remember(initial) { mutableStateOf(initial?.allowSelfSignedCertificate ?: false) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    val urlValid = url.trim().removePrefix("https://").removePrefix("http://").isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    if (initial == null) R.string.opds_new_catalog else R.string.opds_edit_catalog,
+                ),
+            )
+        },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.opds_catalog_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(stringResource(R.string.opds_catalog_url)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(stringResource(R.string.opds_login)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.opds_password)) },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = stringResource(
+                                    if (passwordVisible) R.string.opds_hide_password else R.string.opds_show_password,
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.opds_self_signed))
+                        Text(
+                            stringResource(R.string.opds_self_signed_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = selfSigned, onCheckedChange = { selfSigned = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        OpdsCatalog(
+                            id = initial?.id.orEmpty(),
+                            name = name,
+                            url = url,
+                            username = username,
+                            password = password,
+                            allowSelfSignedCertificate = selfSigned,
+                        ),
+                    )
+                },
+                enabled = urlValid,
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}

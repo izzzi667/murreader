@@ -19,6 +19,7 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.ui.LibraryScreen
+import com.reader.app.ui.OpdsScreen
 import com.reader.app.ui.ReaderScreen
 import com.reader.app.ui.ReaderVolumeKeys
 import com.reader.app.ui.theme.ReaderAppTheme
@@ -65,7 +66,11 @@ class MainActivity : ComponentActivity() {
                             onOpenBookAt = { id, position ->
                                 navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
                             },
+                            onOpenOpds = { navController.navigate("opds") },
                         )
+                    }
+                    composable("opds") {
+                        OpdsScreen(onBack = { navController.popBackStack() })
                     }
                     composable("reader/{bookId}") { entry ->
                         val bookId = entry.arguments?.getString("bookId").orEmpty()

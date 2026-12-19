@@ -1,0 +1,200 @@
+package com.reader.app.parser
+
+import com.reader.app.data.OpdsAcquisition
+import com.reader.app.data.OpdsEntry
+import com.reader.app.data.OpdsFeed
+import com.reader.app.data.resolveUrl
+import org.jsoup.Jsoup
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.InputStream
+
+/**
+ * Разбор OPDS 1.2 (Atom + opds/opensearch/dc). Пространства имён отключены,
+ * префиксы тегов (`dc:publisher`) отбрасываются: нам важны только имена.
+ */
+object OpdsParser {
+
+    private const val ACQUISITION_REL = "http://opds-spec.org/acquisition"
+    private const val IMAGE_REL = "http://opds-spec.org/image"
+    private const val THUMBNAIL_REL = "http://opds-spec.org/image/thumbnail"
+
+    /** Служебные rel, которые не являются ссылкой на вложенный раздел. */
+    private val NON_NAVIGATION_RELS = setOf(
+        "self", "start", "up", "next", "previous", "first", "last", "search",
+        "alternate", "related", "http://opds-spec.org/catalog",
+    )
+
+    fun parse(input: InputStream, baseUrl: String): OpdsFeed {
+        val parser = XmlPullParserFactory.newInstance().newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.setInput(input, null)
+        return parse(parser, baseUrl)
+    }
+
+    private enum class Field { None, FeedTitle, EntryTitle, EntryId, Author, Summary }
+
+    private class EntryBuilder {
+        var title: String = ""
+        var id: String = ""
+        val authors = mutableListOf<String>()
+        var summary: String = ""
+        var thumbnailUrl: String? = null
+        var imageUrl: String? = null
+        var navigationUrl: String? = null
+        val acquisitions = mutableListOf<OpdsAcquisition>()
+    }
+
+    /** Служебные ссылки самого фида (не записи). */
+    private class FeedLinks {
+        var next: String? = null
+        var search: String? = null
+    }
+
+    private fun parse(parser: XmlPullParser, baseUrl: String): OpdsFeed {
+        var feedTitle = ""
+        val feedLinks = FeedLinks()
+        val entries = mutableListOf<OpdsEntry>()
+        var entry: EntryBuilder? = null
+
+        var field = Field.None
+        var fieldDepth = -1
+        val buffer = StringBuilder()
+        var inAuthor = false
+
+        fun startField(newField: Field) {
+            field = newField
+            fieldDepth = parser.depth
+            buffer.clear()
+        }
+
+        fun flushField() {
+            val text = buffer.toString().trim().replace(Regex("\\s+"), " ")
+            if (text.isNotEmpty()) {
+                val current = entry
+                when (field) {
+                    Field.FeedTitle -> if (feedTitle.isBlank()) feedTitle = text
+                    Field.EntryTitle -> if (current != null && current.title.isBlank()) current.title = text
+                    Field.EntryId -> if (current != null && current.id.isBlank()) current.id = text
+                    Field.Author -> current?.authors?.add(text)
+                    Field.Summary -> if (current != null && current.summary.isBlank()) current.summary = cleanHtml(text)
+                    Field.None -> Unit
+                }
+            }
+            buffer.clear()
+            field = Field.None
+            fieldDepth = -1
+        }
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name.substringAfter(':')) {
+                        "entry" -> entry = EntryBuilder()
+                        "title" -> startField(if (entry == null) Field.FeedTitle else Field.EntryTitle)
+                        "id" -> if (entry != null) startField(Field.EntryId)
+                        "author" -> inAuthor = true
+                        "name" -> if (inAuthor) startField(Field.Author)
+                        "summary", "content" -> if (entry != null) startField(Field.Summary)
+                        "link" -> readLink(parser, entry, baseUrl, feedLinks)
+                    }
+                }
+
+                XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.ENTITY_REF -> {
+                    if (field != Field.None) buffer.append(parser.text)
+                }
+
+                XmlPullParser.END_TAG -> {
+                    if (field != Field.None && parser.depth == fieldDepth) flushField()
+                    when (parser.name.substringAfter(':')) {
+                        "author" -> inAuthor = false
+                        "entry" -> {
+                            entry?.let { entries += it.build() }
+                            entry = null
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        return OpdsFeed(
+            title = feedTitle,
+            entries = entries,
+            nextUrl = feedLinks.next,
+            searchUrl = feedLinks.search,
+        )
+    }
+
+    private fun readLink(
+        parser: XmlPullParser,
+        entry: EntryBuilder?,
+        baseUrl: String,
+        feedLinks: FeedLinks,
+    ) {
+        val href = parser.getAttributeValue(null, "href") ?: return
+        val rel = parser.getAttributeValue(null, "rel").orEmpty()
+        val type = parser.getAttributeValue(null, "type").orEmpty()
+        val title = parser.getAttributeValue(null, "title")
+        val url = resolveUrl(baseUrl, href)
+
+        if (entry == null) {
+            when (rel) {
+                "next" -> feedLinks.next = url
+                "search" -> feedLinks.search = url
+            }
+            return
+        }
+        when {
+            rel.startsWith(ACQUISITION_REL) ->
+                entry.acquisitions += OpdsAcquisition(url, type, title?.takeIf { it.isNotBlank() })
+
+            rel == THUMBNAIL_REL -> entry.thumbnailUrl = url
+            rel == IMAGE_REL -> entry.imageUrl = url
+            rel == "subsection" || (type.contains("atom+xml") && rel !in NON_NAVIGATION_RELS) ->
+                if (entry.navigationUrl == null) entry.navigationUrl = url
+        }
+    }
+
+    private fun EntryBuilder.build(): OpdsEntry {
+        val acquisitionUrls = acquisitions.map { it.url }
+        return OpdsEntry(
+            id = id.ifBlank { navigationUrl ?: acquisitionUrls.firstOrNull() ?: title },
+            title = title,
+            author = authors.joinToString(", ").ifBlank { null },
+            summary = summary.ifBlank { null },
+            coverUrl = thumbnailUrl ?: imageUrl,
+            navigationUrl = navigationUrl,
+            acquisitions = acquisitions,
+        )
+    }
+
+    /** Описания в OPDS часто размечены HTML: оставляем только текст. */
+    private fun cleanHtml(text: String): String =
+        if (text.contains('<') || text.contains('&')) Jsoup.parse(text).text() else text
+
+    /**
+     * Шаблон поиска из OpenSearch-описания: `<Url template="...{searchTerms}..."/>`.
+     * Предпочитаем Atom-шаблон, но подойдёт любой с подстановкой запроса.
+     */
+    fun parseSearchTemplate(input: InputStream): String? {
+        val parser = XmlPullParserFactory.newInstance().newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.setInput(input, null)
+        var fallback: String? = null
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "Url") {
+                val template = parser.getAttributeValue(null, "template")
+                val type = parser.getAttributeValue(null, "type").orEmpty()
+                if (template != null && template.contains("{searchTerms}")) {
+                    if (type.contains("atom+xml")) return template
+                    if (fallback == null) fallback = template
+                }
+            }
+            event = parser.next()
+        }
+        return fallback
+    }
+}

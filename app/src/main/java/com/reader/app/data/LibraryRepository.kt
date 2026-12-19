@@ -3,13 +3,18 @@ package com.reader.app.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 
 class LibraryRepository(private val context: Context) {
@@ -20,6 +25,10 @@ class LibraryRepository(private val context: Context) {
     private val backupFile = File(context.filesDir, "library.json.bak")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
+
+    /** Сигнал об изменении индекса: по нему обновляются открытые экраны библиотеки. */
+    private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
     fun booksFile(book: Book): File = File(booksDir, book.fileName)
 
@@ -106,6 +115,64 @@ class LibraryRepository(private val context: Context) {
         )
     }
 
+    /**
+     * Добавляет книгу из потока (например, скачанной из OPDS).
+     * Возвращает null, если файл не удалось сохранить или такая книга уже есть.
+     */
+    suspend fun importBook(name: String, input: InputStream): Book? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val books = readIndex().toMutableList()
+            val book = try {
+                importStream(name, input, books)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (book != null) {
+                books += book
+                writeIndex(books)
+            }
+            book
+        }
+    }
+
+    private fun importStream(rawName: String, input: InputStream, existing: List<Book>): Book? {
+        val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
+        if (name.isBlank()) return null
+        val format = BookFormat.fromFileName(name) ?: return null
+        val id = UUID.randomUUID().toString()
+        val target = File(booksDir, "${id}_$name")
+        val copied = try {
+            input.use { source ->
+                target.outputStream().use { output -> source.copyTo(output) }
+            }
+            true
+        } catch (e: CancellationException) {
+            target.delete()
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!copied) {
+            target.delete()
+            return null
+        }
+        val actualSize = target.length()
+        if (existing.any { it.sourceFileName == name && it.sizeBytes == actualSize }) {
+            target.delete()
+            return null
+        }
+        return Book(
+            id = id,
+            title = Book.defaultTitleOf(name),
+            fileName = target.name,
+            format = format,
+            sizeBytes = actualSize,
+            addedAt = System.currentTimeMillis(),
+        )
+    }
+
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
             booksFile(book).delete()
@@ -168,13 +235,17 @@ class LibraryRepository(private val context: Context) {
         if (indexFile.exists() && readIndexFile(indexFile) != null) {
             runCatching { indexFile.copyTo(backupFile, overwrite = true) }
         }
-        if (tmp.renameTo(indexFile)) return
+        if (tmp.renameTo(indexFile)) {
+            _changes.tryEmit(Unit)
+            return
+        }
         // На некоторых ФС rename поверх существующего файла не работает.
         indexFile.delete()
         if (!tmp.renameTo(indexFile)) {
             indexFile.writeText(text)
             tmp.delete()
         }
+        _changes.tryEmit(Unit)
     }
 
     companion object {

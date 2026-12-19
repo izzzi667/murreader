@@ -26,9 +26,11 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -98,6 +100,7 @@ import java.io.File
 fun LibraryScreen(
     onOpenBook: (String) -> Unit,
     onOpenBookAt: (String, BookPosition) -> Unit = { _, _ -> },
+    onOpenOpds: () -> Unit = {},
     viewModel: LibraryViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -109,7 +112,7 @@ fun LibraryScreen(
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
-    var settingsTab by rememberSaveable { mutableStateOf(0) }
+    var addMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -157,12 +160,32 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (tab == 0) {
-                FloatingActionButton(
-                    onClick = { launcher.launch(arrayOf("*/*")) },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Добавить книги")
+                Box {
+                    FloatingActionButton(
+                        onClick = { addMenu = true },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_book))
+                    }
+                    DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.add_local)) },
+                            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                addMenu = false
+                                launcher.launch(arrayOf("*/*"))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.add_from_source)) },
+                            leadingIcon = { Icon(Icons.Filled.Cloud, contentDescription = null) },
+                            onClick = {
+                                addMenu = false
+                                onOpenOpds()
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -222,8 +245,6 @@ fun LibraryScreen(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
-            tab = settingsTab,
-            onTabChange = { settingsTab = it },
         )
     }
 }

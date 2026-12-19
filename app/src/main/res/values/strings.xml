@@ -77,8 +77,7 @@
     <string name="save">Сохранить</string>
 
     <!-- Сноски -->
-    <string name="note_display">Сноски</string>
-    <string name="note_display_superscript">Верхний индекс</string>
+    <string name="note_display">Сноски</string>    <string name="note_display_superscript">Верхний индекс</string>
     <string name="note_display_brackets">Квадратные скобки</string>
     <string name="note_display_hidden">Скрывать</string>
 
@@ -88,4 +87,37 @@
     <string name="status_counter">Счётчик страниц и процент</string>
     <string name="status_progress">Полоса прогресса</string>
     <string name="status_hint">Тап по центру текста скрывает или показывает панели. В режиме страниц листать можно тапом по краям и кнопками громкости.</string>
+
+    <!-- OPDS -->
+    <string name="opds">OPDS</string>
+    <string name="opds_catalogs">Каталоги</string>
+    <string name="opds_catalogs_hint">Список OPDS-каталогов. Из библиотеки они открываются кнопкой «+» → «Из OPDS Каталога».</string>
+    <string name="opds_add_catalog">Добавить каталог</string>
+    <string name="opds_new_catalog">Новый каталог</string>
+    <string name="opds_edit_catalog">Изменить каталог</string>
+    <string name="opds_catalog_name">Название</string>
+    <string name="opds_catalog_url">Адрес каталога</string>
+    <string name="opds_login">Логин (если нужен)</string>
+    <string name="opds_password">Пароль</string>
+    <string name="opds_self_signed">Самоподписанный сертификат</string>
+    <string name="opds_self_signed_hint">Отключает проверку сертификата и имени хоста для этого каталога.</string>
+    <string name="opds_empty_catalogs">Каталогов пока нет</string>
+    <string name="opds_empty_catalogs_hint">Добавьте каталог в настройках → «Каталоги», чтобы просматривать и скачивать книги прямо из приложения.</string>
+    <string name="opds_empty_feed">В каталоге ничего нет</string>
+    <string name="opds_load_more">Загрузить ещё</string>
+    <string name="opds_retry">Повторить</string>
+    <string name="opds_delete_catalog">Удалить каталог?</string>
+    <string name="opds_delete_catalog_confirm">«%1$s» будет удалён из списка. Скачанные книги останутся в библиотеке.</string>
+    <string name="opds_untitled">Без названия</string>
+    <string name="opds_unsupported_format">Формат файла не поддерживается</string>
+    <string name="opds_back">Назад</string>
+    <string name="opds_refresh">Обновить</string>
+    <string name="opds_search_hint">Поиск по каталогу</string>
+    <string name="opds_show_password">Показать пароль</string>
+    <string name="opds_hide_password">Скрыть пароль</string>
+
+    <!-- Импорт книг -->
+    <string name="add_book">Добавить книгу</string>
+    <string name="add_local">Локально</string>
+    <string name="add_from_source">Из OPDS Каталога</string>
 </resources>
