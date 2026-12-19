@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +40,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -162,18 +162,22 @@ fun SettingsSheet(
                                 }
                             },
                         )
-                        LazyRow(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        TabRow(
+                            selectedTabIndex = tab,
+                            containerColor = MaterialTheme.colorScheme.background,
                         ) {
-                            itemsIndexed(tabs) { index, titleRes ->
-                                PillButton(
-                                    text = stringResource(titleRes),
+                            tabs.forEachIndexed { index, titleRes ->
+                                Tab(
                                     selected = tab == index,
                                     onClick = { tab = index },
+                                    text = {
+                                        Text(
+                                            stringResource(titleRes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
                                 )
                             }
                         }

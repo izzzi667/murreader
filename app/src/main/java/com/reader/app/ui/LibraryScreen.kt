@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,29 +49,36 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -140,6 +148,8 @@ private fun bookBaseColor(book: Book): Color =
 private const val READING_MIN = 0.001f
 private const val READ_MIN = 0.999f
 
+private fun Int.shortBadge(): String = if (this > 99) "99+" else toString()
+
 /** Подразделы библиотеки по состоянию чтения книги. */
 private enum class BooksFilter(@StringRes val labelRes: Int) {
     All(R.string.library_filter_all),
@@ -197,11 +207,7 @@ fun LibraryScreen(
                                 if (state.books.isEmpty()) {
                                     stringResource(R.string.library_subtitle)
                                 } else {
-                                    pluralStringResource(
-                                        R.plurals.library_book_count,
-                                        state.books.size,
-                                        state.books.size,
-                                    )
+                                    stringResource(R.string.library_books_total, state.books.size)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -218,35 +224,69 @@ fun LibraryScreen(
                         }
                     },
                 )
-                LazyRow(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        PillButton(
-                            text = stringResource(R.string.library_tab_books),
-                            selected = tab == 0,
-                            onClick = { tab = 0 },
+            }
+        },
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                val itemColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                )
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
                         )
-                    }
-                    item {
-                        PillButton(
-                            text = stringResource(R.string.library_tab_quotes, quoteCount),
-                            selected = tab == 1,
-                            onClick = { tab = 1 },
-                        )
-                    }
-                    item {
-                        PillButton(
-                            text = stringResource(R.string.library_tab_bookmarks, bookmarkCount),
-                            selected = tab == 2,
-                            onClick = { tab = 2 },
-                        )
-                    }
-                }
+                    },
+                    label = { Text(stringResource(R.string.library_tab_books)) },
+                    colors = itemColors,
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (quoteCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ) { Text(quoteCount.shortBadge()) }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Filled.FormatQuote, contentDescription = null)
+                        }
+                    },
+                    label = { Text(stringResource(R.string.quotes)) },
+                    colors = itemColors,
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (bookmarkCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ) { Text(bookmarkCount.shortBadge()) }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Filled.Bookmark, contentDescription = null)
+                        }
+                    },
+                    label = { Text(stringResource(R.string.bookmarks)) },
+                    colors = itemColors,
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -364,18 +404,6 @@ private fun BooksTab(
             percent > READING_MIN && percent < READ_MIN
         }.sortedByDescending { state.progress[it.id] ?: 0f }
     }
-    val readCount = remember(state.books, state.progress) {
-        state.books.count { (state.progress[it.id] ?: 0f) >= READ_MIN }
-    }
-    val unreadCount = remember(state.books, state.progress) {
-        state.books.count { (state.progress[it.id] ?: 0f) <= READING_MIN }
-    }
-    val counts = mapOf(
-        BooksFilter.All to state.books.size,
-        BooksFilter.Reading to inProgress.size,
-        BooksFilter.Read to readCount,
-        BooksFilter.Unread to unreadCount,
-    )
     val visibleBooks = remember(state.books, state.progress, filter) {
         when (filter) {
             BooksFilter.All -> state.books
@@ -401,132 +429,134 @@ private fun BooksTab(
             EmptyLibrary()
         }
 
-        viewMode == LibraryViewMode.List -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "controls") {
-                BooksControls(
-                    filter = filter,
-                    counts = counts,
-                    viewMode = viewMode,
-                    onFilterChange = onFilterChange,
-                    onViewModeChange = onViewModeChange,
-                )
+        else -> Column(Modifier.fillMaxSize()) {
+            BooksFilterTabs(filter, onFilterChange)
+            val sectionTitle = if (continueBooks.isNotEmpty()) {
+                stringResource(R.string.continue_reading)
+            } else {
+                stringResource(filter.titleRes())
             }
-            if (continueBooks.isNotEmpty()) {
-                item(key = "continue") {
-                    ContinueReadingSection(
-                        books = continueBooks,
+            Box(Modifier.weight(1f)) {
+                when (viewMode) {
+                    LibraryViewMode.List -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 6.dp,
+                            end = 16.dp,
+                            bottom = 96.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(key = "section") {
+                            BooksTopRow(sectionTitle, viewMode, onViewModeChange)
+                        }
+                        if (continueBooks.isNotEmpty()) {
+                            item(key = "continue") {
+                                ContinueReadingSection(
+                                    books = continueBooks,
+                                    progress = state.progress,
+                                    coverFile = viewModel::coverFile,
+                                    onOpenBook = onOpenBook,
+                                )
+                            }
+                        }
+                        if (visibleBooks.isEmpty()) {
+                            item(key = "empty") { EmptyBooksSection() }
+                        } else {
+                            items(visibleBooks, key = { it.id }) { book ->
+                                BookRow(
+                                    book = book,
+                                    coverFile = viewModel.coverFile(book),
+                                    progress = state.progress[book.id],
+                                    onClick = { onOpenBook(book.id) },
+                                    onDelete = { onDelete(book) },
+                                )
+                            }
+                        }
+                    }
+
+                    LibraryViewMode.Grid -> LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 132.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            top = 6.dp,
+                            end = 16.dp,
+                            bottom = 96.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        item(key = "section", span = { GridItemSpan(maxLineSpan) }) {
+                            BooksTopRow(sectionTitle, viewMode, onViewModeChange)
+                        }
+                        if (continueBooks.isNotEmpty()) {
+                            item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                                ContinueReadingSection(
+                                    books = continueBooks,
+                                    progress = state.progress,
+                                    coverFile = viewModel::coverFile,
+                                    onOpenBook = onOpenBook,
+                                )
+                            }
+                        }
+                        if (visibleBooks.isEmpty()) {
+                            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                EmptyBooksSection()
+                            }
+                        } else {
+                            items(visibleBooks, key = { it.id }) { book ->
+                                GridBookCard(
+                                    book = book,
+                                    coverFile = viewModel.coverFile(book),
+                                    progress = state.progress[book.id],
+                                    onClick = { onOpenBook(book.id) },
+                                    onDelete = { onDelete(book) },
+                                )
+                            }
+                        }
+                    }
+
+                    LibraryViewMode.Shelf -> ShelfBooks(
+                        books = visibleBooks,
+                        inProgress = continueBooks,
                         progress = state.progress,
                         coverFile = viewModel::coverFile,
+                        sectionTitle = sectionTitle,
+                        viewMode = viewMode,
+                        onViewModeChange = onViewModeChange,
                         onOpenBook = onOpenBook,
-                    )
-                }
-            }
-            if (visibleBooks.isEmpty()) {
-                item(key = "empty") { EmptyBooksSection() }
-            } else {
-                items(visibleBooks, key = { it.id }) { book ->
-                    BookRow(
-                        book = book,
-                        coverFile = viewModel.coverFile(book),
-                        progress = state.progress[book.id],
-                        onClick = { onOpenBook(book.id) },
-                        onDelete = { onDelete(book) },
+                        onDelete = onDelete,
                     )
                 }
             }
         }
-
-        viewMode == LibraryViewMode.Grid -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 132.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
-                BooksControls(
-                    filter = filter,
-                    counts = counts,
-                    viewMode = viewMode,
-                    onFilterChange = onFilterChange,
-                    onViewModeChange = onViewModeChange,
-                )
-            }
-            if (continueBooks.isNotEmpty()) {
-                item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueReadingSection(
-                        books = continueBooks,
-                        progress = state.progress,
-                        coverFile = viewModel::coverFile,
-                        onOpenBook = onOpenBook,
-                    )
-                }
-            }
-            if (visibleBooks.isEmpty()) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyBooksSection()
-                }
-            } else {
-                items(visibleBooks, key = { it.id }) { book ->
-                    GridBookCard(
-                        book = book,
-                        coverFile = viewModel.coverFile(book),
-                        progress = state.progress[book.id],
-                        onClick = { onOpenBook(book.id) },
-                        onDelete = { onDelete(book) },
-                    )
-                }
-            }
-        }
-
-        else -> ShelfBooks(
-            books = visibleBooks,
-            inProgress = continueBooks,
-            progress = state.progress,
-            coverFile = viewModel::coverFile,
-            filter = filter,
-            counts = counts,
-            viewMode = viewMode,
-            onFilterChange = onFilterChange,
-            onViewModeChange = onViewModeChange,
-            onOpenBook = onOpenBook,
-            onDelete = onDelete,
-        )
     }
 }
 
 @Composable
-private fun BooksControls(
+private fun BooksFilterTabs(
     filter: BooksFilter,
-    counts: Map<BooksFilter, Int>,
-    viewMode: LibraryViewMode,
     onFilterChange: (BooksFilter) -> Unit,
-    onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(BooksFilter.entries, key = { it.name }) { option ->
-                val count = counts[option] ?: 0
-                PillButton(
-                    text = if (option == BooksFilter.All) {
-                        stringResource(option.labelRes)
-                    } else {
-                        "${stringResource(option.labelRes)} · $count"
-                    },
-                    selected = filter == option,
-                    onClick = { onFilterChange(option) },
-                )
-            }
+    TabRow(
+        selectedTabIndex = filter.ordinal,
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.primary,
+    ) {
+        BooksFilter.entries.forEach { option ->
+            Tab(
+                selected = filter == option,
+                onClick = { onFilterChange(option) },
+                text = {
+                    Text(
+                        stringResource(option.labelRes),
+                        maxLines = 1,
+                    )
+                },
+            )
         }
-        BooksHeader(
-            title = stringResource(filter.titleRes()),
-            viewMode = viewMode,
-            onViewModeChange = onViewModeChange,
-        )
     }
 }
 
@@ -548,27 +578,39 @@ private fun EmptyBooksSection() {
 }
 
 @Composable
-private fun BooksHeader(
+private fun BooksTopRow(
     title: String,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(18.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             title,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             LibraryViewMode.entries.forEach { mode ->
                 val selected = viewMode == mode
                 Box(
                     Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(
                             if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -586,7 +628,7 @@ private fun BooksHeader(
                         contentDescription = stringResource(mode.labelRes()),
                         tint = if (selected) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -608,22 +650,14 @@ private fun ContinueReadingSection(
     coverFile: (Book) -> File?,
     onOpenBook: (String) -> Unit,
 ) {
-    Column {
-        Text(
-            stringResource(R.string.continue_reading),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(books, key = { it.id }) { book ->
-                ContinueBookCard(
-                    book = book,
-                    coverFile = coverFile(book),
-                    progress = progress[book.id] ?: 0f,
-                    onClick = { onOpenBook(book.id) },
-                )
-            }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(books, key = { it.id }) { book ->
+            ContinueBookCard(
+                book = book,
+                coverFile = coverFile(book),
+                progress = progress[book.id] ?: 0f,
+                onClick = { onOpenBook(book.id) },
+            )
         }
     }
 }
@@ -639,19 +673,27 @@ private fun ContinueBookCard(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.width(236.dp),
+        modifier = Modifier
+            .width(236.dp)
+            .height(110.dp),
     ) {
         Row(
-            Modifier.padding(10.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(
                 book = book,
                 coverFile = coverFile,
-                modifier = Modifier.size(width = 50.dp, height = 66.dp),
+                modifier = Modifier.size(width = 50.dp, height = 68.dp),
             )
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) {
                 Text(
                     book.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -668,7 +710,7 @@ private fun ContinueBookCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator(
                         progress = { progress.coerceIn(0f, 1f) },
@@ -680,21 +722,6 @@ private fun ContinueBookCard(
                         " ${formatPercent(progress)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        stringResource(R.string.continue_reading),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -790,10 +817,8 @@ private fun ShelfBooks(
     inProgress: List<Book>,
     progress: Map<String, Float>,
     coverFile: (Book) -> File?,
-    filter: BooksFilter,
-    counts: Map<BooksFilter, Int>,
+    sectionTitle: String,
     viewMode: LibraryViewMode,
-    onFilterChange: (BooksFilter) -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onOpenBook: (String) -> Unit,
     onDelete: (Book) -> Unit,
@@ -809,17 +834,11 @@ private fun ShelfBooks(
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "controls") {
-                BooksControls(
-                    filter = filter,
-                    counts = counts,
-                    viewMode = viewMode,
-                    onFilterChange = onFilterChange,
-                    onViewModeChange = onViewModeChange,
-                )
+            item(key = "section") {
+                BooksTopRow(sectionTitle, viewMode, onViewModeChange)
             }
             item(key = "shelf-hint") {
                 Text(
@@ -1192,23 +1211,23 @@ private fun QuotesTab(
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
             ) {
                 item {
-                    PillButton(
-                        text = stringResource(R.string.quotes_filter_all),
+                    FilterChip(
                         selected = colorFilter == null,
                         onClick = { colorFilterName = "" },
+                        label = { Text(stringResource(R.string.quotes_filter_all)) },
                     )
                 }
                 items(availableColors, key = { it.name }) { color ->
-                    PillButton(
-                        text = color.label(colorNames),
+                    FilterChip(
                         selected = colorFilter == color,
                         onClick = {
                             colorFilterName = if (colorFilter == color) "" else color.name
                         },
-                        leading = {
+                        label = { Text(color.label(colorNames)) },
+                        leadingIcon = {
                             Box(
                                 Modifier
                                     .size(9.dp)

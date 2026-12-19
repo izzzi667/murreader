@@ -45,7 +45,7 @@
     <string name="settings_tab_reading">Чтение</string>
     <string name="settings_tab_screen">Экран</string>
     <string name="settings_tab_notes">Заметки</string>
-    <string name="settings_tab_sources">Источники</string>
+    <string name="settings_tab_sources">Сервисы</string>
     <string name="settings_tab_backup">Копия</string>
     <string name="deleted_book">Книга удалена</string>
     <string name="delete_quote_confirm">Удалить цитату?</string>
@@ -67,6 +67,7 @@
     <string name="library">Библиотека</string>
     <string name="library_title">Моя библиотека</string>
     <string name="library_subtitle">Книги, цитаты и закладки</string>
+    <string name="library_books_total">Книг в библиотеке: %1$d</string>
     <string name="library_tab_books">Книги</string>
     <string name="library_tab_quotes">Цитаты · %1$d</string>
     <string name="library_tab_bookmarks">Закладки · %1$d</string>
@@ -88,12 +89,7 @@
     <string name="quotes_filter_all">Все</string>
     <string name="bookmark_search_hint">Поиск по закладкам</string>
     <string name="quote_open_book">Перейти к книге</string>
-    <plurals name="library_book_count">
-        <item quantity="one">%1$d книга</item>
-        <item quantity="few">%1$d книги</item>
-        <item quantity="many">%1$d книг</item>
-        <item quantity="other">%1$d книги</item>
-    </plurals>
+
     <string name="settings">Настройки</string>
     <string name="cancel">Отмена</string>
     <string name="go_to">Перейти</string>
