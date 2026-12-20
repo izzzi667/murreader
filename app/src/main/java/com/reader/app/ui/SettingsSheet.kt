@@ -70,6 +70,7 @@ import com.reader.app.R
 import com.reader.app.data.AccentColor
 import com.reader.app.data.AppIconTheme
 import com.reader.app.data.AppOrientation
+import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -165,8 +166,11 @@ interface SettingsActions {
     fun setTtsSystemVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSystemVoice(voice) } }
     fun setTtsServerUrl(url: String) { settingsScope.launch { settingsStore.updateTtsServerUrl(url) } }
     fun setTtsApiKey(key: String) { settingsScope.launch { settingsStore.updateTtsApiKey(key) } }
-    fun setTtsAllowSelfSigned(enabled: Boolean) {
-        settingsScope.launch { settingsStore.updateTtsAllowSelfSigned(enabled) }
+    fun setTtsCertificateTrust(mode: CertificateTrustMode) {
+        settingsScope.launch { settingsStore.updateTtsCertificateTrust(mode) }
+    }
+    fun setTtsCustomCertificate(value: String) {
+        settingsScope.launch { settingsStore.updateTtsCustomCertificate(value) }
     }
     fun setTranslationEngine(engine: TranslationEngine) {
         settingsScope.launch { settingsStore.updateTranslationEngine(engine) }
@@ -772,6 +776,7 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     var serverUrl by rememberSaveable { mutableStateOf(settings.ttsServerUrl) }
     var apiKey by rememberSaveable { mutableStateOf(settings.ttsApiKey) }
     var apiKeyVisible by remember { mutableStateOf(false) }
+    var customCertificate by rememberSaveable { mutableStateOf(settings.ttsCustomCertificate) }
     var checking by remember { mutableStateOf(false) }
     var checkStatus by remember { mutableStateOf<String?>(null) }
     var sileroVoices by remember { mutableStateOf(SileroTtsClient.DEFAULT_VOICES) }
@@ -783,6 +788,12 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     LaunchedEffect(apiKey) {
         if (apiKey.trim() != settings.ttsApiKey) actions.setTtsApiKey(apiKey)
     }
+    LaunchedEffect(customCertificate) {
+        if (customCertificate != settings.ttsCustomCertificate) {
+            actions.setTtsCustomCertificate(customCertificate)
+        }
+    }
+    LaunchedEffect(serverUrl) { checkStatus = null }
     LaunchedEffect(dictionaryRows) {
         val serialized = formatSpeechDictionaryRows(dictionaryRows)
         if (serialized != settings.ttsPronunciation) actions.setTtsPronunciation(serialized)
@@ -971,17 +982,11 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.tts_allow_self_signed), Modifier.weight(1f))
-            Switch(
-                checked = settings.ttsAllowSelfSigned,
-                onCheckedChange = actions::setTtsAllowSelfSigned,
-            )
-        }
-        Text(
-            stringResource(R.string.tts_allow_self_signed_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        CertificateTrustFields(
+            mode = settings.ttsCertificateTrust,
+            customCertificate = customCertificate,
+            onModeChange = actions::setTtsCertificateTrust,
+            onCustomChange = { customCertificate = it },
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
@@ -994,7 +999,8 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                             val voices = SileroTtsClient().voices(
                                 serverUrl,
                                 apiKey,
-                                settings.ttsAllowSelfSigned,
+                                settings.ttsCertificateTrust,
+                                customCertificate,
                             )
                             sileroVoices = voices.ifEmpty { SileroTtsClient.DEFAULT_VOICES }
                             context.getString(R.string.tts_server_ok, voices.size)
@@ -1005,6 +1011,9 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                                 } else {
                                     context.getString(R.string.tts_error_server, error.code)
                                 }
+
+                                is com.reader.app.data.TlsConfigurationException ->
+                                    context.getString(R.string.tts_error_tls_config)
 
                                 is SSLException -> context.getString(R.string.tts_error_certificate)
                                 is IOException -> context.getString(R.string.tts_error_network)

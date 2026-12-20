@@ -63,6 +63,7 @@ class BackupManager(private val context: Context) {
 
     suspend fun export(): String {
         val preferences = context.readerDataStore.data.first().asMap()
+            .filterKeys { it.name !in SENSITIVE_KEYS }
         return json.encodeToString(
             ReaderBackup(
                 createdAt = System.currentTimeMillis(),
@@ -74,7 +75,9 @@ class BackupManager(private val context: Context) {
     /** Восстанавливает записи из копии: совпадающие ключи заменяются. Возвращает число записей. */
     suspend fun import(text: String): Int {
         val backup = json.decodeFromString<ReaderBackup>(text)
-        val values = backup.preferences.mapNotNull { (key, raw) -> BackupCodec.decode(raw)?.let { key to it } }
+        val values = backup.preferences.mapNotNull { (key, raw) ->
+            if (key in SENSITIVE_KEYS) null else BackupCodec.decode(raw)?.let { key to it }
+        }
         context.readerDataStore.edit { prefs ->
             values.forEach { (key, value) ->
                 when (value) {
@@ -109,5 +112,17 @@ class BackupManager(private val context: Context) {
                 ?: error("Не удалось открыть файл")
         }
         return import(text)
+    }
+
+    private companion object {
+        /** Секреты и данные с паролями не попадают в экспортируемую копию и не восстанавливаются из неё. */
+        val SENSITIVE_KEYS = setOf(
+            "deepl_api_key",
+            "yandex_api_key",
+            "libre_translate_api_key",
+            "tts_api_key",
+            "kosync_settings",
+            "opds_catalogs",
+        )
     }
 }

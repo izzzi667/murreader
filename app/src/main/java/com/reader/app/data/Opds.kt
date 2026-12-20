@@ -12,8 +12,10 @@ data class OpdsCatalog(
     val url: String,
     val username: String = "",
     val password: String = "",
-    /** Разрешить самоподписанный сертификат сервера (только для этого каталога). */
-    val allowSelfSignedCertificate: Boolean = false,
+    /** Режим проверки TLS-сертификата сервера. */
+    val certificateTrust: CertificateTrustMode = CertificateTrustMode.System,
+    /** SHA-256 отпечаток сертификата или PEM своего CA для режима Custom. */
+    val customCertificate: String = "",
 )
 
 /** Одна страница OPDS-каталога (Atom-фид). */

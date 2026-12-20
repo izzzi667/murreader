@@ -426,7 +426,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
         settings.ttsSystemVoice,
         settings.ttsServerUrl,
         settings.ttsApiKey,
-        settings.ttsAllowSelfSigned,
+        settings.ttsCertificateTrust,
+        settings.ttsCustomCertificate,
     ) {
         ttsController.onSettingsChanged(settings)
     }

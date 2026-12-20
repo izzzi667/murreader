@@ -10,14 +10,6 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 
 /** Ошибка сервера Silero: HTTP-код и текст ответа для сообщения пользователю. */
 class SileroTtsException(val code: Int, message: String) : Exception(message)
@@ -47,13 +39,15 @@ class SileroTtsClient {
         voice: String,
         speed: Float,
         apiKey: String = "",
-        allowSelfSigned: Boolean = false,
+        trustMode: CertificateTrustMode = CertificateTrustMode.System,
+        customCertificate: String = "",
     ): ByteArray = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/speech",
             method = "POST",
             apiKey = apiKey,
-            allowSelfSigned = allowSelfSigned,
+            trustMode = trustMode,
+            customCertificate = customCertificate,
         )
         try {
             connection.doOutput = true
@@ -84,13 +78,15 @@ class SileroTtsClient {
     suspend fun voices(
         baseUrl: String,
         apiKey: String = "",
-        allowSelfSigned: Boolean = false,
+        trustMode: CertificateTrustMode = CertificateTrustMode.System,
+        customCertificate: String = "",
     ): List<String> = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/voices",
             method = "GET",
             apiKey = apiKey,
-            allowSelfSigned = allowSelfSigned,
+            trustMode = trustMode,
+            customCertificate = customCertificate,
         )
         try {
             connection.setRequestProperty("Accept", "application/json")
@@ -121,7 +117,8 @@ class SileroTtsClient {
         url: String,
         method: String,
         apiKey: String = "",
-        allowSelfSigned: Boolean = false,
+        trustMode: CertificateTrustMode = CertificateTrustMode.System,
+        customCertificate: String = "",
     ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -131,27 +128,13 @@ class SileroTtsClient {
             if (apiKey.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
             }
-            // Самоподписанный сертификат разрешаем только для выбранного сервера Silero.
-            if (allowSelfSigned && this is HttpsURLConnection) {
-                sslSocketFactory = trustAllSocketFactory
-                hostnameVerifier = HostnameVerifier { _, _ -> true }
-            }
+            // Проверка сертификата настраивается только для выбранного сервера Silero.
+            CertificateTrust.apply(this, trustMode, customCertificate)
         }
 
     companion object {
         /** Голоса сервера по умолчанию: используются, пока список не загружен с сервера. */
         val DEFAULT_VOICES = listOf("aidar", "baya", "kseniya", "xenia", "eugene")
-
-        private val trustAllSocketFactory: SSLSocketFactory by lazy {
-            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-            })
-            SSLContext.getInstance("TLS").apply {
-                init(null, trustAll, SecureRandom())
-            }.socketFactory
-        }
     }
 }
 

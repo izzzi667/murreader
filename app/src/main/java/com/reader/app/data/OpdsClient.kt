@@ -8,14 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.UUID
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
 
 /** Ответ сервера с ошибкой: код нужен, чтобы UI подсказал про логин или адрес. */
 class OpdsHttpException(val code: Int, val detail: String? = null) : IOException("HTTP $code")
@@ -125,7 +119,13 @@ class OpdsClient(
             connection.setRequestProperty("User-Agent", USER_AGENT)
             connection.setRequestProperty("Accept", accept)
             applyAuthorization(connection, catalog, current)
-            applySelfSignedCertificate(connection, catalog, current)
+            if (originOf(catalog.url) == originOf(current)) {
+                CertificateTrust.apply(
+                    connection,
+                    catalog.certificateTrust,
+                    catalog.customCertificate,
+                )
+            }
 
             val code = try {
                 connection.responseCode
@@ -183,35 +183,12 @@ class OpdsClient(
     private fun isHttpUrl(url: String): Boolean =
         url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
 
-    /**
-     * Самоподписанный сертификат: доверяем ему только для origin этого каталога.
-     * Проверка имени хоста тоже отключается — у самоподписанных сертификатов
-     * часто не совпадает CN/SAN.
-     */
-    private fun applySelfSignedCertificate(connection: HttpURLConnection, catalog: OpdsCatalog, url: String) {
-        if (!catalog.allowSelfSignedCertificate) return
-        if (originOf(catalog.url) != originOf(url)) return
-        val https = connection as? HttpsURLConnection ?: return
-        https.sslSocketFactory = trustAllContext.socketFactory
-        https.hostnameVerifier = HostnameVerifier { _, _ -> true }
-    }
-
     companion object {
         private const val USER_AGENT = "MurReader/0.1 (Android)"
         private const val ACCEPT_FEED =
             "application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.5"
         private const val MAX_REDIRECTS = 5
         private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
-
-        /** Контекст, доверяющий любому сертификату: используется только при явном согласии пользователя. */
-        private val trustAllContext: SSLContext by lazy {
-            val trustAll = object : X509TrustManager {
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-            }
-            SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAll), SecureRandom()) }
-        }
 
         /**
          * Имя скачанного файла: из Content-Disposition, иначе предложенное.

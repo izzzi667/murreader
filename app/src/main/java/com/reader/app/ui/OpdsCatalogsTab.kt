@@ -3,6 +3,7 @@ package com.reader.app.ui
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +18,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
+import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.OpdsCatalog
 import com.reader.app.data.OpdsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -192,6 +193,7 @@ fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
 }
 
 /** Небольшой мостик, чтобы не тянуть lifecycle-импорт в каждый файл настроек. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CatalogEditorDialog(
     initial: OpdsCatalog?,
@@ -202,7 +204,12 @@ internal fun CatalogEditorDialog(
     var url by remember(initial) { mutableStateOf(initial?.url ?: "https://") }
     var username by remember(initial) { mutableStateOf(initial?.username.orEmpty()) }
     var password by remember(initial) { mutableStateOf(initial?.password.orEmpty()) }
-    var selfSigned by remember(initial) { mutableStateOf(initial?.allowSelfSignedCertificate ?: false) }
+    var trustMode by remember(initial) {
+        mutableStateOf(initial?.certificateTrust ?: CertificateTrustMode.System)
+    }
+    var customCertificate by remember(initial) {
+        mutableStateOf(initial?.customCertificate.orEmpty())
+    }
     var passwordVisible by remember { mutableStateOf(false) }
     val trimmedUrl = url.trim()
     val lowerUrl = trimmedUrl.lowercase()
@@ -270,17 +277,12 @@ internal fun CatalogEditorDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.opds_self_signed))
-                        Text(
-                            stringResource(R.string.opds_self_signed_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = selfSigned, onCheckedChange = { selfSigned = it })
-                }
+                CertificateTrustFields(
+                    mode = trustMode,
+                    customCertificate = customCertificate,
+                    onModeChange = { trustMode = it },
+                    onCustomChange = { customCertificate = it },
+                )
             }
         },
         confirmButton = {
@@ -293,7 +295,8 @@ internal fun CatalogEditorDialog(
                             url = url,
                             username = username,
                             password = password,
-                            allowSelfSignedCertificate = selfSigned,
+                            certificateTrust = trustMode,
+                            customCertificate = customCertificate.trim(),
                         ),
                     )
                 },

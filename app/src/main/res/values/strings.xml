@@ -78,7 +78,7 @@
     <string name="delete_quote_confirm">Удалить цитату?</string>
     <string name="delete_bookmark_confirm">Удалить закладку?</string>
     <string name="backup">Резервная копия</string>
-    <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги и их файлы не копируются.</string>
+    <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги, файлы, API-ключи, пароли и данные OPDS/KOSync не копируются.</string>
     <string name="backup_export">Сохранить копию</string>
     <string name="backup_import">Восстановить</string>
     <string name="backup_import_confirm">Восстановить данные из копии? Совпадающие записи будут заменены.</string>
@@ -272,6 +272,14 @@
     <string name="tts_api_key">API-ключ (необязательно)</string>
     <string name="tts_api_key_placeholder">YOUR_API_KEY</string>
     <string name="tts_api_key_hint">Если сервер требует авторизацию, ключ отправляется в заголовке Authorization: Bearer YOUR_API_KEY.</string>
+    <string name="tls_mode_title">Проверка TLS-сертификата</string>
+    <string name="tls_mode_system">Системные CA</string>
+    <string name="tls_mode_custom">Свой сертификат</string>
+    <string name="tls_mode_insecure">Без проверки</string>
+    <string name="tls_mode_system_hint">Стандартная проверка сертификата системными центрами сертификации Android.</string>
+    <string name="tls_mode_custom_hint">Вставьте SHA-256 отпечаток сервера (64 hex-символа) или PEM-сертификат своего CA.</string>
+    <string name="tls_custom_label">Отпечаток SHA-256 или PEM CA</string>
+    <string name="tls_insecure_warning">Внимание: проверка сертификата отключена. Соединение уязвимо для перехвата — используйте только для доверенного сервера.</string>
     <string name="tts_allow_self_signed">Самоподписанный сертификат</string>
     <string name="tts_allow_self_signed_hint">Принимать самоподписанный HTTPS-сертификат этого сервера (только для Silero API).</string>
     <string name="tts_server_check">Проверить сервер</string>
@@ -292,7 +300,8 @@
     <string name="tts_error_no_text">В книге нет текста для озвучки</string>
     <string name="tts_error_config">Укажите адрес сервера Silero в настройках</string>
     <string name="tts_error_auth">Сервер Silero отклонил ключ API</string>
-    <string name="tts_error_certificate">Сертификат сервера Silero не принят. Включите «Самоподписанный сертификат» в настройках.</string>
+    <string name="tts_error_certificate">Сертификат сервера Silero не принят. Проверьте режим проверки сертификата в настройках.</string>
+    <string name="tts_error_tls_config">Проверьте настройки сертификата сервера Silero.</string>
     <string name="tts_error_network">Нет связи с сервером Silero</string>
     <string name="tts_error_server">Сервер Silero ответил ошибкой (HTTP %1$d)</string>
     <string name="tts_error_system">Системный синтезатор речи недоступен</string>

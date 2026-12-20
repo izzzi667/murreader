@@ -107,8 +107,10 @@ data class ReaderSettings(
     val ttsServerUrl: String = "http://192.168.10.36:8010",
     /** API-ключ Silero-сервера (заголовок Authorization: Bearer). */
     val ttsApiKey: String = "",
-    /** Принимать самоподписанный сертификат сервера Silero. */
-    val ttsAllowSelfSigned: Boolean = false,
+    /** Режим проверки TLS-сертификата сервера Silero. */
+    val ttsCertificateTrust: CertificateTrustMode = CertificateTrustMode.System,
+    /** SHA-256 отпечаток или PEM своего CA для Silero в режиме Custom. */
+    val ttsCustomCertificate: String = "",
     /** Сервис перевода выделенного фрагмента. */
     val translationEngine: TranslationEngine = TranslationEngine.Google,
     /** Язык, на который переводится выделенный текст. */
@@ -178,7 +180,8 @@ class SettingsStore(private val context: Context) {
             ttsSystemVoice = p[KEY_TTS_SYSTEM_VOICE].orEmpty(),
             ttsServerUrl = p[KEY_TTS_SERVER_URL]?.takeIf { it.isNotBlank() } ?: "http://192.168.10.36:8010",
             ttsApiKey = p[KEY_TTS_API_KEY].orEmpty(),
-            ttsAllowSelfSigned = p[KEY_TTS_ALLOW_SELF_SIGNED] ?: false,
+            ttsCertificateTrust = p[KEY_TTS_CERTIFICATE_TRUST].toEnum(CertificateTrustMode.System),
+            ttsCustomCertificate = p[KEY_TTS_CUSTOM_CERTIFICATE].orEmpty(),
             translationEngine = p[KEY_TRANSLATION_ENGINE].toEnum(TranslationEngine.Google),
             translationTarget = p[KEY_TRANSLATION_TARGET].toEnum(TranslationLanguage.Russian),
             deeplApiKey = p[KEY_DEEPL_API_KEY].orEmpty(),
@@ -363,8 +366,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun updateTtsAllowSelfSigned(enabled: Boolean) {
-        context.readerDataStore.edit { it[KEY_TTS_ALLOW_SELF_SIGNED] = enabled }
+    suspend fun updateTtsCertificateTrust(mode: CertificateTrustMode) {
+        context.readerDataStore.edit { it[KEY_TTS_CERTIFICATE_TRUST] = mode.name }
+    }
+
+    suspend fun updateTtsCustomCertificate(value: String) {
+        context.readerDataStore.edit { it[KEY_TTS_CUSTOM_CERTIFICATE] = value }
     }
 
     suspend fun updateTranslationEngine(engine: TranslationEngine) {
@@ -559,7 +566,8 @@ class SettingsStore(private val context: Context) {
         val KEY_TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
         val KEY_TTS_SERVER_URL = stringPreferencesKey("tts_server_url")
         val KEY_TTS_API_KEY = stringPreferencesKey("tts_api_key")
-        val KEY_TTS_ALLOW_SELF_SIGNED = booleanPreferencesKey("tts_allow_self_signed")
+        val KEY_TTS_CERTIFICATE_TRUST = stringPreferencesKey("tts_certificate_trust")
+        val KEY_TTS_CUSTOM_CERTIFICATE = stringPreferencesKey("tts_custom_certificate")
         val KEY_TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
         val KEY_TRANSLATION_TARGET = stringPreferencesKey("translation_target")
         val KEY_DEEPL_API_KEY = stringPreferencesKey("deepl_api_key")

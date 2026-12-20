@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.reader.app.R
 import com.reader.app.data.BookFormat
+import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SileroTtsClient
@@ -16,6 +17,7 @@ import com.reader.app.data.SileroTtsException
 import com.reader.app.data.SPEECH_TEXT_VERSION
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNavigator
+import com.reader.app.data.TlsConfigurationException
 import com.reader.app.data.TtsNoteMode
 import com.reader.app.data.TtsSegment
 import com.reader.app.data.applySpeechDictionary
@@ -108,7 +110,8 @@ class TtsController(private val context: Context) {
         val speed: Float,
         val pronunciation: String = "",
         val apiKey: String = "",
-        val allowSelfSigned: Boolean = false,
+        val certificateTrust: CertificateTrustMode = CertificateTrustMode.System,
+        val customCertificate: String = "",
     )
 
     private fun sileroConfig(source: ReaderSettings = settings) = SileroConfig(
@@ -117,7 +120,8 @@ class TtsController(private val context: Context) {
         speed = source.ttsSpeed.coerceIn(0.5f, 2f),
         pronunciation = source.ttsPronunciation,
         apiKey = source.ttsApiKey,
-        allowSelfSigned = source.ttsAllowSelfSigned,
+        certificateTrust = source.ttsCertificateTrust,
+        customCertificate = source.ttsCustomCertificate,
     )
 
     // ---------- Системный TTS ----------
@@ -385,7 +389,8 @@ class TtsController(private val context: Context) {
             old.ttsSpeed != newSettings.ttsSpeed ||
             old.ttsPronunciation != newSettings.ttsPronunciation ||
             old.ttsApiKey != newSettings.ttsApiKey ||
-            old.ttsAllowSelfSigned != newSettings.ttsAllowSelfSigned
+            old.ttsCertificateTrust != newSettings.ttsCertificateTrust ||
+            old.ttsCustomCertificate != newSettings.ttsCustomCertificate
         val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
             old.ttsSpeed != newSettings.ttsSpeed ||
             old.ttsPitch != newSettings.ttsPitch ||
@@ -698,7 +703,8 @@ class TtsController(private val context: Context) {
             voice = config.voice,
             speed = config.speed,
             apiKey = config.apiKey,
-            allowSelfSigned = config.allowSelfSigned,
+            trustMode = config.certificateTrust,
+            customCertificate = config.customCertificate,
         )
         cacheDir.mkdirs()
         val temp = File(cacheDir, "${file.name}.tmp")
@@ -738,7 +744,12 @@ class TtsController(private val context: Context) {
         if (!config.server.startsWith("http://") && !config.server.startsWith("https://")) return
         voicesJob = scope.launch {
             val voices = runCatching {
-                client.voices(config.server, config.apiKey, config.allowSelfSigned)
+                client.voices(
+                    config.server,
+                    config.apiKey,
+                    config.certificateTrust,
+                    config.customCertificate,
+                )
             }.getOrNull().orEmpty()
             if (voices.isNotEmpty() && _state.value.active && settings.ttsEngine == TtsEngine.Silero) {
                 val current = settings.ttsSileroVoice
@@ -769,6 +780,7 @@ class TtsController(private val context: Context) {
         error is SileroTtsException ->
             context.getString(R.string.tts_error_server, error.code)
 
+        error is TlsConfigurationException -> context.getString(R.string.tts_error_tls_config)
         error is SSLException -> context.getString(R.string.tts_error_certificate)
         error is IOException || error is java.net.SocketTimeoutException ->
             context.getString(R.string.tts_error_network)
