@@ -3,7 +3,7 @@ package com.reader.app.data
 import java.util.Locale
 
 /** Версия подготовки текста для Silero API: меняет ключ кэша синтеза. */
-const val SPEECH_TEXT_VERSION = 4
+const val SPEECH_TEXT_VERSION = 5
 
 /**
  * Готовит текст к синтезу через Silero API:
@@ -15,9 +15,35 @@ const val SPEECH_TEXT_VERSION = 4
  * Сервер Silero пропускает латиницу и цифры, если они не превращены в слова,
  * поэтому такая подготовка заметно улучшает произношение.
  */
-fun prepareSpeechText(text: String, pronunciation: String = ""): String {
+fun prepareSpeechText(text: String, pronunciation: String = ""): String =
+    prepareSpeechTextInternal(
+        text = text,
+        pronunciation = pronunciation,
+        transliterateForeign = true,
+        stripStress = false,
+    )
+
+/**
+ * Подготовка текста для системного Android TTS: те же числительные, даты,
+ * сокращения и символы, но без транслитерации латиницы и без разметки ударений
+ * Silero (системный движок читает кириллицу и латиницу сам).
+ */
+fun prepareSystemSpeechText(text: String, pronunciation: String = ""): String =
+    prepareSpeechTextInternal(
+        text = text,
+        pronunciation = pronunciation,
+        transliterateForeign = false,
+        stripStress = true,
+    )
+
+private fun prepareSpeechTextInternal(
+    text: String,
+    pronunciation: String,
+    transliterateForeign: Boolean,
+    stripStress: Boolean,
+): String {
     if (text.isBlank()) return ""
-    var value = text
+    var value = normalizeSpeechSpaces(text)
     value = applySpeechDictionary(value, pronunciation)
     value = normalizeStressMarks(value)
     value = replaceAbbreviations(value)
@@ -28,11 +54,17 @@ fun prepareSpeechText(text: String, pronunciation: String = ""): String {
     value = convertYearsAndCenturies(value)
     value = convertPercents(value)
     value = convertDecimals(value)
+    value = expandArabicOrdinals(value)
     value = convertIntegers(value)
-    value = translateForeignScripts(value)
+    if (transliterateForeign) value = translateForeignScripts(value)
     value = cleanupSpeechText(value)
+    if (stripStress) value = stripSpeechStressMarks(value)
     return value.trim()
 }
+
+/** Приводит неразрывные и узкие пробелы к обычным до разбора чисел и сокращений. */
+private fun normalizeSpeechSpaces(text: String): String =
+    text.replace('\u00A0', ' ').replace('\u2007', ' ').replace('\u202F', ' ')
 
 // ---------- Пользовательский словарь ----------
 
@@ -320,26 +352,267 @@ private fun scaleWords(group: Long, scale: Long, one: String, few: String, many:
     return if (words.isEmpty()) noun else "$words $noun"
 }
 
-private fun cardinalWords(n: Long, gender: GramGender = GramGender.Masculine): String {
-    if (n == 0L) return "ноль"
+private fun cardinalWords(n: Long, gender: GramGender = GramGender.Masculine): String =
+    cardinalWordsCase(n, gender, GramCase.Nom, animate = false)
+
+// Полные склонения количественных числительных по падежам.
+// Порядок в списках совпадает с порядком объявления GramCase: Nom, Gen, Dat, Acc, Ins, Prep.
+private fun caseForms(
+    nom: String,
+    gen: String,
+    dat: String,
+    ins: String,
+    prep: String,
+    acc: String = nom,
+): List<String> = listOf(nom, gen, dat, acc, ins, prep)
+
+private fun formForCase(forms: List<String>, case: GramCase): String = forms[case.ordinal]
+
+private val CARDINAL_HUNDREDS_CASE: List<List<String>> = listOf(
+    emptyList(),
+    caseForms("сто", "ста", "ста", "ста", "ста"),
+    caseForms("двести", "двухсот", "двумстам", "двумястами", "двухстах"),
+    caseForms("триста", "трёхсот", "трёмстам", "тремястами", "трёхстах"),
+    caseForms("четыреста", "четырёхсот", "четырёмстам", "четырьмястами", "четырёхстах"),
+    caseForms("пятьсот", "пятисот", "пятистам", "пятьюстами", "пятистах"),
+    caseForms("шестьсот", "шестисот", "шестистам", "шестьюстами", "шестистах"),
+    caseForms("семьсот", "семисот", "семистам", "семьюстами", "семистах"),
+    caseForms("восемьсот", "восьмисот", "восьмистам", "восемьюстами", "восьмистах"),
+    caseForms("девятьсот", "девятисот", "девятистам", "девятьюстами", "девятистах"),
+)
+
+private val CARDINAL_TENS_CASE: Map<Int, List<String>> = mapOf(
+    2 to caseForms("двадцать", "двадцати", "двадцати", "двадцатью", "двадцати"),
+    3 to caseForms("тридцать", "тридцати", "тридцати", "тридцатью", "тридцати"),
+    4 to caseForms("сорок", "сорока", "сорока", "сорока", "сорока"),
+    5 to caseForms("пятьдесят", "пятидесяти", "пятидесяти", "пятьюдесятью", "пятидесяти"),
+    6 to caseForms("шестьдесят", "шестидесяти", "шестидесяти", "шестьюдесятью", "шестидесяти"),
+    7 to caseForms("семьдесят", "семидесяти", "семидесяти", "семьюдесятью", "семидесяти"),
+    8 to caseForms("восемьдесят", "восьмидесяти", "восьмидесяти", "восемьюдесятью", "восьмидесяти"),
+    9 to caseForms("девяносто", "девяноста", "девяноста", "девяноста", "девяноста"),
+)
+
+private val CARDINAL_UNIT_CASE: Map<Int, List<String>> = mapOf(
+    5 to caseForms("пять", "пяти", "пяти", "пятью", "пяти"),
+    6 to caseForms("шесть", "шести", "шести", "шестью", "шести"),
+    7 to caseForms("семь", "семи", "семи", "семью", "семи"),
+    8 to caseForms("восемь", "восьми", "восьми", "восемью", "восьми"),
+    9 to caseForms("девять", "девяти", "девяти", "девятью", "девяти"),
+)
+
+private fun teenCaseWord(value: Int, case: GramCase): String {
+    val nom = CARDINAL_TEENS[value - 10]
+    return when (case) {
+        GramCase.Nom, GramCase.Acc -> nom
+        GramCase.Gen, GramCase.Dat, GramCase.Prep -> nom.dropLast(1) + "и"
+        GramCase.Ins -> nom.dropLast(1) + "ью"
+    }
+}
+
+private fun cardinalUnitCase(
+    digit: Int,
+    gender: GramGender,
+    case: GramCase,
+    animate: Boolean,
+): String {
+    if (digit == 1) {
+        return when (gender) {
+            GramGender.Masculine -> when (case) {
+                GramCase.Nom -> "один"
+                GramCase.Gen -> "одного"
+                GramCase.Dat -> "одному"
+                GramCase.Acc -> if (animate) "одного" else "один"
+                GramCase.Ins -> "одним"
+                GramCase.Prep -> "одном"
+            }
+            GramGender.Feminine -> when (case) {
+                GramCase.Nom -> "одна"
+                GramCase.Gen, GramCase.Dat, GramCase.Ins, GramCase.Prep -> "одной"
+                GramCase.Acc -> "одну"
+            }
+            GramGender.Neuter -> when (case) {
+                GramCase.Nom -> "одно"
+                GramCase.Gen -> "одного"
+                GramCase.Dat -> "одному"
+                GramCase.Acc -> if (animate) "одного" else "одно"
+                GramCase.Ins -> "одним"
+                GramCase.Prep -> "одном"
+            }
+            GramGender.Plural -> when (case) {
+                GramCase.Nom -> "одни"
+                GramCase.Gen -> "одних"
+                GramCase.Dat -> "одним"
+                GramCase.Acc -> if (animate) "одних" else "одни"
+                GramCase.Ins -> "одними"
+                GramCase.Prep -> "одних"
+            }
+        }
+    }
+    if (digit == 2) {
+        val feminine = gender == GramGender.Feminine
+        return when (case) {
+            GramCase.Nom -> if (feminine) "две" else "два"
+            GramCase.Gen -> "двух"
+            GramCase.Dat -> "двум"
+            GramCase.Acc -> when {
+                animate -> "двух"
+                feminine -> "две"
+                else -> "два"
+            }
+            GramCase.Ins -> "двумя"
+            GramCase.Prep -> "двух"
+        }
+    }
+    if (digit == 3) {
+        return when (case) {
+            GramCase.Nom -> "три"
+            GramCase.Gen -> "трёх"
+            GramCase.Dat -> "трём"
+            GramCase.Acc -> if (animate) "трёх" else "три"
+            GramCase.Ins -> "тремя"
+            GramCase.Prep -> "трёх"
+        }
+    }
+    if (digit == 4) {
+        return when (case) {
+            GramCase.Nom -> "четыре"
+            GramCase.Gen -> "четырёх"
+            GramCase.Dat -> "четырём"
+            GramCase.Acc -> if (animate) "четырёх" else "четыре"
+            GramCase.Ins -> "четырьмя"
+            GramCase.Prep -> "четырёх"
+        }
+    }
+    return formForCase(CARDINAL_UNIT_CASE.getValue(digit), case)
+}
+
+private fun cardinalUnder1000Case(
+    n: Int,
+    gender: GramGender,
+    case: GramCase,
+    animate: Boolean,
+): String {
+    if (n == 0) return ""
+    val parts = mutableListOf<String>()
+    val hundreds = n / 100
+    if (hundreds > 0) {
+        parts += formForCase(CARDINAL_HUNDREDS_CASE[hundreds], case)
+    }
+    val rest = n % 100
+    when {
+        rest == 0 -> Unit
+        rest < 10 -> parts += cardinalUnitCase(rest, gender, case, animate)
+        rest < 20 -> parts += teenCaseWord(rest, case)
+        else -> {
+            val tens = rest / 10
+            val units = rest % 10
+            parts += formForCase(CARDINAL_TENS_CASE.getValue(tens), case)
+            if (units > 0) {
+                parts += cardinalUnitCase(units, gender, case, animate)
+            }
+        }
+    }
+    return parts.joinToString(" ")
+}
+
+private data class ScaleForms(
+    val one: String,
+    val few: String,
+    val many: String,
+    val singular: List<String>,
+    val plural: List<String>,
+    val feminine: Boolean,
+)
+
+private val SCALE_FORMS: Map<Long, ScaleForms> = mapOf(
+    1_000L to ScaleForms(
+        one = "тысяча",
+        few = "тысячи",
+        many = "тысяч",
+        singular = listOf("тысяча", "тысячи", "тысяче", "тысячу", "тысячей", "тысяче"),
+        plural = listOf("тысячи", "тысяч", "тысячам", "тысячи", "тысячами", "тысячах"),
+        feminine = true,
+    ),
+    1_000_000L to ScaleForms(
+        one = "миллион",
+        few = "миллиона",
+        many = "миллионов",
+        singular = listOf("миллион", "миллиона", "миллиону", "миллион", "миллионом", "миллионе"),
+        plural = listOf("миллионы", "миллионов", "миллионам", "миллионы", "миллионами", "миллионах"),
+        feminine = false,
+    ),
+    1_000_000_000L to ScaleForms(
+        one = "миллиард",
+        few = "миллиарда",
+        many = "миллиардов",
+        singular = listOf("миллиард", "миллиарда", "миллиарду", "миллиард", "миллиардом", "миллиарде"),
+        plural = listOf("миллиарды", "миллиардов", "миллиардам", "миллиарды", "миллиардами", "миллиардах"),
+        feminine = false,
+    ),
+)
+
+private fun scaledGroupWords(group: Long, scale: Long, case: GramCase): String {
+    val info = SCALE_FORMS.getValue(scale)
+    val groupGender = if (info.feminine) GramGender.Feminine else GramGender.Masculine
+    val omitOne = info.feminine && group == 1L
+    val groupWords = if (omitOne) {
+        ""
+    } else {
+        cardinalUnder1000Case(group.toInt(), groupGender, case, animate = false)
+    }
+    val noun = if (case == GramCase.Nom || case == GramCase.Acc) {
+        val form = russianPlural(group, info.one, info.few, info.many)
+        when (form) {
+            info.one -> if (info.feminine && case == GramCase.Acc) {
+                info.singular[GramCase.Acc.ordinal]
+            } else {
+                info.singular[GramCase.Nom.ordinal]
+            }
+            info.few -> info.singular[GramCase.Gen.ordinal]
+            else -> info.plural[GramCase.Gen.ordinal]
+        }
+    } else {
+        val singular = russianPlural(group, info.one, info.few, info.many) == info.one
+        if (singular) info.singular[case.ordinal] else info.plural[case.ordinal]
+    }
+    return if (groupWords.isEmpty()) noun else "$groupWords $noun"
+}
+
+private fun cardinalWordsCase(
+    n: Long,
+    gender: GramGender,
+    case: GramCase,
+    animate: Boolean,
+): String {
+    if (n == 0L) {
+        return when (case) {
+            GramCase.Nom, GramCase.Acc -> "ноль"
+            GramCase.Gen -> "нуля"
+            GramCase.Dat -> "нулю"
+            GramCase.Ins -> "нулём"
+            GramCase.Prep -> "нуле"
+        }
+    }
     val parts = mutableListOf<String>()
     var rest = n
     val billions = rest / 1_000_000_000L
     if (billions > 0) {
-        parts += scaleWords(billions, 1_000_000_000L, "миллиард", "миллиарда", "миллиардов")
+        parts += scaledGroupWords(billions, 1_000_000_000L, case)
         rest %= 1_000_000_000L
     }
     val millions = rest / 1_000_000L
     if (millions > 0) {
-        parts += scaleWords(millions, 1_000_000L, "миллион", "миллиона", "миллионов")
+        parts += scaledGroupWords(millions, 1_000_000L, case)
         rest %= 1_000_000L
     }
     val thousands = rest / 1_000L
     if (thousands > 0) {
-        parts += scaleWords(thousands, 1_000L, "тысяча", "тысячи", "тысяч")
+        parts += scaledGroupWords(thousands, 1_000L, case)
         rest %= 1_000L
     }
-    if (rest > 0) parts += cardinalUnder1000(rest.toInt(), gender)
+    if (rest > 0) {
+        parts += cardinalUnder1000Case(rest.toInt(), gender, case, animate)
+    }
     return parts.joinToString(" ")
 }
 
@@ -459,10 +732,88 @@ private val MASCULINE_EXCEPTIONS = setOf(
     "писатель", "читатель", "портфель", "корабль", "руль", "июнь", "июль",
 )
 
-private fun guessNumberGender(nextWordRaw: String, lastDigit: Int): GramGender {
-    val word = nextWordRaw.trimStart { !it.isLetter() }.lowercase(Locale.ROOT)
-    if (word.isEmpty()) return GramGender.Masculine
+private fun isMasculineException(word: String): Boolean =
+    word in MASCULINE_EXCEPTIONS ||
+        (word.isNotEmpty() && MASCULINE_EXCEPTIONS.any {
+            it.length == word.length && it.dropLast(1) == word.dropLast(1)
+        })
+
+private fun keywordNounGender(word: String): GramGender? {
+    val forms = KEYWORD_FORMS[word.lowercase(Locale.ROOT)] ?: return null
+    return forms.firstOrNull { it.gender != GramGender.Plural }?.gender
+}
+
+private fun guessNumberGender(
+    nextWords: List<String>,
+    lastDigit: Int,
+    case: GramCase,
+): GramGender {
+    if (lastDigit != 1 && lastDigit != 2) return GramGender.Masculine
+    val first = nextWords.firstOrNull().orEmpty()
+    val last = nextWords.lastOrNull().orEmpty()
+    if (first.isEmpty()) return GramGender.Masculine
+    if (lastDigit == 1) {
+        keywordNounGender(last)?.let { return it }
+        keywordNounGender(first)?.let { return it }
+    }
+
+    if (case == GramCase.Gen || case == GramCase.Dat || case == GramCase.Ins || case == GramCase.Prep) {
+        if (lastDigit != 1) return GramGender.Masculine
+        // В косвенных падежах у «один» различаются только женский и не-женский род.
+        val candidates = if (nextWords.size > 1) listOf(first, last) else listOf(first)
+        for (word in candidates) {
+            when (case) {
+                GramCase.Gen -> when {
+                    word.endsWith("ой") || word.endsWith("ей") -> return GramGender.Feminine
+                    word.endsWith("ы") || word.endsWith("и") -> return GramGender.Feminine
+                    word.endsWith("а") || word.endsWith("я") -> return GramGender.Masculine
+                }
+                GramCase.Dat -> when {
+                    word.endsWith("ой") || word.endsWith("ей") -> return GramGender.Feminine
+                    word.endsWith("е") || word.endsWith("и") -> return GramGender.Feminine
+                    word.endsWith("у") || word.endsWith("ю") -> return GramGender.Masculine
+                }
+                GramCase.Ins -> when {
+                    word.endsWith("ой") || word.endsWith("ей") || word.endsWith("ою") ||
+                        word.endsWith("ею") || word.endsWith("ёй") || word.endsWith("ью") ->
+                        return GramGender.Feminine
+                    word.endsWith("ом") || word.endsWith("ем") || word.endsWith("ём") ||
+                        word.endsWith("ым") || word.endsWith("им") -> return GramGender.Masculine
+                }
+                GramCase.Prep -> when {
+                    word.endsWith("ой") || word.endsWith("ей") -> return GramGender.Feminine
+                    word.endsWith("ом") || word.endsWith("ем") || word.endsWith("ём") ->
+                        return GramGender.Masculine
+                    // «одной книге» / «одном доме»: у существительного формы на -е совпадают.
+                    word.endsWith("и") && !word.endsWith("ии") -> return GramGender.Feminine
+                }
+                else -> Unit
+            }
+        }
+        return GramGender.Masculine
+    }
+
+    if (case == GramCase.Acc) {
+        val word = last
+        return when {
+            word.endsWith("ую") || word.endsWith("юю") || word.endsWith("у") || word.endsWith("ю") ->
+                GramGender.Feminine
+            word.endsWith("ого") || word.endsWith("его") ||
+                word.endsWith("ый") || word.endsWith("ий") || word.endsWith("ой") ->
+                GramGender.Masculine
+            word.endsWith("ое") || word.endsWith("ее") || word.endsWith("о") ||
+                word.endsWith("е") || word.endsWith("ё") || word.endsWith("мя") ->
+                GramGender.Neuter
+            word.endsWith("а") || word.endsWith("я") -> GramGender.Masculine
+            else -> GramGender.Masculine
+        }
+    }
+
+    // Именительный (и совпадающий с ним винительный) падеж.
     if (lastDigit == 2) {
+        val word = last
+        if (isMasculineException(word)) return GramGender.Masculine
+        if (word.endsWith("мени")) return GramGender.Neuter
         return when {
             word.endsWith("ые") || word.endsWith("ие") -> GramGender.Feminine
             word.endsWith("ых") || word.endsWith("их") -> GramGender.Masculine
@@ -470,20 +821,25 @@ private fun guessNumberGender(nextWordRaw: String, lastDigit: Int): GramGender {
             else -> GramGender.Masculine
         }
     }
-    if (lastDigit != 1) return GramGender.Masculine
-    if (word in MASCULINE_EXCEPTIONS) return GramGender.Masculine
+
+    val word = last
+    if (isMasculineException(word)) return GramGender.Masculine
     return when {
-        word.endsWith("ая") || word.endsWith("яя") -> GramGender.Feminine
+        word.endsWith("мя") -> GramGender.Neuter
+        word.endsWith("ая") || word.endsWith("яя") || word.endsWith("ую") || word.endsWith("юю") ->
+            GramGender.Feminine
         word.endsWith("ое") || word.endsWith("ее") -> GramGender.Neuter
         word.endsWith("ый") || word.endsWith("ий") || word.endsWith("ой") -> GramGender.Masculine
+        word.endsWith("ого") || word.endsWith("его") ||
+            word.endsWith("ому") || word.endsWith("ему") -> GramGender.Masculine
         word.endsWith("ость") || word.endsWith("есть") || word.endsWith("знь") ||
             word.endsWith("чь") || word.endsWith("шь") || word.endsWith("жь") ||
             word.endsWith("щь") -> GramGender.Feminine
         word.endsWith("тель") || word.endsWith("арь") || word.endsWith("ень") ||
             word.endsWith("онь") || word.endsWith("ырь") || word.endsWith("й") ->
             GramGender.Masculine
-
         word.endsWith("ь") -> GramGender.Feminine
+        word.endsWith("ы") || word.endsWith("и") -> GramGender.Plural
         word.endsWith("а") || word.endsWith("я") -> GramGender.Feminine
         word.endsWith("о") || word.endsWith("е") || word.endsWith("ё") -> GramGender.Neuter
         else -> GramGender.Masculine
@@ -503,7 +859,28 @@ private fun convertDates(input: String): String =
     ).replace(input) { match ->
         val day = match.groupValues[1].toIntOrNull() ?: return@replace match.value
         val month = match.groupValues[2]
-        val dayText = ordinalWords(day, GramGender.Masculine, GramCase.Gen)
+        val prev = previousWordBefore(input, match.range.first)
+        val dayGender: GramGender
+        val dayCase: GramCase
+        when {
+            prev == "к" || prev == "ко" -> {
+                dayGender = GramGender.Masculine
+                dayCase = GramCase.Dat
+            }
+            prev in PREPOSITIONAL_GOVERNORS -> {
+                dayGender = GramGender.Masculine
+                dayCase = GramCase.Prep
+            }
+            prev == "на" || prev == "в" || prev == "во" -> {
+                dayGender = GramGender.Neuter
+                dayCase = GramCase.Acc
+            }
+            else -> {
+                dayGender = GramGender.Masculine
+                dayCase = GramCase.Gen
+            }
+        }
+        val dayText = ordinalWords(day, dayGender, dayCase)
         val year = match.groupValues[3]
         if (year.isNotEmpty()) {
             val yearValue = year.toIntOrNull() ?: return@replace match.value
@@ -538,56 +915,379 @@ private fun convertYearsAndCenturies(input: String): String {
     return text
 }
 
+private data class KeywordForm(val gender: GramGender, val case: GramCase)
+
+private val KEYWORD_FORMS: Map<String, List<KeywordForm>> by lazy { buildKeywordForms() }
+
+private fun buildKeywordForms(): Map<String, List<KeywordForm>> {
+    val out = linkedMapOf<String, MutableList<KeywordForm>>()
+
+    fun add(form: String, gender: GramGender, case: GramCase) {
+        val key = form.lowercase(Locale.ROOT)
+        val list = out.getOrPut(key) { mutableListOf() }
+        val item = KeywordForm(gender, case)
+        if (item !in list) list += item
+    }
+
+    fun plural(form: String, case: GramCase) = add(form, GramGender.Plural, case)
+
+    fun addMasculineHard(base: String, pluralNom: String) {
+        add(base, GramGender.Masculine, GramCase.Nom)
+        add(base, GramGender.Masculine, GramCase.Acc)
+        add(base + "а", GramGender.Masculine, GramCase.Gen)
+        add(base + "у", GramGender.Masculine, GramCase.Dat)
+        add(base + "ом", GramGender.Masculine, GramCase.Ins)
+        add(base + "е", GramGender.Masculine, GramCase.Prep)
+        plural(pluralNom, GramCase.Nom)
+        plural(pluralNom, GramCase.Acc)
+        plural(base + "ов", GramCase.Gen)
+        plural(base + "ам", GramCase.Dat)
+        plural(base + "ами", GramCase.Ins)
+        plural(base + "ах", GramCase.Prep)
+    }
+
+    fun addFeminineA(
+        nom: String,
+        genSg: String,
+        datPrepSg: String,
+        accSg: String,
+        insSg: String,
+        genPl: String,
+        datPl: String,
+        insPl: String,
+        prepPl: String,
+    ) {
+        add(nom, GramGender.Feminine, GramCase.Nom)
+        add(genSg, GramGender.Feminine, GramCase.Gen)
+        add(datPrepSg, GramGender.Feminine, GramCase.Dat)
+        add(accSg, GramGender.Feminine, GramCase.Acc)
+        add(insSg, GramGender.Feminine, GramCase.Ins)
+        add(datPrepSg, GramGender.Feminine, GramCase.Prep)
+        plural(genSg, GramCase.Nom)
+        plural(genSg, GramCase.Acc)
+        plural(genPl, GramCase.Gen)
+        plural(datPl, GramCase.Dat)
+        plural(insPl, GramCase.Ins)
+        plural(prepPl, GramCase.Prep)
+    }
+
+    // Год: «1869 года» — по умолчанию родительный, «в году» — предложный, «к году» — дательный.
+    add("год", GramGender.Masculine, GramCase.Nom)
+    add("год", GramGender.Masculine, GramCase.Acc)
+    add("года", GramGender.Masculine, GramCase.Gen)
+    add("годы", GramGender.Plural, GramCase.Nom)
+    add("годы", GramGender.Plural, GramCase.Acc)
+    add("году", GramGender.Masculine, GramCase.Prep)
+    add("году", GramGender.Masculine, GramCase.Dat)
+    add("годом", GramGender.Masculine, GramCase.Ins)
+    add("годе", GramGender.Masculine, GramCase.Prep)
+    add("года", GramGender.Plural, GramCase.Nom)
+    add("года", GramGender.Plural, GramCase.Acc)
+    add("годов", GramGender.Plural, GramCase.Gen)
+    add("годам", GramGender.Plural, GramCase.Dat)
+    add("годами", GramGender.Plural, GramCase.Ins)
+    add("годах", GramGender.Plural, GramCase.Prep)
+
+    // Век.
+    addMasculineHard("век", "века")
+    add("веку", GramGender.Masculine, GramCase.Prep)
+    add("веки", GramGender.Plural, GramCase.Nom)
+    add("веки", GramGender.Plural, GramCase.Acc)
+
+    // Том (в том числе разговорное «тома» во множественном числе).
+    addMasculineHard("том", "томы")
+    add("тома", GramGender.Plural, GramCase.Nom)
+    add("тома", GramGender.Plural, GramCase.Acc)
+
+    addMasculineHard("отдел", "отделы")
+    addMasculineHard("раздел", "разделы")
+
+    addFeminineA(
+        "глава", "главы", "главе", "главу", "главой",
+        "глав", "главам", "главами", "главах",
+    )
+    addFeminineA(
+        "книга", "книги", "книге", "книгу", "книгой",
+        "книг", "книгам", "книгами", "книгах",
+    )
+    addFeminineA(
+        "сцена", "сцены", "сцене", "сцену", "сценой",
+        "сцен", "сценам", "сценами", "сценах",
+    )
+    addFeminineA(
+        "часть", "части", "части", "часть", "частью",
+        "частей", "частям", "частями", "частях",
+    )
+    addFeminineA(
+        "песнь", "песни", "песни", "песнь", "песнью",
+        "песен", "песням", "песнями", "песнях",
+    )
+    add("песней", GramGender.Feminine, GramCase.Ins)
+    plural("песней", GramCase.Gen)
+
+    fun addNeuterIE(base: String) {
+        val stem = base.dropLast(2) // «действ» из «действие»
+        val gen = stem + "ия"
+        val dat = stem + "ию"
+        val ins = stem + "ием"
+        val prep = stem + "ии"
+        val genPl = stem + "ий"
+        val datPl = stem + "иям"
+        val insPl = stem + "иями"
+        val prepPl = stem + "иях"
+        add(base, GramGender.Neuter, GramCase.Nom)
+        add(base, GramGender.Neuter, GramCase.Acc)
+        add(gen, GramGender.Neuter, GramCase.Gen)
+        add(dat, GramGender.Neuter, GramCase.Dat)
+        add(ins, GramGender.Neuter, GramCase.Ins)
+        add(prep, GramGender.Neuter, GramCase.Prep)
+        plural(gen, GramCase.Nom)
+        plural(gen, GramCase.Acc)
+        plural(genPl, GramCase.Gen)
+        plural(datPl, GramCase.Dat)
+        plural(insPl, GramCase.Ins)
+        plural(prepPl, GramCase.Prep)
+    }
+    addNeuterIE("действие")
+    addNeuterIE("столетие")
+    addNeuterIE("тысячелетие")
+
+    return out
+}
+
 private fun grammarForKeyword(
     keyword: String,
     input: String,
     startIndex: Int,
 ): Pair<GramGender, GramCase> {
     val w = keyword.lowercase(Locale.ROOT)
+    val allowed = casesForPreviousWord(previousWordBefore(input, startIndex))
+    val candidates = KEYWORD_FORMS[w]
+    if (!candidates.isNullOrEmpty()) {
+        val filtered = if (allowed == null) {
+            candidates
+        } else {
+            candidates.filter { it.case in allowed }.ifEmpty { candidates }
+        }
+        val chosen = filtered.first()
+        return chosen.gender to chosen.case
+    }
+    // Резерв для нестандартных форм: род по основе и родительный/предложный по умолчанию.
     val gender = when {
         w.startsWith("глав") || w.startsWith("част") || w.startsWith("книг") ||
             w.startsWith("песн") || w.startsWith("сцен") -> GramGender.Feminine
-
-        w.startsWith("действ") -> GramGender.Neuter
+        w.startsWith("действ") || w.startsWith("столет") -> GramGender.Neuter
         else -> GramGender.Masculine
     }
-    val before = input.substring(0, startIndex).trimEnd()
-    val prevWord = before.substringAfterLast(' ').trim('(', '«', '"', '„').lowercase(Locale.ROOT)
-    val nounCase = when (w) {
-        "век", "год", "том", "глава", "часть", "книга", "песнь", "сцена",
-        "действие", "отдел", "раздел", "веки", "годы", "томы", "главы",
-        "части", "книги", "песни", "сцены", "действия", "отделы", "разделы" -> GramCase.Nom
-
-        "века", "года", "тома", "главы", "части", "книги", "песни", "сцены",
-        "действия", "отдела", "раздела" -> GramCase.Gen
-
-        "веке", "годе", "томе", "главе", "книге", "песне", "сцене",
-        "действии", "отделе", "разделе" -> GramCase.Prep
-
-        "году" -> if (prevWord == "к" || prevWord == "ко") GramCase.Dat else GramCase.Prep
-        "веку" -> GramCase.Dat
-        "тому", "главе", "книге", "песне", "сцене", "действию", "отделу",
-        "разделу" -> GramCase.Dat
-
-        "веком", "годом", "томом", "главой", "частью", "книгой", "песней",
-        "сценой", "действием", "отделом", "разделом" -> GramCase.Ins
-
-        "веков", "годов", "томов", "глав", "частей", "книг", "песен", "сцен",
-        "действий", "отделов", "разделов" -> GramCase.Gen
-
-        "веках", "годах", "томах", "главах", "частях", "книгах", "песнях",
-        "сценах", "действиях" -> GramCase.Prep
-
+    val nounCase = when {
+        w.endsWith("ах") || w.endsWith("ях") -> GramCase.Prep
+        w.endsWith("ов") || w.endsWith("ей") || w.endsWith("ы") || w.endsWith("и") -> GramCase.Gen
+        w.endsWith("ам") || w.endsWith("ям") -> GramCase.Dat
+        w.endsWith("ом") || w.endsWith("ем") -> GramCase.Ins
+        w.endsWith("у") || w.endsWith("ю") -> GramCase.Dat
         else -> GramCase.Nom
     }
-    val isPlural = w in setOf(
-        "веки", "годы", "томы", "главы", "части", "книги", "песни", "сцены",
-        "действия", "отделы", "разделы", "веков", "годов", "томов", "глав",
-        "частей", "книг", "песен", "сцен", "действий", "отделов", "разделов",
-        "веках", "годах", "томах", "главах", "частях", "книгах", "песнях",
-        "сценах", "действиях",
-    )
-    return if (isPlural) GramGender.Plural to nounCase else gender to nounCase
+    val plural = w.endsWith("ы") || w.endsWith("и") || w.endsWith("ах") || w.endsWith("ях") ||
+        w.endsWith("ам") || w.endsWith("ям") || w.endsWith("ами") || w.endsWith("ями")
+    return (if (plural) GramGender.Plural else gender) to nounCase
+}
+
+// ---------- Согласование числительных с контекстом ----------
+
+private const val WORD_PATTERN = "[\\p{L}]+(?:-[\\p{L}]+)*"
+
+private val GENITIVE_GOVERNORS = setOf(
+    "у", "от", "ото", "до", "без", "безо", "для", "из", "изо", "около", "после",
+    "вокруг", "кроме", "возле", "против", "ради", "среди", "мимо", "напротив",
+    "вместо", "свыше", "вдоль", "вне", "позади", "впереди", "из-за", "из-под",
+    "порядка", "более", "менее", "больше", "меньше", "старше", "младше",
+    "выше", "ниже", "дороже", "дешевле", "быстрее", "медленнее", "нет",
+)
+
+private val DATIVE_GOVERNORS = setOf(
+    "к", "ко", "благодаря", "согласно", "вопреки", "навстречу", "подобно", "наперекор",
+)
+
+private val INSTRUMENTAL_GOVERNORS = setOf(
+    "над", "надо", "перед", "передо", "между", "меж", "рядом", "вместе", "вслед",
+)
+
+private val PREPOSITIONAL_GOVERNORS = setOf("о", "об", "обо", "при")
+
+private val ACCUSATIVE_GOVERNORS = setOf(
+    "через", "про", "сквозь", "спустя", "включая", "исключая",
+)
+
+private val FUNCTION_WORDS = setOf(
+    "и", "а", "но", "или", "да", "же", "ли", "бы", "не", "ни",
+    "что", "чтобы", "как", "когда", "где", "куда", "откуда", "потому",
+    "это", "этот", "эта", "это", "эти", "тот", "та", "то", "те",
+    "он", "она", "оно", "они", "его", "её", "ее", "их", "ему", "ей", "им",
+    "был", "была", "было", "были", "будет", "будут", "есть", "быть",
+    "в", "во", "на", "с", "со", "к", "ко", "по", "о", "об", "обо", "от", "до",
+    "из", "за", "под", "при", "для", "у", "над", "перед", "между",
+)
+
+private fun casesForPreviousWord(word: String): Set<GramCase>? {
+    if (word.isEmpty()) return null
+    return when {
+        word in GENITIVE_GOVERNORS -> setOf(GramCase.Gen)
+        word in DATIVE_GOVERNORS -> setOf(GramCase.Dat)
+        word in INSTRUMENTAL_GOVERNORS -> setOf(GramCase.Ins)
+        word in PREPOSITIONAL_GOVERNORS -> setOf(GramCase.Prep)
+        word in ACCUSATIVE_GOVERNORS -> setOf(GramCase.Acc)
+        word == "по" -> setOf(GramCase.Dat, GramCase.Acc)
+        word == "с" || word == "со" -> setOf(GramCase.Gen, GramCase.Ins)
+        word == "за" || word == "под" || word == "подо" -> setOf(GramCase.Acc, GramCase.Ins)
+        word == "в" || word == "во" || word == "на" -> setOf(GramCase.Acc, GramCase.Prep)
+        else -> null
+    }
+}
+
+private fun previousWordBefore(input: String, startIndex: Int): String {
+    if (startIndex <= 0) return ""
+    return Regex(WORD_PATTERN)
+        .findAll(input.substring(0, startIndex.coerceAtMost(input.length)))
+        .lastOrNull()
+        ?.value
+        ?.lowercase(Locale.ROOT)
+        ?: ""
+}
+
+private data class NumberContext(
+    val prevWord: String,
+    val nextWords: List<String>,
+)
+
+private fun extractNumberContext(input: String, start: Int, endExclusive: Int): NumberContext {
+    val prev = previousWordBefore(input, start)
+    val words = mutableListOf<String>()
+    var i = endExclusive.coerceAtMost(input.length)
+    while (words.size < 3) {
+        var j = i
+        while (j < input.length && input[j].isWhitespace()) j++
+        if (j == i || j >= input.length) break
+        val wordStart = j
+        while (j < input.length && (input[j].isLetter() || input[j] == '-')) j++
+        if (j == wordStart) break
+        val word = input.substring(wordStart, j).lowercase(Locale.ROOT)
+        if (word in FUNCTION_WORDS) break
+        words += word
+        // После знака препинания или конца предложения контекст обрывается.
+        if (j < input.length && input[j] !in " \t\r\n") break
+        i = j
+    }
+    return NumberContext(prev, words)
+}
+
+private val NOMINATIVE_OM_EM_WORDS = setOf(
+    "дом", "том", "гром", "ром", "ком", "сом", "лом", "водоём", "приём",
+    "объём", "подъём", "заём", "наём", "крем", "шлем", "терем", "гарем",
+)
+
+private val NOMINATIVE_OY_WORDS = setOf(
+    "герой", "покой", "слой", "бой", "рой", "строй", "прибой", "конвой",
+    "забой", "разбой", "гной", "зной", "сбой", "отбой", "водопой",
+    "большой", "другой", "молодой", "плохой", "сухой", "простой",
+    "пустой", "святой", "живой", "чужой", "дорогой",
+)
+
+private val NOMINATIVE_E_WORDS = setOf("море", "поле", "горе", "солнце", "сердце")
+
+private fun followingCaseHint(words: List<String>): GramCase? {
+    for (index in words.indices.reversed()) {
+        val word = words[index]
+        if (word.isEmpty()) continue
+        val isLast = index == words.lastIndex
+        when {
+            word.endsWith("ами") || word.endsWith("ями") ||
+                word.endsWith("ыми") || word.endsWith("ими") -> return GramCase.Ins
+            word.endsWith("ах") || word.endsWith("ях") -> return GramCase.Prep
+            word.endsWith("ам") || word.endsWith("ям") -> return GramCase.Dat
+            word.endsWith("ую") || word.endsWith("юю") -> return GramCase.Acc
+            (word.endsWith("ом") || word.endsWith("ём") || word.endsWith("ем")) &&
+                word !in NOMINATIVE_OM_EM_WORDS -> return GramCase.Ins
+            word.endsWith("ою") || word.endsWith("ею") || word.endsWith("ёй") -> return GramCase.Ins
+            word.endsWith("ой") && isLast && word !in NOMINATIVE_OY_WORDS -> return GramCase.Ins
+            word.endsWith("е") && word !in NOMINATIVE_E_WORDS -> return GramCase.Prep
+        }
+    }
+    return null
+}
+
+private data class NumberAgreement(val case: GramCase, val animate: Boolean)
+
+private fun resolveNumberAgreement(
+    prevWord: String,
+    nextWords: List<String>,
+    number: Long,
+): NumberAgreement {
+    val allowed = casesForPreviousWord(prevWord)
+    val hint = followingCaseHint(nextWords)
+    val nextWord = nextWords.firstOrNull().orEmpty()
+    val case = when {
+        allowed != null && allowed.size == 1 -> allowed.first()
+        prevWord == "по" -> {
+            when {
+                hint == GramCase.Dat -> GramCase.Dat
+                number % 10 == 1L && number % 100 != 11L -> GramCase.Dat
+                else -> GramCase.Acc
+            }
+        }
+        allowed != null -> {
+            val inferred = hint ?: when (prevWord) {
+                "с", "со" -> GramCase.Gen
+                "за", "под", "подо", "в", "во", "на" -> GramCase.Acc
+                else -> null
+            }
+            if (inferred != null && inferred in allowed) inferred else allowed.first()
+        }
+        else -> when {
+            hint == GramCase.Acc -> GramCase.Acc
+            atMostFourUnit(number) in 2..4 &&
+                looksAccusativeAnimateGenPlural(nextWords.lastOrNull().orEmpty()) -> GramCase.Acc
+            nextWord.endsWith("у") || nextWord.endsWith("ю") -> GramCase.Acc
+            else -> GramCase.Nom
+        }
+    }
+    val animate = when {
+        case != GramCase.Acc -> false
+        atMostFourUnit(number) == 0 -> false
+        else -> followingIsAnimateAcc(nextWords, number)
+    }
+    return NumberAgreement(case, animate)
+}
+
+private fun looksAccusativeAnimateGenPlural(word: String): Boolean =
+    word.endsWith("ов") || word.endsWith("ев") || word.endsWith("ей") ||
+        word.endsWith("ий") || word.endsWith("ек") || word.endsWith("ок") ||
+        word.endsWith("ин") || word.endsWith("ёр")
+
+private fun atMostFourUnit(number: Long): Int {
+    val mod100 = (number % 100).toInt()
+    if (mod100 in 11..14) return 0
+    val unit = mod100 % 10
+    return if (unit in 1..4) unit else 0
+}
+
+private fun followingIsAnimateAcc(words: List<String>, number: Long): Boolean {
+    val unit = atMostFourUnit(number)
+    if (unit == 0) return false
+    val last = words.lastOrNull().orEmpty()
+    val first = words.firstOrNull().orEmpty()
+    if (unit == 1 && (first.endsWith("ого") || first.endsWith("его"))) return true
+    if (unit in 2..4 && (first.endsWith("ых") || first.endsWith("их"))) {
+        // У прилагательного форма общая с неодушевлённым; смотрим на существительное в конце.
+        if (last.endsWith("ов") || last.endsWith("ев") || last.endsWith("ей") || last.endsWith("ий")) {
+            return true
+        }
+    }
+    if (unit == 1) {
+        return last.endsWith("а") || last.endsWith("я")
+    }
+    // 2–4: у одушевлённого винительного существительное стоит в родительном множественного.
+    return last.endsWith("ов") || last.endsWith("ев") || last.endsWith("ей") ||
+        last.endsWith("ий") || (last.isNotEmpty() && last.last() !in "аяоеёиыуью")
 }
 
 // ---------- Римские цифры ----------
@@ -633,6 +1333,301 @@ private fun intToRoman(number: Int): String {
     return out.toString()
 }
 
+private data class NameGrammar(val gender: GramGender, val case: GramCase)
+
+private fun normalizeNameKey(word: String): String =
+    word.lowercase(Locale.ROOT).replace('ё', 'е')
+
+private val KNOWN_NAME_FORMS: Map<String, NameGrammar> by lazy { buildKnownNameForms() }
+
+private fun buildKnownNameForms(): Map<String, NameGrammar> {
+    val out = mutableMapOf<String, NameGrammar>()
+
+    fun put(form: String, gender: GramGender, case: GramCase) {
+        val key = normalizeNameKey(form)
+        val normalizedCase = when {
+            gender == GramGender.Masculine && case == GramCase.Acc -> GramCase.Gen
+            gender == GramGender.Feminine &&
+                case in setOf(GramCase.Gen, GramCase.Dat, GramCase.Ins, GramCase.Prep) ->
+                GramCase.Gen
+            else -> case
+        }
+        out[key] = NameGrammar(gender, normalizedCase)
+    }
+
+    fun addMascHard(nom: String, stem: String = nom) {
+        val n = nom.lowercase(Locale.ROOT)
+        val s = stem.lowercase(Locale.ROOT)
+        put(n, GramGender.Masculine, GramCase.Nom)
+        put(s + "а", GramGender.Masculine, GramCase.Gen)
+        put(s + "у", GramGender.Masculine, GramCase.Dat)
+        put(s + "ом", GramGender.Masculine, GramCase.Ins)
+        put(s + "е", GramGender.Masculine, GramCase.Prep)
+    }
+
+    fun addMascY(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Masculine, GramCase.Nom)
+        put(stem + "я", GramGender.Masculine, GramCase.Gen)
+        put(stem + "ю", GramGender.Masculine, GramCase.Dat)
+        put(stem + "ем", GramGender.Masculine, GramCase.Ins)
+        put(
+            if (n.endsWith("ий")) stem + "и" else stem + "е",
+            GramGender.Masculine,
+            GramCase.Prep,
+        )
+    }
+
+    fun addMascSoft(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Masculine, GramCase.Nom)
+        put(stem + "я", GramGender.Masculine, GramCase.Gen)
+        put(stem + "ю", GramGender.Masculine, GramCase.Dat)
+        put(stem + "ем", GramGender.Masculine, GramCase.Ins)
+        put(stem + "е", GramGender.Masculine, GramCase.Prep)
+    }
+
+    fun addMascAHard(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        val gen = stem + if (stem.last() in "гкхжчшщ") "и" else "ы"
+        put(n, GramGender.Masculine, GramCase.Nom)
+        put(gen, GramGender.Masculine, GramCase.Gen)
+        put(stem + "е", GramGender.Masculine, GramCase.Dat)
+        put(stem + "у", GramGender.Masculine, GramCase.Acc)
+        put(stem + "ой", GramGender.Masculine, GramCase.Ins)
+        put(stem + "е", GramGender.Masculine, GramCase.Prep)
+    }
+
+    fun addMascAY(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Masculine, GramCase.Nom)
+        put(stem + "и", GramGender.Masculine, GramCase.Gen)
+        put(stem + "е", GramGender.Masculine, GramCase.Dat)
+        put(stem + "ю", GramGender.Masculine, GramCase.Acc)
+        put(if (stem.endsWith("ь")) stem + "ёй" else stem + "ей", GramGender.Masculine, GramCase.Ins)
+        if (stem.endsWith("ь")) // вариант «Ильей»
+            put(stem + "ей", GramGender.Masculine, GramCase.Ins)
+        put(stem + "е", GramGender.Masculine, GramCase.Prep)
+    }
+
+    fun addFemA(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        val gen = stem + if (stem.last() in "гкхжчшщ") "и" else "ы"
+        put(n, GramGender.Feminine, GramCase.Nom)
+        put(gen, GramGender.Feminine, GramCase.Gen)
+        put(stem + "е", GramGender.Feminine, GramCase.Dat)
+        put(stem + "у", GramGender.Feminine, GramCase.Acc)
+        put(stem + "ой", GramGender.Feminine, GramCase.Ins)
+        put(stem + "ою", GramGender.Feminine, GramCase.Ins)
+        put(stem + "е", GramGender.Feminine, GramCase.Prep)
+    }
+
+    fun addFemIYA(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Feminine, GramCase.Nom)
+        put(stem + "и", GramGender.Feminine, GramCase.Gen)
+        put(stem + "и", GramGender.Feminine, GramCase.Dat)
+        put(stem + "ю", GramGender.Feminine, GramCase.Acc)
+        put(stem + "ей", GramGender.Feminine, GramCase.Ins)
+        put(stem + "ею", GramGender.Feminine, GramCase.Ins)
+        put(stem + "и", GramGender.Feminine, GramCase.Prep)
+    }
+
+    fun addFemYA(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Feminine, GramCase.Nom)
+        put(stem + "и", GramGender.Feminine, GramCase.Gen)
+        put(stem + "е", GramGender.Feminine, GramCase.Dat)
+        put(stem + "ю", GramGender.Feminine, GramCase.Acc)
+        put(stem + "ей", GramGender.Feminine, GramCase.Ins)
+        put(stem + "ею", GramGender.Feminine, GramCase.Ins)
+        put(stem + "е", GramGender.Feminine, GramCase.Prep)
+    }
+
+    fun addFemSoft(nom: String) {
+        val n = nom.lowercase(Locale.ROOT)
+        val stem = n.dropLast(1)
+        put(n, GramGender.Feminine, GramCase.Nom)
+        put(n, GramGender.Feminine, GramCase.Acc)
+        put(stem + "и", GramGender.Feminine, GramCase.Gen)
+        put(stem + "и", GramGender.Feminine, GramCase.Dat)
+        put(stem + "ью", GramGender.Feminine, GramCase.Ins)
+        put(stem + "и", GramGender.Feminine, GramCase.Prep)
+    }
+
+    val mascHardStems = mapOf(
+        "павел" to "павл",
+        "пётр" to "петр",
+        "лев" to "льв",
+    )
+    listOf(
+        "александр", "карл", "иван", "михаил", "борис", "филипп", "эдуард",
+        "генрих", "людовик", "фридрих", "вильгельм", "фердинанд", "иосиф", "франц",
+        "рудольф", "оттон", "максимилиан", "альберт", "георг", "густав", "оскар",
+        "наполеон", "бенедикт", "климент", "урбан", "сикст", "адриан", "мартин",
+        "стефан", "кир", "селевк", "митридат", "нерон", "тит", "траян", "марк",
+        "аврелиан", "диоклетиан", "константин", "иоанн", "фёдор", "яков", "максим",
+        "павел", "пётр", "лев", "олег", "святослав", "ярослав", "владимир", "мстислав",
+        "всеволод", "вячеслав", "изяслав", "святополк", "глеб", "роман", "даниил",
+        "гавриил", "леопольд", "конрад", "лотарь", "пипин", "хлодвиг",
+    ).forEach { nom -> addMascHard(nom, mascHardStems[nom] ?: nom) }
+
+    listOf(
+        "николай", "алексей", "андрей", "сергей", "матвей", "тимофей",
+        "василий", "юрий", "дмитрий", "григорий", "георгий", "анатолий", "аркадий",
+        "евгений", "иннокентий", "игнатий", "валерий", "виталий", "юлий", "сергий",
+        "пий", "птолемей", "тиберий",
+    ).forEach { addMascY(it) }
+    listOf("игорь", "лазарь", "назарь").forEach { addMascSoft(it) }
+    listOf("никита", "кузьма", "фома", "лука", "савва", "данила", "калигула", "каракалла")
+        .forEach { addMascAHard(it) }
+    listOf("илья", "добрыня").forEach { addMascAY(it) }
+
+    listOf(
+        "анна", "екатерина", "елизавета", "маргарита", "изабелла", "жанна",
+        "христина", "кристина", "урсула", "матильда", "беатриса", "елена", "ольга",
+        "ирина", "татьяна", "вера", "надежда", "людмила", "светлана", "галина",
+        "нина", "марина", "валентина", "полина", "каролина", "леонора", "луиза",
+        "тереза", "антуанетта", "агриппина", "мессалина", "клеопатра", "феодора",
+        "матрёна", "агата", "берта", "герта", "марта", "элеонора", "алиенора",
+        "иоланта", "петронилла", "александра",
+    ).forEach { addFemA(it) }
+    listOf(
+        "мария", "софия", "виктория", "юлия", "лидия", "валерия", "наталия",
+        "евгения", "анастасия", "феодосия", "евдокия", "октавия", "ливия",
+        "домиция", "констанция",
+    ).forEach { addFemIYA(it) }
+    listOf("софья", "наталья", "дарья", "марья", "прасковья", "ефросинья")
+        .forEach { addFemYA(it) }
+    listOf("зоя", "аглая").forEach { addFemYA(it) }
+    listOf("любовь", "рахиль", "юдифь", "руфь", "эсфирь").forEach { addFemSoft(it) }
+
+    // У имён на -а бывают омонимичные мужские и женские формы;
+    // в паре с порядковым номером исторически чаще имеется в виду правитель-мужчина.
+    addMascHard("александр")
+    addMascY("юлий")
+
+    return out
+}
+
+private fun inferPersonNameGrammar(name: String, input: String, startIndex: Int): NameGrammar {
+    val key = normalizeNameKey(name)
+    KNOWN_NAME_FORMS[key]?.let { return it }
+    val w = name.lowercase(Locale.ROOT)
+    val allowed = casesForPreviousWord(previousWordBefore(input, startIndex))
+    val hasDat = allowed?.contains(GramCase.Dat) == true
+    val hasAcc = allowed?.contains(GramCase.Acc) == true
+    val hasGen = allowed?.contains(GramCase.Gen) == true
+    val hasPrep = allowed?.contains(GramCase.Prep) == true
+
+    when {
+        w.endsWith("ью") -> {
+            return if (allowed?.contains(GramCase.Ins) == true) {
+                NameGrammar(GramGender.Feminine, GramCase.Gen)
+            } else {
+                NameGrammar(GramGender.Feminine, GramCase.Acc)
+            }
+        }
+        w.endsWith("ою") -> {
+            return if (w.length <= 4) {
+                NameGrammar(GramGender.Feminine, GramCase.Acc)
+            } else {
+                NameGrammar(GramGender.Feminine, GramCase.Gen)
+            }
+        }
+        w.endsWith("ею") -> {
+            val before = w.dropLast(2).lastOrNull()
+            return if (before != null && before !in "аеёиоуыэюяь") {
+                NameGrammar(GramGender.Masculine, GramCase.Dat)
+            } else {
+                NameGrammar(GramGender.Feminine, GramCase.Gen)
+            }
+        }
+        w.endsWith("ёй") || w.endsWith("ой") ->
+            return NameGrammar(GramGender.Feminine, GramCase.Gen)
+        w.endsWith("ей") -> {
+            val before = w.dropLast(2).lastOrNull()
+            return if (before != null && before !in "аеёиоуыэюяь") {
+                NameGrammar(GramGender.Masculine, GramCase.Nom)
+            } else {
+                NameGrammar(GramGender.Feminine, GramCase.Gen)
+            }
+        }
+    }
+
+    if (w.endsWith("ию")) {
+        return when {
+            hasDat && !hasAcc -> NameGrammar(GramGender.Masculine, GramCase.Dat)
+            hasAcc && !hasDat -> NameGrammar(GramGender.Feminine, GramCase.Acc)
+            else -> NameGrammar(GramGender.Feminine, GramCase.Acc)
+        }
+    }
+    if (w.endsWith("аю")) return NameGrammar(GramGender.Masculine, GramCase.Dat)
+    if (w.endsWith("ии")) {
+        return when {
+            hasPrep -> NameGrammar(GramGender.Masculine, GramCase.Prep)
+            hasGen || hasDat -> NameGrammar(GramGender.Feminine, GramCase.Gen)
+            else -> NameGrammar(GramGender.Feminine, GramCase.Gen)
+        }
+    }
+    if (w.endsWith("и") || w.endsWith("ы")) {
+        return NameGrammar(GramGender.Feminine, GramCase.Gen)
+    }
+    if (w.endsWith("ю")) return NameGrammar(GramGender.Masculine, GramCase.Dat)
+    if (w.endsWith("у")) {
+        return when {
+            hasAcc && !hasDat -> NameGrammar(GramGender.Feminine, GramCase.Acc)
+            hasDat -> NameGrammar(GramGender.Masculine, GramCase.Dat)
+            allowed == null -> NameGrammar(GramGender.Masculine, GramCase.Dat)
+            else -> NameGrammar(GramGender.Feminine, GramCase.Acc)
+        }
+    }
+    if (w.endsWith("й")) return NameGrammar(GramGender.Masculine, GramCase.Nom)
+
+    if (w.endsWith("ия")) {
+        return if ((hasGen || hasAcc) && !hasPrep && !hasDat) {
+            NameGrammar(GramGender.Masculine, GramCase.Gen)
+        } else {
+            NameGrammar(GramGender.Feminine, GramCase.Nom)
+        }
+    }
+    if (w.endsWith("ья")) return NameGrammar(GramGender.Feminine, GramCase.Nom)
+    if (w.endsWith("ея")) return NameGrammar(GramGender.Masculine, GramCase.Gen)
+    if (w.endsWith("ая")) return NameGrammar(GramGender.Masculine, GramCase.Gen)
+    if (w.endsWith("оя")) return NameGrammar(GramGender.Feminine, GramCase.Nom)
+    if (w.endsWith("я")) {
+        if (hasGen || hasAcc) return NameGrammar(GramGender.Masculine, GramCase.Gen)
+        val before = w.dropLast(1).lastOrNull()
+        return if (before != null && before in "аеёиоуыэюяь") {
+            NameGrammar(GramGender.Feminine, GramCase.Nom)
+        } else {
+            NameGrammar(GramGender.Masculine, GramCase.Gen)
+        }
+    }
+    if (w.endsWith("а")) {
+        if (hasGen || hasAcc || allowed?.contains(GramCase.Ins) == true) {
+            return NameGrammar(GramGender.Masculine, GramCase.Gen)
+        }
+        return NameGrammar(GramGender.Feminine, GramCase.Nom)
+    }
+    if (w.endsWith("е")) {
+        val case = when {
+            hasDat && !hasPrep -> GramCase.Dat
+            hasPrep -> GramCase.Prep
+            else -> GramCase.Dat
+        }
+        return NameGrammar(GramGender.Masculine, case)
+    }
+    return NameGrammar(GramGender.Masculine, GramCase.Nom)
+}
+
 private fun convertRomanNumerals(input: String): String {
     var text = input
     val keywords =
@@ -672,14 +1667,16 @@ private fun convertRomanNumerals(input: String): String {
         "$keyword${match.groupValues[2]}${ordinalWords(value, gender, case)}"
     }
 
-    // «Петр I», «Карл V»
+    // «Петр I», «Карл V», «к Николаю II»
     text = Regex(
         "(?<![\\p{L}\\p{N}])([А-ЯЁ][а-яё]+)(\\s+)([IVXLCDM]+)(?![\\p{L}])",
     ).replace(text) { match ->
         val token = match.groupValues[3]
         if (token != token.uppercase(Locale.ROOT)) return@replace match.value
         val value = romanToInt(token) ?: return@replace match.value
-        "${match.groupValues[1]}${match.groupValues[2]}${ordinalWords(value)}"
+        val name = match.groupValues[1]
+        val grammar = inferPersonNameGrammar(name, text, match.range.first)
+        "$name${match.groupValues[2]}${ordinalWords(value, grammar.gender, grammar.case)}"
     }
 
     // Оставшиеся римские числа из двух и более букв.
@@ -696,14 +1693,13 @@ private fun convertRomanNumerals(input: String): String {
 private fun convertOrdinalSuffixes(input: String): String =
     Regex(
         "(?<![\\p{L}\\p{N}])(\\d+)-(й|ый|ой|ий|я|ая|е|ое|ье|ые|ие|го|ого|его|" +
-            "му|ому|ему|м|ом|ем|ым|им|х|ых|их|ю|ую)(?![\\p{L}])",
+            "му|ому|ему|м|ом|ем|ым|им|х|ых|их|ю|ую|ыми|ими|ою|ею)(?![\\p{L}])",
         RegexOption.IGNORE_CASE,
     ).replace(input) { match ->
         val number = match.groupValues[1].toIntOrNull() ?: return@replace match.value
         val suffix = match.groupValues[2].lowercase(Locale.ROOT)
-        val nextWord = Regex("\\s*([\\p{L}]+)")
-            .find(input, match.range.last + 1)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
-            ?: ""
+        val ctx = extractNumberContext(input, match.range.first, match.range.last + 1)
+        val nextWord = ctx.nextWords.firstOrNull().orEmpty()
         if (suffix == "х" && number in 2..4 && !nextWord.startsWith("год") &&
             !nextWord.startsWith("век")
         ) {
@@ -714,16 +1710,27 @@ private fun convertOrdinalSuffixes(input: String): String =
             }
             return@replace genitive
         }
+        val agreement = resolveNumberAgreement(ctx.prevWord, ctx.nextWords, number.toLong())
+        val contextCase = agreement.case
+        val oblique = contextCase == GramCase.Gen || contextCase == GramCase.Dat ||
+            contextCase == GramCase.Ins || contextCase == GramCase.Prep
         val gender: GramGender
         val case: GramCase
         when (suffix) {
-            "й", "ый", "ой", "ий" -> { gender = GramGender.Masculine; case = GramCase.Nom }
+            "й", "ой" -> {
+                if (oblique) {
+                    gender = GramGender.Feminine
+                    case = contextCase
+                } else {
+                    gender = GramGender.Masculine
+                    case = contextCase
+                }
+            }
+            "ый", "ий" -> { gender = GramGender.Masculine; case = contextCase }
             "я", "ая" -> { gender = GramGender.Feminine; case = GramCase.Nom }
             "е" -> {
-                val looksPlural = number >= 10 && (
-                    nextWord.endsWith("ы") || nextWord.endsWith("и") ||
-                        nextWord.endsWith("ые") || nextWord.endsWith("ие")
-                    )
+                val looksPlural = nextWord.endsWith("ы") || nextWord.endsWith("и") ||
+                    nextWord.endsWith("ые") || nextWord.endsWith("ие")
                 if (looksPlural) {
                     gender = GramGender.Plural
                     case = GramCase.Nom
@@ -736,10 +1743,15 @@ private fun convertOrdinalSuffixes(input: String): String =
             "ые", "ие" -> { gender = GramGender.Plural; case = GramCase.Nom }
             "го", "ого", "его" -> { gender = GramGender.Masculine; case = GramCase.Gen }
             "му", "ому", "ему" -> { gender = GramGender.Masculine; case = GramCase.Dat }
-            "м", "ом", "ем" -> { gender = GramGender.Masculine; case = GramCase.Prep }
+            "м", "ом", "ем" -> {
+                gender = GramGender.Masculine
+                case = if (contextCase == GramCase.Ins) GramCase.Ins else GramCase.Prep
+            }
             "ым", "им" -> { gender = GramGender.Masculine; case = GramCase.Ins }
+            "ыми", "ими" -> { gender = GramGender.Plural; case = GramCase.Ins }
             "х", "ых", "их" -> { gender = GramGender.Plural; case = GramCase.Gen }
             "ю", "ую" -> { gender = GramGender.Feminine; case = GramCase.Acc }
+            "ою", "ею" -> { gender = GramGender.Feminine; case = GramCase.Ins }
             else -> return@replace match.value
         }
         ordinalWords(number, gender, case)
@@ -747,40 +1759,95 @@ private fun convertOrdinalSuffixes(input: String): String =
 
 // ---------- Проценты, дроби, целые числа ----------
 
+private val PERCENT_SINGULAR = listOf("процент", "процента", "проценту", "процент", "процентом", "проценте")
+private val PERCENT_PLURAL = listOf("проценты", "процентов", "процентам", "проценты", "процентами", "процентах")
+
 private fun convertPercents(input: String): String =
     Regex("(?<![\\p{L}\\p{N}])(\\d+(?:[.,]\\d+)?)\\s*%").replace(input) { match ->
         val raw = match.groupValues[1]
+        val ctx = extractNumberContext(input, match.range.first, match.range.last + 1)
+        val approxValue = raw.substringBefore(',').substringBefore('.').toLongOrNull() ?: 0L
+        val agreement = resolveNumberAgreement(ctx.prevWord, ctx.nextWords, approxValue)
+        var case = agreement.case
+        if (ctx.prevWord == "с" || ctx.prevWord == "со") {
+            val after = input.substring(match.range.last + 1).trimStart().lowercase(Locale.ROOT)
+            val looksLikeRange = after.startsWith("до ") || after.startsWith("до\u00A0") ||
+                after.startsWith("по ") || after.startsWith("по\u00A0")
+            case = if (looksLikeRange) GramCase.Gen else GramCase.Ins
+        }
         val decimal = raw.split(',', '.')
         if (decimal.size == 2) {
             val integer = decimal[0].toLongOrNull() ?: return@replace match.value
-            "${decimalWords(integer, decimal[1])} процента"
+            "${decimalWordsCase(integer, decimal[1], case)} процента"
         } else {
             val value = raw.toLongOrNull() ?: return@replace match.value
-            val word = russianPlural(value, "процент", "процента", "процентов")
-            "${cardinalWords(value)} $word"
+            val words = cardinalWordsCase(value, GramGender.Masculine, case, animate = false)
+            val noun = if (case == GramCase.Nom || case == GramCase.Acc) {
+                russianPlural(value, "процент", "процента", "процентов")
+            } else if (isSingularEnding(value)) {
+                PERCENT_SINGULAR[case.ordinal]
+            } else {
+                PERCENT_PLURAL[case.ordinal]
+            }
+            "$words $noun"
         }
     }
 
 private fun convertDecimals(input: String): String =
     Regex("(?<![\\p{L}\\p{N}])(\\d+)[.,](\\d+)(?![\\p{L}\\p{N}])").replace(input) { match ->
         val integer = match.groupValues[1].toLongOrNull() ?: return@replace match.value
-        decimalWords(integer, match.groupValues[2])
+        val ctx = extractNumberContext(input, match.range.first, match.range.last + 1)
+        val agreement = resolveNumberAgreement(ctx.prevWord, ctx.nextWords, integer)
+        var case = agreement.case
+        if (ctx.prevWord == "с" || ctx.prevWord == "со") {
+            val after = input.substring(match.range.last + 1).trimStart().lowercase(Locale.ROOT)
+            val looksLikeRange = after.startsWith("до ") || after.startsWith("до\u00A0") ||
+                after.startsWith("по ") || after.startsWith("по\u00A0")
+            case = if (looksLikeRange) GramCase.Gen else GramCase.Ins
+        }
+        decimalWordsCase(integer, match.groupValues[2], case)
     }
 
-private fun decimalWords(integer: Long, fraction: String): String {
+private fun decimalWords(integer: Long, fraction: String): String =
+    decimalWordsCase(integer, fraction, GramCase.Nom)
+
+private fun decimalWordsCase(integer: Long, fraction: String, case: GramCase): String {
     if (fraction.length > 3) {
-        return "${cardinalWords(integer)} запятая ${digitWords(fraction)}"
+        return "${cardinalWordsCase(integer, GramGender.Feminine, case, false)} " +
+            "запятая ${digitWords(fraction)}"
     }
     val numerator = fraction.toIntOrNull() ?: 0
-    val integerWords = cardinalWords(integer, GramGender.Feminine)
-    val whole = if (isSingularEnding(integer)) "целая" else "целых"
-    val fractionWords = cardinalWords(numerator.toLong(), GramGender.Feminine)
-    val singular = isSingularEnding(numerator.toLong())
-    val denominator = when (fraction.length) {
-        1 -> if (singular) "десятая" else "десятых"
-        2 -> if (singular) "сотая" else "сотых"
-        3 -> if (singular) "тысячная" else "тысячных"
+    val integerWords = cardinalWordsCase(integer, GramGender.Feminine, case, animate = false)
+    val whole = if (isSingularEnding(integer)) {
+        when (case) {
+            GramCase.Nom -> "целая"
+            GramCase.Acc -> "целую"
+            GramCase.Gen, GramCase.Dat, GramCase.Ins, GramCase.Prep -> "целой"
+        }
+    } else {
+        when (case) {
+            GramCase.Nom, GramCase.Gen, GramCase.Acc, GramCase.Prep -> "целых"
+            GramCase.Dat -> "целым"
+            GramCase.Ins -> "целыми"
+        }
+    }
+    val fractionWords = cardinalWordsCase(numerator.toLong(), GramGender.Feminine, case, false)
+    val denominatorBase = when (fraction.length) {
+        1 -> "десятый"
+        2 -> "сотый"
+        3 -> "тысячный"
         else -> ""
+    }
+    val singularFraction = isSingularEnding(numerator.toLong())
+    val denominator = if (singularFraction) {
+        inflectOrdinal(denominatorBase, GramGender.Feminine, case)
+    } else {
+        val denomCase = if (case == GramCase.Nom || case == GramCase.Acc) {
+            GramCase.Gen
+        } else {
+            case
+        }
+        inflectOrdinal(denominatorBase, GramGender.Plural, denomCase)
     }
     return "$integerWords $whole $fractionWords $denominator".trim()
 }
@@ -806,17 +1873,75 @@ private fun digitWords(raw: String): String = raw.mapNotNull { ch ->
     }
 }.joinToString(" ")
 
+private const val NUMBER_KEYWORD_PATTERN =
+    "(?:" +
+        "век|веке|века|веку|веком|веки|веков|веках|векам|веками|" +
+        "год|году|года|годом|годы|годов|годах|годе|годам|годами|" +
+        "том|томе|тома|тому|томом|томы|томов|томах|томам|томами|" +
+        "глава|главе|главы|главу|главой|глав|главам|главами|главах|" +
+        "часть|части|частью|частей|частям|частями|частях|" +
+        "книга|книге|книги|книгу|книгой|книг|книгам|книгами|книгах|" +
+        "песнь|песни|песнью|песней|песен|песням|песнями|песнях|" +
+        "сцена|сцене|сцены|сцену|сценой|сцен|сценам|сценами|сценах|" +
+        "действие|действии|действия|действию|действием|действий|действиям|действиями|действиях|" +
+        "отдел|отделе|отдела|отделу|отделом|отделы|отделов|отделам|отделами|отделах|" +
+        "раздел|разделе|раздела|разделу|разделом|разделы|разделов|разделам|разделами|разделах|" +
+        "столетие|столетии|столетия|столетию|столетием|столетий|столетиям|столетиями|столетиях|" +
+        "тысячелетие|тысячелетии|тысячелетия|тысячелетию|тысячелетием|тысячелетий|тысячелетиям|тысячелетиями|тысячелетиях" +
+        ")"
+
+private val NON_REGAL_FOLLOWERS = setOf(
+    "лет", "год", "года", "году", "годов", "годами", "годика", "годиков",
+    "месяц", "месяца", "месяцев", "неделю", "недели", "недель",
+    "день", "дня", "дней", "час", "часа", "часов", "минуту", "минуты",
+    "минут", "секунду", "секунды", "секунд", "раз", "раза",
+    "человек", "человека", "людей", "детей", "ребёнка", "ребенка",
+    "книг", "книги", "книгу", "страниц", "страницы", "глав", "главы",
+    "процентов", "процента", "рублей", "рубля", "долларов", "копеек",
+    "шагов", "слов", "строк", "томов",
+)
+
+private fun expandArabicOrdinals(input: String): String {
+    var text = Regex(
+        "(?<![\\p{L}\\p{N}])($NUMBER_KEYWORD_PATTERN)(\\s+)(\\d{1,4})(?![\\p{L}\\p{N}])",
+        RegexOption.IGNORE_CASE,
+    ).replace(input) { match ->
+        val keyword = match.groupValues[1]
+        val value = match.groupValues[3].toIntOrNull() ?: return@replace match.value
+        if (value <= 0) return@replace match.value
+        val (gender, case) = grammarForKeyword(keyword, input, match.range.first)
+        "$keyword${match.groupValues[2]}${ordinalWords(value, gender, case)}"
+    }
+
+    val source = text
+    text = Regex(
+        "(?<![\\p{L}\\p{N}])([А-ЯЁ][а-яё]+)(\\s+)(\\d{1,2})(?![\\p{L}\\p{N}])",
+    ).replace(source) { match ->
+        val name = match.groupValues[1]
+        val value = match.groupValues[3].toIntOrNull() ?: return@replace match.value
+        if (value !in 1..99) return@replace match.value
+        if (normalizeNameKey(name) !in KNOWN_NAME_FORMS) return@replace match.value
+        val ctx = extractNumberContext(source, match.range.first, match.range.last + 1)
+        if (ctx.nextWords.firstOrNull().orEmpty() in NON_REGAL_FOLLOWERS) {
+            return@replace match.value
+        }
+        val grammar = inferPersonNameGrammar(name, source, match.range.first)
+        "$name${match.groupValues[2]}${ordinalWords(value, grammar.gender, grammar.case)}"
+    }
+    return text
+}
+
 private fun convertIntegers(input: String): String =
     Regex("(?<![\\p{L}\\p{N}])(\\d+)(?![\\p{L}\\p{N}])").replace(input) { match ->
         val raw = match.groupValues[1]
         if (raw.length > 1 && raw.startsWith('0')) return@replace digitWords(raw)
         val value = raw.toLongOrNull()
         if (value == null || raw.length > 12) return@replace digitWords(raw)
+        val ctx = extractNumberContext(input, match.range.first, match.range.last + 1)
+        val agreement = resolveNumberAgreement(ctx.prevWord, ctx.nextWords, value)
         val lastDigit = (value % 10).toInt()
-        val after = input.substring(match.range.last + 1)
-        val nextWord = Regex("^\\s*([\\p{L}]+)").find(after)?.groupValues?.getOrNull(1).orEmpty()
-        val gender = guessNumberGender(nextWord, lastDigit)
-        cardinalWords(value, gender)
+        val gender = guessNumberGender(ctx.nextWords, lastDigit, agreement.case)
+        cardinalWordsCase(value, gender, agreement.case, agreement.animate)
     }
 
 // ---------- Латиница и греческий ----------
@@ -994,5 +2119,17 @@ private fun cleanupSpeechText(input: String): String {
     text = Regex("[\\s\\u00A0\\u2007\\u202F]+").replace(text, " ")
     text = Regex(" +([,.;:!?])").replace(text, "$1")
     text = text.replace("( ", "(").replace(" )", ")")
+    text = Regex(
+        "(?<![\\p{L}\\p{N}])([оО])\\s+(?=(?:одн[а-яё]*|одиннадцат[а-яё]*)(?![а-яё]))",
+    ).replace(text) { match ->
+        if (match.groupValues[1] == "О") "Об " else "об "
+    }
+    text = Regex("(?<![\\p{L}\\p{N}])([сС])\\s+ста(?![а-яё])").replace(text) { match ->
+        if (match.groupValues[1] == "С") "Со ста" else "со ста"
+    }
+    text = Regex("(?<![\\p{L}\\p{N}])([вВ])\\s+(втор[а-яё]+)").replace(text) { match ->
+        val prefix = if (match.groupValues[1] == "В") "Во " else "во "
+        prefix + match.groupValues[2]
+    }
     return text.trim()
 }

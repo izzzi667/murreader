@@ -20,9 +20,8 @@ import com.reader.app.data.TtsNavigator
 import com.reader.app.data.TlsConfigurationException
 import com.reader.app.data.TtsNoteMode
 import com.reader.app.data.TtsSegment
-import com.reader.app.data.applySpeechDictionary
 import com.reader.app.data.prepareSpeechText
-import com.reader.app.data.stripSpeechStressMarks
+import com.reader.app.data.prepareSystemSpeechText
 import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.CancellationException
@@ -940,11 +939,7 @@ class TtsController(private val context: Context) {
         systemUtteranceStart = fromOffset
         systemResumeOffset = fromOffset
         val rawSpoken = seg.text.substring(fromOffset)
-        val spoken = if (settings.ttsPronunciation.isBlank()) {
-            rawSpoken
-        } else {
-            stripSpeechStressMarks(applySpeechDictionary(rawSpoken, settings.ttsPronunciation))
-        }
+        val spoken = prepareSystemSpeechText(rawSpoken, settings.ttsPronunciation)
         if (spoken.isBlank()) {
             onSystemSegmentFinished()
             return
