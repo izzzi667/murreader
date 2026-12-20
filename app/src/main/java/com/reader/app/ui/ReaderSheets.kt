@@ -211,6 +211,7 @@ fun NotesSheet(
     onDismiss: () -> Unit,
     colorNames: Map<QuoteColor, String> = emptyMap(),
     onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
+    bookAuthor: String = "",
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -288,6 +289,9 @@ fun NotesSheet(
                                 onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
                                 onShare = { shareText(context, quote.text) },
                                 onEdit = { editingQuote = quote },
+                                onCardEditor = {
+                                    QuoteCardEditorController.open(quote.text, bookAuthor)
+                                },
                                 onDelete = { deletingQuote = quote },
                                 openLabelRes = R.string.go_to,
                             )
@@ -359,6 +363,7 @@ fun NotesSheet(
             },
         )
     }
+
 }
 
 // ---------- Меню и редактирование цитаты ----------
@@ -433,6 +438,7 @@ fun QuoteActionsSheet(
     onEdit: () -> Unit,
     onTranslate: () -> Unit,
     onCopy: () -> Unit,
+    onCardEditor: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -469,6 +475,11 @@ fun QuoteActionsSheet(
                 icon = MurIcons.ContentCopy,
                 label = stringResource(R.string.copy),
                 onClick = onCopy,
+            )
+            QuoteActionRow(
+                icon = MurIcons.Photo,
+                label = stringResource(R.string.quote_card_editor_short),
+                onClick = onCardEditor,
             )
             QuoteActionRow(
                 icon = MurIcons.Share,

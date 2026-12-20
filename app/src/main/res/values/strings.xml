@@ -82,6 +82,9 @@
     <string name="about_license_mit">MIT License</string>
     <string name="about_license_apache_notice">Copyright © The Android Open Source Project и JetBrains.\n\nЛицензия Apache 2.0 разрешает использование, изменение и распространение исходного кода при сохранении уведомлений об авторских правах и условий лицензии. Текст лицензии: https://www.apache.org/licenses/LICENSE-2.0</string>
     <string name="about_license_mit_notice">Copyright © Jonathan Hedley.\n\nЛицензия MIT разрешает бесплатное использование, копирование, изменение и распространение программы при условии сохранения уведомления об авторских правах и текста лицензии.</string>
+    <string name="about_license_photo_backgrounds">Источники фонов</string>
+    <string name="about_license_cc0">CC0 1.0 Universal</string>
+    <string name="about_license_cc0_notice">20 фотографий распространяются по лицензии CC0 1.0 Universal (общественное достояние).</string>
     <string name="deleted_book">Книга удалена</string>
     <string name="delete_quote_confirm">Удалить цитату?</string>
     <string name="delete_bookmark_confirm">Удалить закладку?</string>
@@ -399,4 +402,49 @@
     <string name="orientation_hint">Блокирует поворот экрана во всём приложении: выберите «Портрет» или «Альбомная», либо оставьте «Авто».</string>
     <string name="two_columns_landscape">Две колонки в альбомной ориентации</string>
     <string name="two_columns_landscape_hint">В постраничном режиме текст в альбомной ориентации показывается в две колонки.</string>
+
+    <!-- Фотоцитаты -->
+    <string name="quote_card_editor">Редактор цитаты</string>
+    <string name="quote_card_editor_short">Фотоцитата</string>
+    <string name="quote_card_publish">Опубликовать</string>
+    <string name="quote_card_save_favorite">Сохранить</string>
+    <string name="quote_card_saved">Фотоцитата сохранена</string>
+    <string name="quote_card_published">Фотоцитата готова — выберите, куда отправить</string>
+    <string name="quote_card_save_failed">Не удалось сохранить фотоцитату</string>
+    <string name="quote_card_tab_background">Фон</string>
+    <string name="quote_card_tab_quote">Цитата</string>
+    <string name="quote_card_tab_author">Автор</string>
+    <string name="quote_card_font">Шрифт</string>
+    <string name="quote_card_color">Цвет</string>
+    <string name="quote_card_size">Размер</string>
+    <string name="quote_card_blur">Размытие фона</string>
+    <string name="quote_card_custom_background">Своё фото</string>
+    <string name="quote_card_crop">Обрезка</string>
+    <string name="quote_card_crop_title">Обрезка фона</string>
+    <string name="quote_card_crop_hint">Перетаскивайте фото и масштабируйте двумя пальцами</string>
+    <string name="quote_card_crop_scale">Масштаб</string>
+    <string name="quote_card_crop_done">Готово</string>
+    <string name="quote_card_background_load_failed">Не удалось загрузить изображение</string>
+    <string name="quote_card_too_long">Цитата слишком длинная — конец будет обрезан на карточке</string>
+    <string name="quote_card_drag_hint">Цитату и автора можно перетаскивать пальцем прямо на карточке</string>
+    <string name="quote_card_reset_position">Сбросить положение</string>
+    <string name="quote_card_author">Автор</string>
+    <string name="quote_card_author_hint">Например, Лев Толстой</string>
+    <string name="quote_card_font_serif">С засечками</string>
+    <string name="quote_card_font_sans">Без засечек</string>
+    <string name="quote_card_font_handwritten">Рукописный</string>
+    <string name="quote_card_font_mono">Моно</string>
+    <string name="quote_card_favorite_quotes">Фотоцитаты</string>
+    <string name="quote_card_no_favorites">Фотоцитат пока нет</string>
+    <string name="quote_card_no_favorites_hint">Откройте меню цитаты и выберите «Фотоцитата», чтобы создать карточку с фоном и шрифтом.</string>
+    <string name="quote_card_delete_confirm">Удалить фотоцитату?</string>
+    <string name="quote_card_preview">Предпросмотр фотоцитаты</string>
+    <string name="photoquote_search_hint">Поиск по фотоцитатам</string>
+    <string name="sort_by_author">По автору</string>
+    <plurals name="photoquote_count">
+        <item quantity="one">%1$d фотоцитата</item>
+        <item quantity="few">%1$d фотоцитаты</item>
+        <item quantity="many">%1$d фотоцитат</item>
+        <item quantity="other">%1$d фотоцитаты</item>
+    </plurals>
 </resources>

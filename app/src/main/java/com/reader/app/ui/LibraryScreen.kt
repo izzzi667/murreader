@@ -69,6 +69,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -131,6 +132,7 @@ import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.Quote
+import com.reader.app.data.QuoteCard
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.QuoteExportFormat
 import com.reader.app.data.TtsEngine
@@ -614,6 +616,7 @@ fun LibraryScreen(
 
                 2 -> QuotesTab(
                     quotes = state.quotes,
+                    cards = state.quoteCards,
                     books = state.books,
                     colorNames = settings.quoteColorNames,
                     coverFile = viewModel::coverFile,
@@ -624,6 +627,8 @@ fun LibraryScreen(
                     onDelete = viewModel::deleteQuote,
                     onUpdate = viewModel::updateQuote,
                     onExport = viewModel::exportQuotes,
+                    cardFile = viewModel::quoteCardFile,
+                    onDeleteCard = viewModel::deleteQuoteCard,
                 )
 
                 else -> BookmarksTab(
@@ -2212,6 +2217,7 @@ private data class QuoteGroup(
 @Composable
 private fun QuotesTab(
     quotes: Map<String, List<Quote>>,
+    cards: List<QuoteCard>,
     books: List<Book>,
     colorNames: Map<QuoteColor, String>,
     coverFile: (Book) -> File?,
@@ -2219,12 +2225,15 @@ private fun QuotesTab(
     onDelete: (String, String) -> Unit,
     onUpdate: (String, String, String, List<QuoteColor>) -> Unit,
     onExport: (Uri, QuoteExportFormat, Map<QuoteColor, String>, String) -> Unit,
+    cardFile: (QuoteCard) -> File,
+    onDeleteCard: (QuoteCard) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var editingQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
+    var section by rememberSaveable { mutableStateOf(if (quotes.isEmpty() && cards.isNotEmpty()) 1 else 0) }
     var query by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(QuotesSort.Date) }
@@ -2303,7 +2312,7 @@ private fun QuotesTab(
     }
     val visibleCount = groups.sumOf { it.quotes.size }
 
-    if (quotes.isEmpty()) {
+    if (quotes.isEmpty() && cards.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EmptyNotes(stringResource(R.string.no_quotes))
         }
@@ -2311,6 +2320,40 @@ private fun QuotesTab(
     }
 
     Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = section) {
+            Tab(
+                selected = section == 0,
+                onClick = { section = 0 },
+                text = { Text(stringResource(R.string.quotes)) },
+            )
+            Tab(
+                selected = section == 1,
+                onClick = { section = 1 },
+                text = { Text(stringResource(R.string.quote_card_favorite_quotes)) },
+            )
+        }
+        if (section == 1) {
+            FavoriteQuoteCards(
+                cards = cards,
+                imageFile = cardFile,
+                onDelete = onDeleteCard,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (quotes.isEmpty()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyNotes(stringResource(R.string.no_quotes))
+            }
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2476,10 +2519,18 @@ private fun QuotesTab(
                             onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
                             onShare = { shareText(context, quote.text) },
                             onEdit = { editingQuote = bookId to quote },
+                            onCardEditor = {
+                                QuoteCardEditorController.open(
+                                    text = quote.text,
+                                    author = byId[bookId]?.author.orEmpty(),
+                                )
+                            },
                             onDelete = { pendingDelete = bookId to quote },
                         )
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -2514,6 +2565,7 @@ private fun QuotesTab(
             onDismiss = { editingQuote = null },
         )
     }
+
 }
 
 @Composable
@@ -2527,6 +2579,7 @@ internal fun QuoteCard(
     onDelete: () -> Unit,
     openLabelRes: Int = R.string.quote_open_book,
     onEdit: (() -> Unit)? = null,
+    onCardEditor: (() -> Unit)? = null,
     showMenu: Boolean = true,
 ) {
     val accent = quote.displayColors.first().uiColor()
@@ -2630,6 +2683,16 @@ internal fun QuoteCard(
                                 onClick = {
                                     menuOpen = false
                                     onEdit()
+                                },
+                            )
+                        }
+                        if (onCardEditor != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.quote_card_editor_short)) },
+                                leadingIcon = { AppIcon(MurIcons.Photo, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onCardEditor()
                                 },
                             )
                         }

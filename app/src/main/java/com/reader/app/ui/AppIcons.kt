@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
@@ -115,6 +117,8 @@ object MurIcons {
     val Favorite = AppIconSpec(Icons.Filled.Favorite)
     val FavoriteBorder = AppIconSpec(Icons.Filled.FavoriteBorder)
     val Person = AppIconSpec(Icons.Filled.Person)
+    val Photo = AppIconSpec(Icons.Filled.Image)
+    val Crop = AppIconSpec(Icons.Filled.Crop)
 }
 
 @Composable

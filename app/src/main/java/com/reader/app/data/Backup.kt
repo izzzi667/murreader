@@ -123,6 +123,8 @@ class BackupManager(private val context: Context) {
             "tts_api_key",
             "kosync_settings",
             "opds_catalogs",
+            // Фотоцитаты хранят PNG отдельно в files/quote_cards и в JSON-копию не входят.
+            QuoteCardsStore.KEY_CARDS,
         )
     }
 }

@@ -14,6 +14,8 @@ import com.reader.app.data.LibraryRepository
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
+import com.reader.app.data.QuoteCard
+import com.reader.app.data.QuoteCardsStore
 import com.reader.app.data.QuoteExport
 import com.reader.app.data.QuoteExportFormat
 import com.reader.app.data.QuoteColor
@@ -43,6 +45,8 @@ data class LibraryUiState(
     val quotes: Map<String, List<Quote>> = emptyMap(),
     /** Закладки всех книг. */
     val bookmarks: Map<String, List<Bookmark>> = emptyMap(),
+    /** Избранные фотоцитаты. */
+    val quoteCards: List<QuoteCard> = emptyList(),
     val loading: Boolean = true,
     val message: String? = null,
 )
@@ -53,6 +57,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     override val settingsStore = SettingsStore(application)
     override val settingsScope: CoroutineScope get() = viewModelScope
     private val annotationsStore = AnnotationsStore(application)
+    private val quoteCardsStore = QuoteCardsStore(application)
     private val backupManager = BackupManager(application)
     private val textCache = BookTextCache(File(application.filesDir, "cache/text"))
     private val pageCache = PageCache(File(application.filesDir, "cache/pages"))
@@ -85,6 +90,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             annotationsStore.allBookmarks().collect { bookmarks ->
                 _state.update { it.copy(bookmarks = bookmarks) }
+            }
+        }
+        viewModelScope.launch {
+            quoteCardsStore.cards().collect { cards ->
+                _state.update { it.copy(quoteCards = cards) }
             }
         }
     }
@@ -184,6 +194,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun deleteQuote(bookId: String, quoteId: String) {
         viewModelScope.launch { annotationsStore.removeQuote(bookId, quoteId) }
     }
+
+    fun deleteQuoteCard(card: QuoteCard) {
+        viewModelScope.launch { quoteCardsStore.remove(card.id) }
+    }
+
+    fun quoteCardFile(card: QuoteCard): File = quoteCardsStore.imageFile(card)
 
     /** Выгружает все цитаты в выбранный пользователем файл (TXT или CSV). */
     fun exportQuotes(

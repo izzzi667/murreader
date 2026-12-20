@@ -33,6 +33,7 @@ import com.reader.app.data.StartScreen
 import com.reader.app.ui.LibraryScreen
 import com.reader.app.ui.LocalCatIcons
 import com.reader.app.ui.OpdsScreen
+import com.reader.app.ui.QuoteCardEditorHost
 import com.reader.app.ui.ReaderScreen
 import com.reader.app.ui.ReaderVolumeKeys
 import com.reader.app.ui.theme.ReaderAppTheme
@@ -158,6 +159,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            QuoteCardEditorHost()
                         }
                     }
                 }

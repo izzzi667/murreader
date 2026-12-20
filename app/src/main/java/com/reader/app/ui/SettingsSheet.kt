@@ -1,5 +1,6 @@
 package com.reader.app.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -1170,6 +1172,11 @@ private enum class AboutLicense(
         R.string.about_license_mit,
         R.string.about_license_mit_notice,
     ),
+    PhotoBackgrounds(
+        R.string.about_license_photo_backgrounds,
+        R.string.about_license_cc0,
+        R.string.about_license_cc0_notice,
+    ),
 }
 
 @Composable
@@ -1239,10 +1246,28 @@ private fun AboutTab() {
     }
 
     selectedLicense?.let { license ->
+        val sources = license == AboutLicense.PhotoBackgrounds
+        val dialogText = if (sources) {
+            remember(context) { loadQuoteBackgroundSources(context) }
+        } else {
+            stringResource(license.noticeRes)
+        }
         AlertDialog(
             onDismissRequest = { selectedLicense = null },
             title = { Text(stringResource(license.titleRes)) },
-            text = { Text(stringResource(license.noticeRes)) },
+            text = {
+                Text(
+                    dialogText,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = if (sources) {
+                        Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { selectedLicense = null }) {
                     Text(stringResource(R.string.close))
@@ -1251,6 +1276,11 @@ private fun AboutTab() {
         )
     }
 }
+
+private fun loadQuoteBackgroundSources(context: Context): String =
+    runCatching {
+        context.assets.open("quote_background_sources.txt").bufferedReader().use { it.readText() }
+    }.getOrDefault("")
 
 // ---------- Подписи значений ----------
 

@@ -1389,6 +1389,7 @@ private fun ScrolledReader(
             onDismiss = { showNotes = false },
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
+            bookAuthor = parsed.author.orEmpty(),
         )
     }
     if (showSearch) {
@@ -1408,6 +1409,7 @@ private fun ScrolledReader(
         editingQuote = editingQuote,
         deletingQuote = deletingQuote,
         colorNames = settings.quoteColorNames,
+        bookAuthor = parsed.author.orEmpty(),
         viewModel = viewModel,
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },
@@ -1686,6 +1688,7 @@ private fun QuoteMenuHost(
     editingQuote: Quote?,
     deletingQuote: Quote?,
     colorNames: Map<QuoteColor, String>,
+    bookAuthor: String = "",
     viewModel: ReaderViewModel,
     onQuoteMenuChange: (Quote?) -> Unit,
     onEditingQuoteChange: (Quote?) -> Unit,
@@ -1709,6 +1712,10 @@ private fun QuoteMenuHost(
             onCopy = {
                 clipboard.setText(AnnotatedString(quote.text))
                 onQuoteMenuChange(null)
+            },
+            onCardEditor = {
+                onQuoteMenuChange(null)
+                QuoteCardEditorController.open(quote.text, bookAuthor)
             },
             onShare = {
                 shareText(context, quote.text)
@@ -2642,6 +2649,7 @@ private fun PagedReader(
             onDismiss = { showNotes = false },
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
+            bookAuthor = parsed.author.orEmpty(),
         )
     }
     if (showSearch) {
@@ -2690,6 +2698,7 @@ private fun PagedReader(
         editingQuote = editingQuote,
         deletingQuote = deletingQuote,
         colorNames = settings.quoteColorNames,
+        bookAuthor = parsed.author.orEmpty(),
         viewModel = viewModel,
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },
