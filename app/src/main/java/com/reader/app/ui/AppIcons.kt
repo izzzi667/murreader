@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GridView
@@ -101,6 +102,7 @@ object MurIcons {
     val FolderOpen = AppIconSpec(Icons.Filled.FolderOpen, R.drawable.ic_cat_folder_open)
     val EditNote = AppIconSpec(Icons.Filled.EditNote, R.drawable.ic_cat_edit_note)
     val Description = AppIconSpec(Icons.Filled.Description, R.drawable.ic_cat_description)
+    val Download = AppIconSpec(Icons.Filled.FileDownload)
     val CloudSync = AppIconSpec(Icons.Filled.CloudSync, R.drawable.ic_cat_cloud_sync)
     val Brightness6 = AppIconSpec(Icons.Filled.Brightness6, R.drawable.ic_cat_brightness)
     val ViewList = AppIconSpec(Icons.AutoMirrored.Filled.ViewList, R.drawable.ic_cat_view_list)

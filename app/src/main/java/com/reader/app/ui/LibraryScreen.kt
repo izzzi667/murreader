@@ -3,6 +3,7 @@ package com.reader.app.ui
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -124,6 +125,7 @@ import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
+import com.reader.app.data.QuoteExportFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -490,6 +492,7 @@ fun LibraryScreen(
                     onOpen = { book, position -> onOpenBookAt(book.id, position) },
                     onDelete = viewModel::deleteQuote,
                     onUpdate = viewModel::updateQuote,
+                    onExport = viewModel::exportQuotes,
                 )
 
                 else -> BookmarksTab(
@@ -1756,6 +1759,7 @@ private fun QuotesTab(
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
     onUpdate: (String, String, String, List<QuoteColor>) -> Unit,
+    onExport: (Uri, QuoteExportFormat, Map<QuoteColor, String>, String) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
     val clipboard = LocalClipboardManager.current
@@ -1770,6 +1774,24 @@ private fun QuotesTab(
     val colorFilter = QuoteColor.entries.firstOrNull { it.name == colorFilterName }
     val searchFocus = remember { FocusRequester() }
     val deletedBookLabel = stringResource(R.string.deleted_book)
+    var exportMenu by remember { mutableStateOf(false) }
+    val colorLabels = mapOf(
+        QuoteColor.Default to stringResource(R.string.quote_color_default),
+        QuoteColor.Yellow to stringResource(R.string.quote_color_yellow),
+        QuoteColor.Green to stringResource(R.string.quote_color_green),
+        QuoteColor.Blue to stringResource(R.string.quote_color_blue),
+        QuoteColor.Pink to stringResource(R.string.quote_color_pink),
+    ) + colorNames
+    val exportTxt = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(QuoteExportFormat.Txt.mimeType),
+    ) { uri ->
+        if (uri != null) onExport(uri, QuoteExportFormat.Txt, colorLabels, deletedBookLabel)
+    }
+    val exportCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(QuoteExportFormat.Csv.mimeType),
+    ) { uri ->
+        if (uri != null) onExport(uri, QuoteExportFormat.Csv, colorLabels, deletedBookLabel)
+    }
 
     LaunchedEffect(searchOpen) {
         if (searchOpen) searchFocus.requestFocus()
@@ -1875,6 +1897,33 @@ private fun QuotesTab(
                         MurIcons.Search,
                         contentDescription = stringResource(R.string.search),
                         tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { exportMenu = true }) {
+                    AppIcon(
+                        MurIcons.Download,
+                        contentDescription = stringResource(R.string.quote_export),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.quote_export_txt)) },
+                        leadingIcon = { AppIcon(MurIcons.Description, contentDescription = null) },
+                        onClick = {
+                            exportMenu = false
+                            exportTxt.launch("murreader-quotes.txt")
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.quote_export_csv)) },
+                        leadingIcon = { AppIcon(MurIcons.Description, contentDescription = null) },
+                        onClick = {
+                            exportMenu = false
+                            exportCsv.launch("murreader-quotes.csv")
+                        },
                     )
                 }
             }

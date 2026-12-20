@@ -79,6 +79,11 @@
     <string name="delete_bookmark_confirm">Удалить закладку?</string>
     <string name="backup">Резервная копия</string>
     <string name="backup_hint">В копию попадают настройки, цитаты, закладки и прогресс чтения. Книги, файлы, API-ключи, пароли и данные OPDS/KOSync не копируются.</string>
+    <string name="quote_export">Экспорт цитат</string>
+    <string name="quote_export_txt">Экспортировать в TXT</string>
+    <string name="quote_export_csv">Экспортировать в CSV</string>
+    <string name="quote_export_saved">Цитаты сохранены</string>
+    <string name="quote_export_failed">Не удалось сохранить цитаты</string>
     <string name="backup_export">Сохранить копию</string>
     <string name="backup_import">Восстановить</string>
     <string name="backup_import_confirm">Восстановить данные из копии? Совпадающие записи будут заменены.</string>

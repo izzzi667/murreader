@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.reader.app.R
 import com.reader.app.data.AnnotationsStore
 import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
@@ -13,6 +14,8 @@ import com.reader.app.data.LibraryRepository
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
+import com.reader.app.data.QuoteExport
+import com.reader.app.data.QuoteExportFormat
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
@@ -180,6 +183,34 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteQuote(bookId: String, quoteId: String) {
         viewModelScope.launch { annotationsStore.removeQuote(bookId, quoteId) }
+    }
+
+    /** Выгружает все цитаты в выбранный пользователем файл (TXT или CSV). */
+    fun exportQuotes(
+        uri: Uri,
+        format: QuoteExportFormat,
+        colorNames: Map<QuoteColor, String>,
+        deletedBookLabel: String,
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val message = runCatching {
+                val text = QuoteExport.render(
+                    format = format,
+                    quotes = _state.value.quotes,
+                    books = _state.value.books,
+                    colorNames = colorNames,
+                    deletedBookLabel = deletedBookLabel,
+                )
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("Не удалось открыть файл")
+                }
+                app.getString(R.string.quote_export_saved)
+            }.getOrElse { app.getString(R.string.quote_export_failed) }
+            _state.update { it.copy(message = message) }
+        }
     }
 
     fun updateQuote(bookId: String, quoteId: String, text: String, colors: List<QuoteColor>) {
