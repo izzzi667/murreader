@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
@@ -109,6 +112,9 @@ object MurIcons {
     val Toc = AppIconSpec(Icons.AutoMirrored.Filled.Toc, R.drawable.ic_cat_toc)
     val ArrowBack = AppIconSpec(Icons.AutoMirrored.Filled.ArrowBack, R.drawable.ic_cat_arrow_back)
     val Translate = AppIconSpec(Icons.Filled.Translate, R.drawable.ic_cat_translate)
+    val Favorite = AppIconSpec(Icons.Filled.Favorite)
+    val FavoriteBorder = AppIconSpec(Icons.Filled.FavoriteBorder)
+    val Person = AppIconSpec(Icons.Filled.Person)
 }
 
 @Composable

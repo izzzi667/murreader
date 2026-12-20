@@ -46,6 +46,12 @@
         <item quantity="many">%1$d закладок</item>
         <item quantity="other">%1$d закладки</item>
     </plurals>
+    <plurals name="book_count">
+        <item quantity="one">%1$d книга</item>
+        <item quantity="few">%1$d книги</item>
+        <item quantity="many">%1$d книг</item>
+        <item quantity="other">%1$d книги</item>
+    </plurals>
     <string name="settings_tab_reader">Читалка</string>
     <string name="settings_tab_screen">Экран</string>
     <string name="settings_tab_notes">Заметки</string>
@@ -66,7 +72,9 @@
     <string name="about_version">Версия %1$s</string>
     <string name="about_description">Уютная читалка своих книг: EPUB, FB2, TXT, HTML, MOBI и AZW3. Прогресс, цитаты и закладки хранятся локально.</string>
     <string name="about_licenses">Лицензии</string>
-    <string name="about_licenses_hint">Приложение использует следующие открытые библиотеки:</string>
+    <string name="about_licenses_hint">Открытые лицензии проекта и используемых библиотек:</string>
+    <string name="about_license_murreader">MurReader — исходный код проекта</string>
+    <string name="about_license_murreader_notice">Copyright © 2026 MurReader contributors.\n\nИсходный код MurReader распространяется по лицензии MIT: https://github.com/izzzi667/murreader/blob/main/LICENSE\n\nЛицензия MIT разрешает бесплатное использование, копирование, изменение и распространение программы при условии сохранения уведомления об авторских правах и текста лицензии.</string>
     <string name="about_license_compose">Jetpack Compose и AndroidX</string>
     <string name="about_license_kotlin">Kotlin, kotlinx.coroutines и kotlinx.serialization</string>
     <string name="about_license_jsoup">Jsoup — разбор HTML</string>
@@ -99,6 +107,7 @@
     <string name="library">Библиотека</string>
     <string name="library_title">Моя библиотека</string>
     <string name="library_tab_books">Книги</string>
+    <string name="library_tab_authors">Авторы</string>
     <string name="library_tab_quotes">Цитаты · %1$d</string>
     <string name="library_tab_bookmarks">Закладки · %1$d</string>
     <string name="library_all_books">Все книги</string>
@@ -112,7 +121,14 @@
     <string name="library_filter_reading">Читаю</string>
     <string name="library_filter_read">Прочитано</string>
     <string name="library_filter_unread">Не читал</string>
+    <string name="library_filter_liked">Понравилась</string>
+    <string name="library_liked_books">Понравившиеся книги</string>
     <string name="library_filter_empty">В этом разделе пока нет книг</string>
+    <string name="unknown_author">Без автора</string>
+    <string name="authors_search_hint">Поиск по авторам</string>
+    <string name="author_books_section">Книги автора</string>
+    <string name="like_book">Понравилась</string>
+    <string name="unlike_book">Убрать из понравившихся</string>
     <string name="library_shelf_hint">Нажмите на корешок, чтобы открыть книгу. Долгое нажатие — действия с книгой.</string>
     <string name="mark_as_read">Пометить прочитанной</string>
     <string name="mark_as_unread">Пометить непрочитанной</string>
@@ -170,6 +186,8 @@
     <string name="opds_untitled">Без названия</string>
     <string name="opds_unsupported_format">Формат файла не поддерживается</string>
     <string name="opds_back">Назад</string>
+    <string name="opds_home">На главную</string>
+    <string name="open">Открыть</string>
     <string name="opds_refresh">Обновить</string>
     <string name="opds_search_hint">Поиск по каталогу</string>
     <string name="opds_show_password">Показать пароль</string>

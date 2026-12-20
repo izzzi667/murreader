@@ -38,7 +38,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -81,6 +83,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun OpdsScreen(
     onBack: () -> Unit,
+    onHome: () -> Unit = onBack,
+    onOpenBook: (String) -> Unit = {},
     viewModel: OpdsViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -91,9 +95,18 @@ fun OpdsScreen(
     val searchFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(state.message) {
+    val openLabel = stringResource(R.string.open)
+    LaunchedEffect(state.message, state.messageBookId) {
         val message = state.message ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        val bookId = state.messageBookId
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = if (bookId != null) openLabel else null,
+            duration = if (bookId != null) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed && bookId != null) {
+            onOpenBook(bookId)
+        }
         viewModel.consumeMessage()
     }
 
@@ -140,6 +153,14 @@ fun OpdsScreen(
                 },
                 actions = {
                     if (state.catalog != null) {
+                        IconButton(
+                            onClick = onHome,
+                        ) {
+                            AppIcon(
+                                MurIcons.Home,
+                                contentDescription = stringResource(R.string.opds_home),
+                            )
+                        }
                         if (state.feed?.searchUrl != null) {
                             IconButton(onClick = { searchOpen = !searchOpen }) {
                                 AppIcon(
@@ -205,7 +226,7 @@ fun OpdsScreen(
                         )
                     }
                     Box(Modifier.weight(1f)) {
-                        CatalogContent(state = state, viewModel = viewModel)
+                        CatalogContent(state = state, viewModel = viewModel, onOpenBook = onOpenBook)
                     }
                 }
             }
@@ -278,7 +299,11 @@ private fun CatalogPicker(catalogs: List<OpdsCatalog>, onOpen: (OpdsCatalog) -> 
 }
 
 @Composable
-private fun CatalogContent(state: OpdsUiState, viewModel: OpdsViewModel) {
+private fun CatalogContent(
+    state: OpdsUiState,
+    viewModel: OpdsViewModel,
+    onOpenBook: (String) -> Unit,
+) {
     when {
         state.loading && state.feed == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -324,7 +349,7 @@ private fun CatalogContent(state: OpdsUiState, viewModel: OpdsViewModel) {
                     contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 ) {
                     itemsIndexed(feed.entries, key = { index, entry -> "$index:${entry.id}" }) { _, entry ->
-                        EntryRow(entry = entry, state = state, viewModel = viewModel)
+                        EntryRow(entry = entry, state = state, viewModel = viewModel, onOpenBook = onOpenBook)
                     }
                     if (feed.nextUrl != null) {
                         item(key = "next") {
@@ -351,7 +376,12 @@ private fun CatalogContent(state: OpdsUiState, viewModel: OpdsViewModel) {
 }
 
 @Composable
-private fun EntryRow(entry: OpdsEntry, state: OpdsUiState, viewModel: OpdsViewModel) {
+private fun EntryRow(
+    entry: OpdsEntry,
+    state: OpdsUiState,
+    viewModel: OpdsViewModel,
+    onOpenBook: (String) -> Unit,
+) {
     val hasSupportedAcquisition = entry.acquisitions.any { it.bookFormat() != null }
     when {
         entry.navigationUrl != null && !hasSupportedAcquisition -> ListItem(
@@ -414,7 +444,7 @@ private fun EntryRow(entry: OpdsEntry, state: OpdsUiState, viewModel: OpdsViewMo
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             supported.forEach { acquisition ->
-                                DownloadButton(acquisition, state, viewModel, entry)
+                                DownloadButton(acquisition, state, viewModel, entry, onOpenBook)
                             }
                         }
                     }
@@ -437,18 +467,25 @@ private fun DownloadButton(
     state: OpdsUiState,
     viewModel: OpdsViewModel,
     entry: OpdsEntry,
+    onOpenBook: (String) -> Unit,
 ) {
     val key = acquisition.url
     val downloading = key in state.downloading
-    val downloaded = key in state.downloaded
+    val downloadedBookId = state.downloaded[key]
     FilledTonalButton(
-        onClick = { viewModel.download(entry, acquisition) },
-        enabled = !downloading && !downloaded,
+        onClick = {
+            if (downloadedBookId != null) onOpenBook(downloadedBookId)
+            else viewModel.download(entry, acquisition)
+        },
+        enabled = !downloading,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
     ) {
         when {
             downloading -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            downloaded -> AppIcon(MurIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            downloadedBookId != null -> Text(
+                stringResource(R.string.open),
+                style = MaterialTheme.typography.labelMedium,
+            )
             else -> Text(acquisition.formatLabel(), style = MaterialTheme.typography.labelMedium)
         }
     }

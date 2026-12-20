@@ -230,6 +230,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { annotationsStore.removeBookmark(bookId, bookmarkId) }
     }
 
+    /** Отмечает книгу сердечком «Понравилась» и сохраняет признак в индексе библиотеки. */
+    fun setBookLiked(book: Book, liked: Boolean) {
+        if (book.liked == liked) return
+        val updated = book.copy(liked = liked)
+        _state.update { state ->
+            state.copy(books = state.books.map { if (it.id == book.id) updated else it })
+        }
+        viewModelScope.launch { repository.updateBook(updated) }
+    }
+
+    fun toggleBookLiked(book: Book) = setBookLiked(book, !book.liked)
+
     fun setLibraryViewMode(mode: LibraryViewMode) {
         viewModelScope.launch { settingsStore.updateLibraryViewMode(mode) }
     }

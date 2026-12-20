@@ -114,7 +114,17 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxSize()
                                             .windowInsetsPadding(WindowInsets.safeDrawing),
                                     ) {
-                                        OpdsScreen(onBack = { navController.popBackStack() })
+                                        OpdsScreen(
+                                            onBack = { navController.popBackStack() },
+                                            onHome = {
+                                                if (!navController.popBackStack("library", inclusive = false)) {
+                                                    navController.navigate("library") {
+                                                        popUpTo(navController.graph.id) { inclusive = true }
+                                                    }
+                                                }
+                                            },
+                                            onOpenBook = { id -> navController.navigate("reader/$id") },
+                                        )
                                     }
                                 }
                                 composable("reader/{bookId}") { entry ->

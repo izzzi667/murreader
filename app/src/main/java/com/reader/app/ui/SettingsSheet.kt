@@ -1150,6 +1150,11 @@ private enum class AboutLicense(
     @StringRes val licenseRes: Int,
     @StringRes val noticeRes: Int,
 ) {
+    MurReader(
+        R.string.about_license_murreader,
+        R.string.about_license_mit,
+        R.string.about_license_murreader_notice,
+    ),
     Compose(
         R.string.about_license_compose,
         R.string.about_license_apache,

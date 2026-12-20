@@ -40,9 +40,11 @@ data class OpdsUiState(
     val error: String? = null,
     /** Ссылки, которые сейчас скачиваются (по адресу acquisition). */
     val downloading: Set<String> = emptySet(),
-    /** Уже скачанные в этой сессии ссылки: показываем галочку. */
-    val downloaded: Set<String> = emptySet(),
+    /** Уже скачанные в этой сессии ссылки: адрес acquisition → id книги для открытия. */
+    val downloaded: Map<String, String> = emptyMap(),
     val message: String? = null,
+    /** Если сообщение про добавленную книгу — её id для действия «Открыть». */
+    val messageBookId: String? = null,
 )
 
 class OpdsViewModel(application: Application) : AndroidViewModel(application) {
@@ -113,7 +115,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         val catalog = current.catalog ?: return
         val searchUrl = current.feed?.searchUrl
         if (searchUrl == null) {
-            _state.update { it.copy(message = text(R.string.opds_search_unsupported)) }
+            _state.update { it.copy(message = text(R.string.opds_search_unsupported), messageBookId = null) }
             return
         }
         val crumb = OpdsCrumb(current.feed?.title?.ifBlank { null } ?: catalog.name, current.feedUrl ?: catalog.url)
@@ -172,7 +174,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         if (current.loadingMore || current.loading) return
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            _state.update { it.copy(loadingMore = true, message = null) }
+            _state.update { it.copy(loadingMore = true, message = null, messageBookId = null) }
             try {
                 val page = repository.fetch(catalog, next)
                 _state.update { state ->
@@ -202,6 +204,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             loadingMore = false,
                             message = text(R.string.opds_load_more_failed, e.userMessage()),
+                            messageBookId = null,
                         )
                     }
                 }
@@ -214,7 +217,9 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         val key = acquisition.url
         if (key in _state.value.downloading) return
         viewModelScope.launch {
-            _state.update { it.copy(downloading = it.downloading + key, message = null) }
+            _state.update {
+                it.copy(downloading = it.downloading + key, message = null, messageBookId = null)
+            }
             val result = try {
                 Result.success(repository.download(catalog, entry, acquisition))
             } catch (e: CancellationException) {
@@ -226,7 +231,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { state ->
                 state.copy(
                     downloading = state.downloading - key,
-                    downloaded = if (book != null) state.downloaded + key else state.downloaded,
+                    downloaded = if (book != null) state.downloaded + (key to book.id) else state.downloaded,
                     message = result.fold(
                         onSuccess = {
                             if (it != null) text(R.string.opds_downloaded, it.title)
@@ -234,6 +239,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
                         },
                         onFailure = { text(R.string.opds_download_failed, it.userMessage()) },
                     ),
+                    messageBookId = book?.id,
                 )
             }
             // Обложка догружается отдельно и не задерживает сообщение об успешном импорте.
@@ -254,17 +260,17 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val saved = repository.saveCatalog(catalog)
-                _state.update { it.copy(message = text(R.string.opds_catalog_saved, saved.name)) }
+                _state.update { it.copy(message = text(R.string.opds_catalog_saved, saved.name), messageBookId = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(message = text(R.string.opds_catalog_save_failed, e.userMessage())) }
+                _state.update { it.copy(message = text(R.string.opds_catalog_save_failed, e.userMessage()), messageBookId = null) }
             }
         }
     }
 
     fun consumeMessage() {
-        _state.update { it.copy(message = null) }
+        _state.update { it.copy(message = null, messageBookId = null) }
     }
 
     private fun text(id: Int, vararg args: Any): String =

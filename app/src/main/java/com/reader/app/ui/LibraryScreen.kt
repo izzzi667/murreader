@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -44,6 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -65,6 +67,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -97,6 +101,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -224,7 +229,13 @@ private fun LibrarySort.labelRes(): Int = when (this) {
 private const val READING_MIN = 0.001f
 private const val READ_MIN = 0.999f
 
+/** Тёплый красно-розовый цвет сердечка «Понравилась» на всех темах. */
+private val LikedHeartColor = Color(0xFFD9536F)
+
 private fun Int.shortBadge(): String = if (this > 99) "99+" else toString()
+
+/** Ключ автора для группировки книг в разделе «Авторы». */
+private fun authorKeyOf(book: Book): String = book.author?.trim().orEmpty()
 
 /** Подразделы библиотеки по состоянию чтения книги. */
 private enum class BooksFilter(@StringRes val labelRes: Int) {
@@ -232,11 +243,13 @@ private enum class BooksFilter(@StringRes val labelRes: Int) {
     Reading(R.string.library_filter_reading),
     Read(R.string.library_filter_read),
     Unread(R.string.library_filter_unread),
+    Liked(R.string.library_filter_liked),
 }
 
 @StringRes
 private fun BooksFilter.titleRes(): Int = when (this) {
     BooksFilter.All -> R.string.library_all_books
+    BooksFilter.Liked -> R.string.library_liked_books
     else -> labelRes
 }
 
@@ -279,11 +292,21 @@ fun LibraryScreen(
     var bookFilter by rememberSaveable { mutableStateOf(BooksFilter.All) }
     var bookSearchOpen by rememberSaveable { mutableStateOf(false) }
     var bookQuery by rememberSaveable { mutableStateOf("") }
+    var authorSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var authorQuery by rememberSaveable { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val quoteCount = state.quotes.values.sumOf { it.size }
     val bookmarkCount = state.bookmarks.values.sumOf { it.size }
     val bookmarkCounts = remember(state.bookmarks) { state.bookmarks.mapValues { it.value.size } }
+    val authorGroups = remember(state.books) {
+        state.books
+            .groupBy { authorKeyOf(it) }
+            .map { (key, books) -> key to books.sortedBy { it.title.lowercase() } }
+            .sortedWith(compareBy({ it.first.isBlank() }, { it.first.lowercase() }))
+    }
+    val authorCount = authorGroups.size
+    var selectedAuthor by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var openingBook by remember { mutableStateOf<Book?>(null) }
     val openingProgress = remember { Animatable(0f) }
@@ -319,6 +342,10 @@ fun LibraryScreen(
         }
     }
 
+    BackHandler(enabled = tab == 1 && selectedAuthor != null) {
+        selectedAuthor = null
+    }
+
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
@@ -350,6 +377,19 @@ fun LibraryScreen(
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
+                        } else if (tab == 1 && selectedAuthor == null) {
+                            IconButton(
+                                onClick = {
+                                    authorSearchOpen = !authorSearchOpen
+                                    if (!authorSearchOpen) authorQuery = ""
+                                },
+                            ) {
+                                AppIcon(
+                                    if (authorSearchOpen) MurIcons.Close else MurIcons.Search,
+                                    contentDescription = stringResource(R.string.search),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                         IconButton(onClick = { showSettings = true }) {
                             AppIcon(
@@ -361,26 +401,19 @@ fun LibraryScreen(
                     },
                 )
                 if (tab == 0 && bookSearchOpen) {
-                    OutlinedTextField(
+                    CompactLibrarySearchField(
                         value = bookQuery,
                         onValueChange = { bookQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        placeholder = { Text(stringResource(R.string.library_search_hint)) },
-                        leadingIcon = { AppIcon(MurIcons.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (bookQuery.isNotEmpty()) {
-                                IconButton(onClick = { bookQuery = "" }) {
-                                    AppIcon(
-                                        MurIcons.Close,
-                                        contentDescription = stringResource(R.string.search_clear),
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        placeholder = stringResource(R.string.library_search_hint),
+                        onClear = { bookQuery = "" },
+                    )
+                }
+                if (tab == 1 && selectedAuthor == null && authorSearchOpen) {
+                    CompactLibrarySearchField(
+                        value = authorQuery,
+                        onValueChange = { authorQuery = it },
+                        placeholder = stringResource(R.string.authors_search_hint),
+                        onClear = { authorQuery = "" },
                     )
                 }
             }
@@ -407,74 +440,97 @@ fun LibraryScreen(
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                val itemColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                )
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (state.books.isNotEmpty()) {
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ) { Text(state.books.size.shortBadge()) }
-                                }
-                            },
-                        ) {
-                            AppIcon(
-                                MurIcons.MenuBook,
-                                contentDescription = null,
-                            )
-                        }
-                    },
-                    label = { Text(stringResource(R.string.library_tab_books)) },
-                    colors = itemColors,
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (quoteCount > 0) {
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ) { Text(quoteCount.shortBadge()) }
-                                }
-                            },
-                        ) {
-                            AppIcon(MurIcons.FormatQuote, contentDescription = null)
-                        }
-                    },
-                    label = { Text(stringResource(R.string.quotes)) },
-                    colors = itemColors,
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (bookmarkCount > 0) {
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ) { Text(bookmarkCount.shortBadge()) }
-                                }
-                            },
-                        ) {
-                            AppIcon(MurIcons.Bookmark, contentDescription = null)
-                        }
-                    },
-                    label = { Text(stringResource(R.string.bookmarks)) },
-                    colors = itemColors,
-                )
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (state.books.isNotEmpty()) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ) { Text(state.books.size.shortBadge()) }
+                                    }
+                                },
+                            ) {
+                                AppIcon(
+                                    MurIcons.MenuBook,
+                                    contentDescription = null,
+                                )
+                            }
+                        },
+                        label = { Text(stringResource(R.string.library_tab_books)) },
+                        colors = itemColors,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1,
+                        onClick = {
+                            selectedAuthor = null
+                            tab = 1
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (authorCount > 0) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ) { Text(authorCount.shortBadge()) }
+                                    }
+                                },
+                            ) {
+                                AppIcon(MurIcons.Person, contentDescription = null)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.library_tab_authors)) },
+                        colors = itemColors,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (quoteCount > 0) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ) { Text(quoteCount.shortBadge()) }
+                                    }
+                                },
+                            ) {
+                                AppIcon(MurIcons.FormatQuote, contentDescription = null)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.quotes)) },
+                        colors = itemColors,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 3,
+                        onClick = { tab = 3 },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (bookmarkCount > 0) {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        ) { Text(bookmarkCount.shortBadge()) }
+                                    }
+                                },
+                            ) {
+                                AppIcon(MurIcons.Bookmark, contentDescription = null)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.bookmarks)) },
+                        colors = itemColors,
+                    )
                 }
             }
         },
@@ -533,7 +589,30 @@ fun LibraryScreen(
                     onViewModeChange = viewModel::setLibraryViewMode,
                 )
 
-                1 -> QuotesTab(
+                1 -> AuthorsTab(
+                    state = state,
+                    groups = authorGroups,
+                    selectedAuthor = selectedAuthor,
+                    query = authorQuery,
+                    onSelectAuthor = { author ->
+                        selectedAuthor = author
+                        if (author != null) {
+                            authorSearchOpen = false
+                            authorQuery = ""
+                        }
+                    },
+                    viewMode = settings.libraryViewMode,
+                    sort = settings.librarySort,
+                    viewModel = viewModel,
+                    bookmarkCounts = bookmarkCounts,
+                    progressDisplay = settings.progressDisplay,
+                    onSortChange = viewModel::setLibrarySort,
+                    onOpenBook = { book -> openBookAnimated(book) },
+                    onBookMenu = { actionBook = it },
+                    onViewModeChange = viewModel::setLibraryViewMode,
+                )
+
+                2 -> QuotesTab(
                     quotes = state.quotes,
                     books = state.books,
                     colorNames = settings.quoteColorNames,
@@ -617,6 +696,16 @@ fun LibraryScreen(
                     )
                 }
                 HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                BookMenuItem(
+                    icon = if (book.liked) MurIcons.Favorite else MurIcons.FavoriteBorder,
+                    text = stringResource(
+                        if (book.liked) R.string.unlike_book else R.string.like_book,
+                    ),
+                    onClick = {
+                        viewModel.setBookLiked(book, !book.liked)
+                        actionBook = null
+                    },
+                )
                 BookMenuItem(
                     icon = if (isRead) MurIcons.Close else MurIcons.Check,
                     text = stringResource(
@@ -719,6 +808,7 @@ private fun BooksTab(
     onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
+    authorMode: Boolean = false,
 ) {
     val inProgress = remember(state.books, state.progress) {
         state.books.filter { book ->
@@ -746,11 +836,12 @@ private fun BooksTab(
 
             BooksFilter.Read -> searchedBooks.filter { (state.progress[it.id] ?: 0f) >= READ_MIN }
             BooksFilter.Unread -> searchedBooks.filter { (state.progress[it.id] ?: 0f) <= READING_MIN }
+            BooksFilter.Liked -> searchedBooks.filter { it.liked }
         }
     }
     val searching = searchQuery.isNotBlank()
     // Лента «Продолжить чтение» нужна только в общем разделе без поиска.
-    val continueBooks = if (filter == BooksFilter.All && !searching) inProgress else emptyList()
+    val continueBooks = if (!authorMode && filter == BooksFilter.All && !searching) inProgress else emptyList()
 
     when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -762,8 +853,9 @@ private fun BooksTab(
         }
 
         else -> Column(Modifier.fillMaxSize()) {
-            BooksFilterTabs(filter, onFilterChange)
+            if (!authorMode) BooksFilterTabs(filter, onFilterChange)
             val sectionTitle = when {
+                authorMode -> stringResource(R.string.author_books_section)
                 searching -> stringResource(R.string.library_search_results)
                 continueBooks.isNotEmpty() && viewMode != LibraryViewMode.Shelf ->
                     stringResource(R.string.continue_reading)
@@ -798,6 +890,7 @@ private fun BooksTab(
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
                                     onBookMenu = onBookMenu,
+                                    onToggleLiked = viewModel::toggleBookLiked,
                                 )
                             }
                         }
@@ -816,6 +909,7 @@ private fun BooksTab(
                                     ),
                                     onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
+                                    onToggleLiked = { viewModel.toggleBookLiked(book) },
                                 )
                             }
                         }
@@ -846,6 +940,7 @@ private fun BooksTab(
                                     coverFile = viewModel::coverFile,
                                     onOpenBook = onOpenBook,
                                     onBookMenu = onBookMenu,
+                                    onToggleLiked = viewModel::toggleBookLiked,
                                 )
                             }
                         }
@@ -866,6 +961,7 @@ private fun BooksTab(
                                     ),
                                     onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
+                                    onToggleLiked = { viewModel.toggleBookLiked(book) },
                                 )
                             }
                         }
@@ -882,6 +978,7 @@ private fun BooksTab(
                         onViewModeChange = onViewModeChange,
                         onOpenBook = onOpenBook,
                         onBookMenu = onBookMenu,
+                        onToggleLiked = viewModel::toggleBookLiked,
                     )
                 }
             }
@@ -890,50 +987,275 @@ private fun BooksTab(
 }
 
 @Composable
-private fun BooksFilterTabs(
-    filter: BooksFilter,
-    onFilterChange: (BooksFilter) -> Unit,
+private fun AuthorsTab(
+    state: LibraryUiState,
+    groups: List<Pair<String, List<Book>>>,
+    selectedAuthor: String?,
+    query: String,
+    onSelectAuthor: (String?) -> Unit,
+    viewMode: LibraryViewMode,
+    sort: LibrarySort,
+    viewModel: LibraryViewModel,
+    bookmarkCounts: Map<String, Int>,
+    progressDisplay: ProgressDisplay,
+    onSortChange: (LibrarySort) -> Unit,
+    onOpenBook: (Book) -> Unit,
+    onBookMenu: (Book) -> Unit,
+    onViewModeChange: (LibraryViewMode) -> Unit,
 ) {
-    Column {
-        Row(Modifier.fillMaxWidth()) {
-            BooksFilter.entries.forEach { option ->
-                val selected = filter == option
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clickable { onFilterChange(option) }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+    val unknownAuthor = stringResource(R.string.unknown_author)
+    val needle = query.trim()
+    val visibleGroups = remember(groups, needle, unknownAuthor) {
+        if (needle.isEmpty()) {
+            groups
+        } else {
+            groups.filter { (key, _) ->
+                key.ifBlank { unknownAuthor }.contains(needle, ignoreCase = true)
+            }
+        }
+    }
+    if (selectedAuthor != null) {
+        val authorBooks = remember(state.books, selectedAuthor) {
+            state.books.filter { authorKeyOf(it) == selectedAuthor }
+        }
+        val displayName = selectedAuthor.ifBlank { unknownAuthor }
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, top = 4.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { onSelectAuthor(null) }) {
+                    AppIcon(
+                        MurIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.opds_back),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
                     Text(
-                        stringResource(option.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        pluralStringResource(R.plurals.book_count, authorBooks.size, authorBooks.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                BooksTab(
+                    state = state.copy(books = authorBooks),
+                    viewMode = viewMode,
+                    sort = sort,
+                    viewModel = viewModel,
+                    filter = BooksFilter.All,
+                    bookmarkCounts = bookmarkCounts,
+                    progressDisplay = progressDisplay,
+                    searchQuery = "",
+                    onFilterChange = {},
+                    onSortChange = onSortChange,
+                    onOpenBook = onOpenBook,
+                    onBookMenu = onBookMenu,
+                    onViewModeChange = onViewModeChange,
+                    authorMode = true,
+                )
+            }
+        }
+        return
+    }
+    when {
+        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+
+        state.books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyLibrary()
+        }
+
+        else -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (visibleGroups.isEmpty()) {
+                item(key = "empty") {
+                    EmptyBooksSection(stringResource(R.string.search_nothing_found))
+                }
+            } else {
+                items(visibleGroups, key = { it.first.ifBlank { "__no_author__" } }) { (key, books) ->
+                    AuthorCard(
+                        name = key.ifBlank { unknownAuthor },
+                        bookCount = books.size,
+                        onClick = { onSelectAuthor(key) },
                     )
                 }
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            BooksFilter.entries.forEach { option ->
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(
-                            if (filter == option) MaterialTheme.colorScheme.primary
-                            else Color.Transparent,
-                        ),
+    }
+}
+
+@Composable
+private fun AuthorCard(
+    name: String,
+    bookCount: Int,
+    onClick: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name.firstOrNull()?.uppercase() ?: "?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    pluralStringResource(R.plurals.book_count, bookCount, bookCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AppIcon(
+                MurIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+/** Компактное однострочное поле поиска в шапке библиотеки (книги и авторы). */
+@Composable
+private fun CompactLibrarySearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onClear: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .height(42.dp),
+        shape = RoundedCornerShape(21.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(
+                MurIcons.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        placeholder,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    AppIcon(
+                        MurIcons.Close,
+                        contentDescription = stringResource(R.string.search_clear),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                Spacer(Modifier.size(8.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BooksFilterTabs(
+    filter: BooksFilter,
+    onFilterChange: (BooksFilter) -> Unit,
+) {
+    val entries = BooksFilter.entries
+    ScrollableTabRow(
+        selectedTabIndex = entries.indexOf(filter).coerceAtLeast(0),
+        modifier = Modifier.fillMaxWidth(),
+        edgePadding = 8.dp,
+        containerColor = Color.Transparent,
+    ) {
+        entries.forEach { option ->
+            Tab(
+                selected = filter == option,
+                onClick = { onFilterChange(option) },
+                text = {
+                    Text(
+                        stringResource(option.labelRes),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -1064,6 +1386,7 @@ private fun ContinueReadingSection(
     coverFile: (Book) -> File?,
     onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
+    onToggleLiked: (Book) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(books, key = { it.id }) { book ->
@@ -1079,6 +1402,7 @@ private fun ContinueReadingSection(
                 ).orEmpty(),
                 onClick = { onOpenBook(book) },
                 onLongPress = { onBookMenu(book) },
+                onToggleLiked = { onToggleLiked(book) },
             )
         }
     }
@@ -1110,6 +1434,7 @@ private fun ContinueBookCard(
     progressText: String,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    onToggleLiked: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -1167,6 +1492,19 @@ private fun ContinueBookCard(
                     )
                 }
             }
+            IconButton(
+                onClick = onToggleLiked,
+                modifier = Modifier.size(32.dp),
+            ) {
+                AppIcon(
+                    if (book.liked) MurIcons.Favorite else MurIcons.FavoriteBorder,
+                    contentDescription = stringResource(
+                        if (book.liked) R.string.unlike_book else R.string.like_book,
+                    ),
+                    tint = if (book.liked) LikedHeartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -1180,6 +1518,7 @@ private fun GridBookCard(
     progressText: String?,
     onClick: () -> Unit,
     onMenu: () -> Unit,
+    onToggleLiked: () -> Unit,
 ) {
     Column(
         Modifier
@@ -1207,6 +1546,25 @@ private fun GridBookCard(
                         .height(5.dp)
                         .padding(horizontal = 0.dp),
                     trackColor = Color.Black.copy(alpha = 0.35f),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                    .clickable(onClick = onToggleLiked),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    if (book.liked) MurIcons.Favorite else MurIcons.FavoriteBorder,
+                    contentDescription = stringResource(
+                        if (book.liked) R.string.unlike_book else R.string.like_book,
+                    ),
+                    tint = if (book.liked) LikedHeartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
@@ -1266,6 +1624,7 @@ private fun ShelfBooks(
     onViewModeChange: (LibraryViewMode) -> Unit,
     onOpenBook: (Book) -> Unit,
     onBookMenu: (Book) -> Unit,
+    onToggleLiked: (Book) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = 4.dp
@@ -1307,6 +1666,7 @@ private fun ShelfBooks(
                                     bookmarkCount = bookmarkCounts[book.id] ?: 0,
                                     onClick = { onOpenBook(book) },
                                     onMenu = { onBookMenu(book) },
+                                    onToggleLiked = { onToggleLiked(book) },
                                 )
                             }
                         }
@@ -1341,6 +1701,7 @@ private fun BookSpine(
     bookmarkCount: Int,
     onClick: () -> Unit,
     onMenu: () -> Unit,
+    onToggleLiked: () -> Unit,
 ) {
     val hash = remember(book.id, book.title) { bookColorIndex(book) }
     val title = book.title.ifBlank { stringResource(R.string.opds_untitled) }
@@ -1384,6 +1745,22 @@ private fun BookSpine(
             .height(height + ribbonHeight),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        if (book.liked) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .size(22.dp)
+                    .clickable(onClick = onToggleLiked),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    MurIcons.Favorite,
+                    contentDescription = stringResource(R.string.unlike_book),
+                    tint = LikedHeartColor,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
         if (bookmarkCount > 0) {
             val shown = minOf(bookmarkCount, 3)
             val ribbonGap = 2.dp
@@ -1744,6 +2121,7 @@ private fun BookRow(
     progressText: String?,
     onClick: () -> Unit,
     onMenu: () -> Unit,
+    onToggleLiked: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -1800,6 +2178,15 @@ private fun BookRow(
                         )
                     }
                 }
+            }
+            IconButton(onClick = onToggleLiked) {
+                AppIcon(
+                    if (book.liked) MurIcons.Favorite else MurIcons.FavoriteBorder,
+                    contentDescription = stringResource(
+                        if (book.liked) R.string.unlike_book else R.string.like_book,
+                    ),
+                    tint = if (book.liked) LikedHeartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             IconButton(onClick = onMenu) {
                 AppIcon(MurIcons.MoreVert, contentDescription = stringResource(R.string.more))

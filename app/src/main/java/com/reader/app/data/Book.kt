@@ -36,6 +36,8 @@ data class Book(
     val coverFileName: String? = null,
     /** Оценка числа страниц, сохраняется после первого разбора книги. */
     val pageCount: Int = 0,
+    /** Понравилась: пользователь отмечает сердечком и может фильтровать такие книги. */
+    val liked: Boolean = false,
 ) {
     /** Запасная оценка страниц по размеру файла, пока книга не разобрана. */
     fun approximatePageCount(): Int =
