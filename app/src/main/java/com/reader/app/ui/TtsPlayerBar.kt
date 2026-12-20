@@ -77,8 +77,11 @@ internal fun TtsPlayerBar(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
     ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
             Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
                 .then(if (navigationPadding) Modifier.navigationBarsPadding() else Modifier)
                 .padding(horizontal = 10.dp + cornerExtra, vertical = 4.dp),
         ) {
@@ -224,6 +227,7 @@ internal fun TtsPlayerBar(
                     }
                 }
             }
+        }
         }
     }
 }

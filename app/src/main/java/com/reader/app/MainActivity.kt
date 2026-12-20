@@ -1,5 +1,6 @@
 package com.reader.app
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -24,6 +25,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.reader.app.data.AppIconTheme
+import com.reader.app.data.AppOrientation
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
@@ -53,6 +55,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settingsStore = remember { SettingsStore(applicationContext) }
             val settings by settingsStore.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
+
+            // Блокировка ориентации по выбору пользователя.
+            LaunchedEffect(settings.orientation) {
+                requestedOrientation = when (settings.orientation) {
+                    AppOrientation.Auto -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    AppOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    AppOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            }
 
             // Что открыть при запуске: библиотеку или последнюю книгу.
             var startDestination by remember { mutableStateOf<String?>(null) }

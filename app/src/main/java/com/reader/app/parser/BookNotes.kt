@@ -4,7 +4,6 @@ import com.reader.app.data.BookFormat
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.io.File
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 /** Достаёт текст примечания по ссылке из книги (когда он не был извлечён при разборе). */
@@ -14,46 +13,79 @@ object BookNotes {
      * [target] для EPUB — «путь#id», для HTML — «#id».
      * Для FB2 текст уже лежит в [NoteLink.noteText], сюда он не попадает.
      */
-    fun load(file: File, format: BookFormat, target: String): String? {
+    fun load(file: File, format: BookFormat, target: String): String? =
+        loadAll(file, format, listOf(target))[target]
+
+    /**
+     * Загружает тексты сразу нескольких примечаний (например, для озвучки):
+     * EPUB открывается один раз, а нужные xhtml-файлы разбираются с кэшем.
+     */
+    fun loadAll(file: File, format: BookFormat, targets: Collection<String>): Map<String, String> {
+        val unique = targets.filter { it.isNotBlank() }.distinct()
+        if (unique.isEmpty()) return emptyMap()
         return when (format) {
-            BookFormat.EPUB -> loadEpub(file, target)
+            BookFormat.EPUB -> loadEpubAll(file, unique)
             BookFormat.HTML -> {
                 val document = file.inputStream().use { Jsoup.parse(it, null, "") }
-                noteText(document, target.substringAfter('#', ""))
+                unique.mapNotNull { target ->
+                    noteText(document, target.substringAfter('#', ""))?.let { target to it }
+                }.toMap()
             }
 
-            else -> null
+            else -> emptyMap()
         }
     }
 
-    private fun loadEpub(file: File, target: String): String? {
-        val path = target.substringBefore('#')
-        val id = target.substringAfter('#', "")
-        if (id.isEmpty()) return null
+    private fun loadEpubAll(file: File, targets: List<String>): Map<String, String> {
+        val result = mutableMapOf<String, String>()
         ZipFile(file).use { zip ->
-            fun from(entry: ZipEntry): String? =
-                zip.getInputStream(entry).use { stream ->
-                    noteText(Jsoup.parse(stream, "UTF-8", ""), id)
+            val documents = mutableMapOf<String, Document?>()
+            fun document(path: String): Document? {
+                if (documents.containsKey(path)) return documents[path]
+                val entry = zip.getEntry(path)
+                val parsed = entry?.let { found ->
+                    zip.getInputStream(found).use { stream ->
+                        Jsoup.parse(stream, "UTF-8", "")
+                    }
                 }
+                documents[path] = parsed
+                return parsed
+            }
 
-            zip.getEntry(path)?.let { entry ->
-                from(entry)?.let { return it }
+            val unresolved = mutableListOf<String>()
+            targets.forEach { target ->
+                val path = target.substringBefore('#')
+                val id = target.substringAfter('#', "")
+                if (id.isEmpty()) return@forEach
+                val text = document(path)?.let { noteText(it, id) }
+                if (text != null) result[target] = text else unresolved += target
             }
-            // Встречаются EPUB, где ссылка ведёт не в тот файл (например,
-            // notes.xhtml вместо notes1.xhtml): ищем якорь по остальным xhtml.
-            val entries = zip.entries().asSequence()
-                .filter { entry ->
-                    !entry.isDirectory &&
-                        entry.name != path &&
-                        (entry.name.endsWith(".xhtml") || entry.name.endsWith(".html") ||
-                            entry.name.endsWith(".htm"))
+            if (unresolved.isNotEmpty()) {
+                // Встречаются EPUB, где ссылка ведёт не в тот файл (например,
+                // notes.xhtml вместо notes1.xhtml): ищем якорь по остальным xhtml.
+                val entries = zip.entries().asSequence()
+                    .filter { entry ->
+                        !entry.isDirectory &&
+                            (entry.name.endsWith(".xhtml") || entry.name.endsWith(".html") ||
+                                entry.name.endsWith(".htm"))
+                    }
+                    .sortedByDescending { it.name.contains("note", ignoreCase = true) }
+                    .toList()
+                for (target in unresolved) {
+                    val id = target.substringAfter('#', "")
+                    if (id.isEmpty()) continue
+                    for (entry in entries) {
+                        if (entry.name == target.substringBefore('#')) continue
+                        val text = document(entry.name)?.let { noteText(it, id) }
+                        if (text != null) {
+                            result[target] = text
+                            break
+                        }
+                    }
                 }
-                .sortedByDescending { it.name.contains("note", ignoreCase = true) }
-            for (entry in entries) {
-                from(entry)?.let { return it }
             }
-            return null
         }
+        return result
     }
 
     private fun noteText(document: Document, id: String): String? {

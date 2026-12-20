@@ -14,7 +14,7 @@ import java.security.MessageDigest
  * Версия формата кэша: увеличивать при изменении алгоритма разбивки
  * и при изменениях парсеров, меняющих структуру текста.
  */
-private const val PAGE_CACHE_VERSION = 6
+private const val PAGE_CACHE_VERSION = 7
 
 /** Сколько вариантов разбивки хранить на диск для одной книги. */
 private const val PAGE_CACHE_VARIANTS = 3
@@ -56,6 +56,7 @@ internal fun pageFingerprint(
         settings.fontSizeSp, settings.lineHeight, settings.font.name,
         settings.fontWeight.name, settings.align.name, settings.hyphenation, width, height,
         settings.paragraphGap, settings.firstLineIndent, settings.noteDisplay.name,
+        settings.twoColumnLandscape,
     ).joinToString("|")
     return MessageDigest.getInstance("MD5")
         .digest(raw.toByteArray())

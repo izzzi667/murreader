@@ -46,14 +46,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import com.reader.app.R
 
 /** Пара «обычная иконка / кошачья иконка» для одного действия интерфейса. */
 data class AppIconSpec(
     val vector: ImageVector,
-    @DrawableRes val catRes: Int,
+    /** Кошачья PNG-маска; null — иконка всегда остаётся обычной (Material). */
+    @DrawableRes val catRes: Int? = null,
 )
 
 /** Включена ли кошачья тема иконок (см. настройку «Тема иконок»). */
@@ -81,6 +84,8 @@ object MurIcons {
     val VisibilityOff = AppIconSpec(Icons.Filled.VisibilityOff, R.drawable.ic_cat_visibility_off)
     val Visibility = AppIconSpec(Icons.Filled.Visibility, R.drawable.ic_cat_visibility)
     val Settings = AppIconSpec(Icons.Filled.Settings, R.drawable.ic_cat_settings)
+    /** Обычный крестик для заголовка настроек: кошачий там выглядит неуместно. */
+    val ClosePlain = AppIconSpec(Icons.Filled.Close)
     val RecordVoiceOver = AppIconSpec(Icons.Filled.RecordVoiceOver, R.drawable.ic_cat_record_voice_over)
     val FormatQuote = AppIconSpec(Icons.Filled.FormatQuote, R.drawable.ic_cat_format_quote)
     val ChevronRight = AppIconSpec(Icons.Filled.ChevronRight, R.drawable.ic_cat_chevron_right)
@@ -111,11 +116,16 @@ fun AppIcon(
     modifier: Modifier = Modifier,
     tint: Color = LocalContentColor.current,
 ) {
-    if (LocalCatIcons.current) {
+    val catRes = icon.catRes
+    if (LocalCatIcons.current && catRes != null) {
+        // PNG-маски лежат в drawable-nodpi и имеют собственный размер 144 px:
+        // без ограничения Icon берёт его как dp и на планшете коты раздуваются.
+        // Как и у векторных иконок Material, по умолчанию это 24 dp; явный
+        // Modifier.size(...) у вызывающего кода имеет приоритет.
         Icon(
-            painter = painterResource(icon.catRes),
+            painter = painterResource(catRes),
             contentDescription = contentDescription,
-            modifier = modifier,
+            modifier = modifier.size(24.dp),
             tint = tint,
         )
     } else {

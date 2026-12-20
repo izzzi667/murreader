@@ -47,6 +47,7 @@
         <item quantity="other">%1$d закладки</item>
     </plurals>
     <string name="settings_tab_reader">Читалка</string>
+    <string name="settings_tab_screen">Экран</string>
     <string name="settings_tab_notes">Заметки</string>
     <string name="settings_tab_sources">Сервисы</string>
     <string name="settings_tab_backup">Копия</string>
@@ -254,9 +255,22 @@
     <string name="tts_pitch_value">%1$.2f×</string>
     <string name="tts_pitch_hint">Меняет высоту голоса, не меняя скорость и синтез: работает для системного TTS и Silero.</string>
     <string name="tts_dictionary">Словарь произношения</string>
-    <string name="tts_dictionary_placeholder">Витте=Виттэ</string>
-    <string name="tts_dictionary_hint">По одному правилу в строке: «слово=как произносить», регистр не важен. Например: Витте=Виттэ. Ударение для Silero — знаком + перед гласной: замок=з+амок или Витте=В+иттэ; можно ставить знак ударения над буквой. Пустая правая часть удаляет слово из озвучки.</string>
+    <string name="tts_dictionary_word">Слово</string>
+    <string name="tts_dictionary_pronunciation">Произношение</string>
+    <string name="tts_dictionary_placeholder">Витте</string>
+    <string name="tts_dictionary_pronunciation_placeholder">Виттэ</string>
+    <string name="tts_dictionary_add">Добавить слово</string>
+    <string name="tts_dictionary_hint">Укажите слово и как его произносить. Регистр не важен. Для ударения в Silero поставьте + перед гласной: з+амок или Ви́ттэ. Пустое произношение удаляет слово из озвучки.</string>
+    <string name="tts_notes">Примечания при озвучке</string>
+    <string name="tts_notes_skip">Не озвучивать</string>
+    <string name="tts_notes_lower">Читать ниже тоном</string>
+    <string name="tts_notes_hint">«Не озвучивать» пропускает маркеры и текст примечаний. «Читать ниже тоном» озвучивает текст примечания чуть более низким голосом.</string>
     <string name="tts_server">Адрес сервера Silero</string>
+    <string name="tts_api_key">API-ключ (необязательно)</string>
+    <string name="tts_api_key_placeholder">YOUR_API_KEY</string>
+    <string name="tts_api_key_hint">Если сервер требует авторизацию, ключ отправляется в заголовке Authorization: Bearer YOUR_API_KEY.</string>
+    <string name="tts_allow_self_signed">Самоподписанный сертификат</string>
+    <string name="tts_allow_self_signed_hint">Принимать самоподписанный HTTPS-сертификат этого сервера (только для Silero API).</string>
     <string name="tts_server_check">Проверить сервер</string>
     <string name="tts_server_ok">Сервер доступен, голосов: %1$d</string>
     <string name="tts_server_error">Не удалось подключиться: %1$s</string>
@@ -265,6 +279,8 @@
     <string name="tts_silero_hint">Сервер Silero API синтезирует MP3 по запросу POST /v1/audio/speech. Голоса: aidar, baya, kseniya, xenia, eugene.</string>
     <string name="tts_system_hint">Используется системный синтезатор Android (TextToSpeech). Голос и скорость можно менять прямо в плеере, тон голоса — здесь.</string>
     <string name="tts_loading">Синтез…</string>
+    <string name="tts_notification_channel">Озвучка книги</string>
+    <string name="tts_notification_channel_desc">Управление озвучкой книги в фоне</string>
     <string name="tts_play">Играть</string>
     <string name="tts_pause">Пауза</string>
     <string name="tts_previous">Предыдущий фрагмент</string>
@@ -333,4 +349,12 @@
     <string name="language_chinese">Китайский</string>
     <string name="language_japanese">Японский</string>
     <string name="language_korean">Корейский</string>
+    <!-- Ориентация и вёрстка -->
+    <string name="orientation">Ориентация экрана</string>
+    <string name="orientation_auto">Авто</string>
+    <string name="orientation_portrait">Портрет</string>
+    <string name="orientation_landscape">Альбомная</string>
+    <string name="orientation_hint">Блокирует поворот экрана во всём приложении: выберите «Портрет» или «Альбомная», либо оставьте «Авто».</string>
+    <string name="two_columns_landscape">Две колонки в альбомной ориентации</string>
+    <string name="two_columns_landscape_hint">В постраничном режиме текст в альбомной ориентации показывается в две колонки.</string>
 </resources>

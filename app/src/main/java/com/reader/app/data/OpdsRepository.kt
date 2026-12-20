@@ -136,8 +136,12 @@ class OpdsRepository(private val context: Context) {
         }
 
     private fun decodeCatalogs(raw: String?): List<OpdsCatalog> =
-        raw?.let { runCatching { json.decodeFromString<List<OpdsCatalog>>(it) }.getOrDefault(emptyList()) }
-            ?: emptyList()
+        if (raw == null) {
+            // Пока пользователь ничего не менял, в списке есть каталог по умолчанию.
+            listOf(DEFAULT_CATALOG)
+        } else {
+            runCatching { json.decodeFromString<List<OpdsCatalog>>(raw) }.getOrDefault(emptyList())
+        }
 
     /** Без схемы адрес бесполезен: по умолчанию считаем, что это https. */
     private fun normalizeUrl(url: String): String {
@@ -162,5 +166,12 @@ class OpdsRepository(private val context: Context) {
     companion object {
         /** Ключ DataStore со списком каталогов в JSON. */
         val KEY_CATALOGS = stringPreferencesKey("opds_catalogs")
+
+        /** Каталог OPDS по умолчанию — Библиотека Максима Мошкова. */
+        val DEFAULT_CATALOG = OpdsCatalog(
+            id = "lib-ru-moshkov",
+            name = "Библиотека Максима Мошкова",
+            url = "http://lib.ru/opds/",
+        )
     }
 }

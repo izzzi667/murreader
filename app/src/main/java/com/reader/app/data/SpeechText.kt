@@ -52,7 +52,8 @@ fun applySpeechDictionary(text: String, pronunciation: String): String {
     return result
 }
 
-private fun parseSpeechDictionary(raw: String): List<Pair<String, String>> =
+/** Разбирает словарь в список пар «слово → произношение» для редактора настроек. */
+fun parseSpeechDictionaryRows(raw: String): List<Pair<String, String>> =
     raw.lineSequence().mapNotNull { line ->
         val trimmed = line.trim()
         if (trimmed.isEmpty() || trimmed.startsWith("#")) return@mapNotNull null
@@ -61,7 +62,17 @@ private fun parseSpeechDictionary(raw: String): List<Pair<String, String>> =
         val from = trimmed.substring(0, separator).trim()
         val replacement = trimmed.substring(separator + 1).trim()
         if (from.isEmpty()) null else from to replacement
-    }.sortedByDescending { it.first.length }.toList()
+    }.toList()
+
+/** Собирает пары редактора обратно в хранимый формат «слово=произношение». */
+fun formatSpeechDictionaryRows(rows: List<Pair<String, String>>): String =
+    rows.mapNotNull { (word, replacement) ->
+        val from = word.trim()
+        if (from.isEmpty()) null else "$from=${replacement.trim()}"
+    }.joinToString("\n")
+
+private fun parseSpeechDictionary(raw: String): List<Pair<String, String>> =
+    parseSpeechDictionaryRows(raw).sortedByDescending { it.first.length }
 
 /** Превращает знак ударения после гласной (`а́`) в понятный Silero `+` перед гласной. */
 private fun normalizeStressMarks(text: String): String {

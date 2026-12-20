@@ -22,11 +22,17 @@ enum class LibraryViewMode { List, Grid, Shelf }
 enum class LibrarySort { Added, Title, Author }
 enum class ProgressDisplay { Percent, Pages }
 
+/** Ориентация экрана приложения: системная, только портрет или только альбомная. */
+enum class AppOrientation { Auto, Portrait, Landscape }
+
 /** Движок синтеза речи: системный Android TTS или сервер Silero API. */
 enum class TtsEngine { System, Silero }
 
 /** Тема значков интерфейса: мультяшные коты или обычные иконки Material. */
 enum class AppIconTheme { Standard, Cat }
+
+/** Что делать с примечаниями (сносками) при озвучке книги. */
+enum class TtsNoteMode { Skip, LowerPitch }
 
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
@@ -67,6 +73,10 @@ data class ReaderSettings(
     val librarySort: LibrarySort = LibrarySort.Added,
     /** Проигрывать анимацию раскрытия книги при открытии. */
     val libraryOpenAnimation: Boolean = true,
+    /** Ориентация экрана: автоматически, портрет или альбомная. */
+    val orientation: AppOrientation = AppOrientation.Auto,
+    /** В альбомной ориентации показывать две колонки текста (постраничный режим). */
+    val twoColumnLandscape: Boolean = false,
     /** Показывать прогресс процентом или страницами (прочитано/всего). */
     val progressDisplay: ProgressDisplay = ProgressDisplay.Percent,
     /** Яркость экрана в читалке (0.05..1) или -1 — системная. */
@@ -87,12 +97,18 @@ data class ReaderSettings(
     val ttsPitch: Float = 1f,
     /** Пользовательский словарь TTS: строки «слово=как произносить». */
     val ttsPronunciation: String = "",
+    /** Примечания при озвучке: пропускать или читать чуть более низким тоном. */
+    val ttsNoteMode: TtsNoteMode = TtsNoteMode.Skip,
     /** Голос Silero API. */
     val ttsSileroVoice: String = "baya",
     /** Имя выбранного системного голоса; пусто — голос по умолчанию. */
     val ttsSystemVoice: String = "",
     /** Адрес сервера Silero API. */
     val ttsServerUrl: String = "http://192.168.10.36:8010",
+    /** API-ключ Silero-сервера (заголовок Authorization: Bearer). */
+    val ttsApiKey: String = "",
+    /** Принимать самоподписанный сертификат сервера Silero. */
+    val ttsAllowSelfSigned: Boolean = false,
     /** Сервис перевода выделенного фрагмента. */
     val translationEngine: TranslationEngine = TranslationEngine.Google,
     /** Язык, на который переводится выделенный текст. */
@@ -143,6 +159,8 @@ class SettingsStore(private val context: Context) {
             libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
             librarySort = p[KEY_LIBRARY_SORT].toEnum(LibrarySort.Added),
             libraryOpenAnimation = p[KEY_LIBRARY_OPEN_ANIMATION] ?: true,
+            orientation = p[KEY_ORIENTATION].toEnum(AppOrientation.Auto),
+            twoColumnLandscape = p[KEY_TWO_COLUMN_LANDSCAPE] ?: false,
             progressDisplay = p[KEY_PROGRESS_DISPLAY].toEnum(ProgressDisplay.Percent),
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
@@ -155,9 +173,12 @@ class SettingsStore(private val context: Context) {
             ttsSpeed = (p[KEY_TTS_SPEED] ?: 1f).coerceIn(0.5f, 2f),
             ttsPitch = (p[KEY_TTS_PITCH] ?: 1f).coerceIn(0.5f, 2f),
             ttsPronunciation = p[KEY_TTS_PRONUNCIATION].orEmpty(),
+            ttsNoteMode = p[KEY_TTS_NOTE_MODE].toEnum(TtsNoteMode.Skip),
             ttsSileroVoice = p[KEY_TTS_SILERO_VOICE]?.takeIf { it.isNotBlank() } ?: "baya",
             ttsSystemVoice = p[KEY_TTS_SYSTEM_VOICE].orEmpty(),
             ttsServerUrl = p[KEY_TTS_SERVER_URL]?.takeIf { it.isNotBlank() } ?: "http://192.168.10.36:8010",
+            ttsApiKey = p[KEY_TTS_API_KEY].orEmpty(),
+            ttsAllowSelfSigned = p[KEY_TTS_ALLOW_SELF_SIGNED] ?: false,
             translationEngine = p[KEY_TRANSLATION_ENGINE].toEnum(TranslationEngine.Google),
             translationTarget = p[KEY_TRANSLATION_TARGET].toEnum(TranslationLanguage.Russian),
             deeplApiKey = p[KEY_DEEPL_API_KEY].orEmpty(),
@@ -268,6 +289,14 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_LIBRARY_OPEN_ANIMATION] = enabled }
     }
 
+    suspend fun updateOrientation(orientation: AppOrientation) {
+        context.readerDataStore.edit { it[KEY_ORIENTATION] = orientation.name }
+    }
+
+    suspend fun updateTwoColumnLandscape(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_TWO_COLUMN_LANDSCAPE] = enabled }
+    }
+
     suspend fun updateProgressDisplay(value: ProgressDisplay) {
         context.readerDataStore.edit { it[KEY_PROGRESS_DISPLAY] = value.name }
     }
@@ -303,6 +332,10 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_TTS_PRONUNCIATION] = rules }
     }
 
+    suspend fun updateTtsNoteMode(mode: TtsNoteMode) {
+        context.readerDataStore.edit { it[KEY_TTS_NOTE_MODE] = mode.name }
+    }
+
     suspend fun updateTtsSileroVoice(voice: String) {
         context.readerDataStore.edit { prefs ->
             val value = voice.trim()
@@ -321,6 +354,17 @@ class SettingsStore(private val context: Context) {
             val value = url.trim()
             if (value.isEmpty()) prefs.remove(KEY_TTS_SERVER_URL) else prefs[KEY_TTS_SERVER_URL] = value
         }
+    }
+
+    suspend fun updateTtsApiKey(key: String) {
+        context.readerDataStore.edit { prefs ->
+            val value = key.trim()
+            if (value.isEmpty()) prefs.remove(KEY_TTS_API_KEY) else prefs[KEY_TTS_API_KEY] = value
+        }
+    }
+
+    suspend fun updateTtsAllowSelfSigned(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_TTS_ALLOW_SELF_SIGNED] = enabled }
     }
 
     suspend fun updateTranslationEngine(engine: TranslationEngine) {
@@ -499,6 +543,8 @@ class SettingsStore(private val context: Context) {
         val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
         val KEY_LIBRARY_OPEN_ANIMATION = booleanPreferencesKey("library_open_animation")
+        val KEY_ORIENTATION = stringPreferencesKey("app_orientation")
+        val KEY_TWO_COLUMN_LANDSCAPE = booleanPreferencesKey("two_columns_landscape")
         val KEY_PROGRESS_DISPLAY = stringPreferencesKey("progress_display")
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
@@ -508,9 +554,12 @@ class SettingsStore(private val context: Context) {
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
         val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         val KEY_TTS_PRONUNCIATION = stringPreferencesKey("tts_pronunciation")
+        val KEY_TTS_NOTE_MODE = stringPreferencesKey("tts_note_mode")
         val KEY_TTS_SILERO_VOICE = stringPreferencesKey("tts_silero_voice")
         val KEY_TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
         val KEY_TTS_SERVER_URL = stringPreferencesKey("tts_server_url")
+        val KEY_TTS_API_KEY = stringPreferencesKey("tts_api_key")
+        val KEY_TTS_ALLOW_SELF_SIGNED = booleanPreferencesKey("tts_allow_self_signed")
         val KEY_TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
         val KEY_TRANSLATION_TARGET = stringPreferencesKey("translation_target")
         val KEY_DEEPL_API_KEY = stringPreferencesKey("deepl_api_key")

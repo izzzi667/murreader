@@ -1,5 +1,6 @@
 package com.reader.app.data
 
+import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,6 +10,14 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 /** Ошибка сервера Silero: HTTP-код и текст ответа для сообщения пользователю. */
 class SileroTtsException(val code: Int, message: String) : Exception(message)
@@ -37,10 +46,14 @@ class SileroTtsClient {
         text: String,
         voice: String,
         speed: Float,
+        apiKey: String = "",
+        allowSelfSigned: Boolean = false,
     ): ByteArray = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/speech",
             method = "POST",
+            apiKey = apiKey,
+            allowSelfSigned = allowSelfSigned,
         )
         try {
             connection.doOutput = true
@@ -68,10 +81,16 @@ class SileroTtsClient {
     }
 
     /** Список доступных голосов сервера. */
-    suspend fun voices(baseUrl: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun voices(
+        baseUrl: String,
+        apiKey: String = "",
+        allowSelfSigned: Boolean = false,
+    ): List<String> = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/voices",
             method = "GET",
+            apiKey = apiKey,
+            allowSelfSigned = allowSelfSigned,
         )
         try {
             connection.setRequestProperty("Accept", "application/json")
@@ -98,17 +117,41 @@ class SileroTtsClient {
         return base
     }
 
-    private fun open(url: String, method: String): HttpURLConnection =
+    private fun open(
+        url: String,
+        method: String,
+        apiKey: String = "",
+        allowSelfSigned: Boolean = false,
+    ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 5_000
             readTimeout = 90_000
             useCaches = false
+            if (apiKey.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+            }
+            // Самоподписанный сертификат разрешаем только для выбранного сервера Silero.
+            if (allowSelfSigned && this is HttpsURLConnection) {
+                sslSocketFactory = trustAllSocketFactory
+                hostnameVerifier = HostnameVerifier { _, _ -> true }
+            }
         }
 
     companion object {
         /** Голоса сервера по умолчанию: используются, пока список не загружен с сервера. */
         val DEFAULT_VOICES = listOf("aidar", "baya", "kseniya", "xenia", "eugene")
+
+        private val trustAllSocketFactory: SSLSocketFactory by lazy {
+            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            })
+            SSLContext.getInstance("TLS").apply {
+                init(null, trustAll, SecureRandom())
+            }.socketFactory
+        }
     }
 }
 
@@ -241,6 +284,8 @@ data class TtsSegment(
     val paragraphIndex: Int,
     val startOffset: Int,
     val text: String,
+    /** Это текст примечания (озвучивается ниже тоном и не подсвечивается). */
+    val isNote: Boolean = false,
 ) {
     val endOffset: Int get() = startOffset + text.length
 }
@@ -248,8 +293,15 @@ data class TtsSegment(
 /**
  * Ленивый курсор по фрагментам книги: абзацы режутся на фрагменты только при
  * подходе к ним, поэтому вся книга заранее не готовится.
+ *
+ * Маркеры примечаний не читаются: в [TtsNoteMode.LowerPitch] после фрагмента
+ * с маркером добавляется отдельный фрагмент с текстом примечания ([TtsSegment.isNote]).
  */
-class TtsNavigator(private val book: ParsedBook) {
+class TtsNavigator(
+    private val book: ParsedBook,
+    private val noteMode: TtsNoteMode = TtsNoteMode.Skip,
+    private val noteTexts: Map<String, String> = emptyMap(),
+) {
 
     private val chapterSegments = mutableMapOf<Int, List<TtsSegment>>()
     private var chapter = -1
@@ -259,13 +311,75 @@ class TtsNavigator(private val book: ParsedBook) {
         chapterSegments.getOrPut(chapterIndex) {
             val source = book.chapters.getOrNull(chapterIndex) ?: return@getOrPut emptyList()
             buildList {
+                val linksByParagraph = source.noteLinks.groupBy { it.paragraphIndex }
                 source.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
-                    splitSpeechChunks(paragraph).forEach { chunk ->
-                        add(TtsSegment(chapterIndex, paragraphIndex, chunk.start, chunk.text))
-                    }
+                    addAll(paragraphSegments(chapterIndex, paragraphIndex, paragraph, linksByParagraph[paragraphIndex].orEmpty()))
                 }
             }
         }
+
+    private fun paragraphSegments(
+        chapterIndex: Int,
+        paragraphIndex: Int,
+        paragraph: String,
+        links: List<NoteLink>,
+    ): List<TtsSegment> {
+        val validLinks = links.filter { link ->
+            link.start >= 0 && link.end <= paragraph.length && link.end > link.start
+        }.sortedBy { it.start }
+        if (validLinks.isEmpty()) {
+            return splitSpeechChunks(paragraph).map { chunk ->
+                TtsSegment(chapterIndex, paragraphIndex, chunk.start, chunk.text)
+            }
+        }
+        // Маскируем маркеры примечаний пробелами той же длины: смещения
+        // в абзаце не сдвигаются, а текст маркеров не попадает в озвучку.
+        val chars = paragraph.toCharArray()
+        validLinks.forEach { link ->
+            for (i in link.start until link.end) chars[i] = ' '
+        }
+        val masked = String(chars)
+        val chunks = splitSpeechChunks(masked)
+        val result = mutableListOf<TtsSegment>()
+        if (chunks.isEmpty()) {
+            if (noteMode == TtsNoteMode.LowerPitch) {
+                validLinks.forEach { link -> addNoteSegment(result, chapterIndex, paragraphIndex, link) }
+            }
+            return result
+        }
+        val notesByChunk = mutableMapOf<Int, MutableList<NoteLink>>()
+        validLinks.forEach { link ->
+            val chunkIndex = chunks.indexOfLast { it.start <= link.start }.coerceAtLeast(0)
+            notesByChunk.getOrPut(chunkIndex) { mutableListOf() } += link
+        }
+        chunks.forEachIndexed { index, chunk ->
+            result += TtsSegment(chapterIndex, paragraphIndex, chunk.start, chunk.text)
+            if (noteMode == TtsNoteMode.LowerPitch) {
+                notesByChunk[index]?.forEach { link ->
+                    addNoteSegment(result, chapterIndex, paragraphIndex, link)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun addNoteSegment(
+        target: MutableList<TtsSegment>,
+        chapterIndex: Int,
+        paragraphIndex: Int,
+        link: NoteLink,
+    ) {
+        val text = link.noteText?.takeIf { it.isNotBlank() }
+            ?: noteTexts[link.target]?.takeIf { it.isNotBlank() }
+            ?: return
+        target += TtsSegment(
+            chapterIndex = chapterIndex,
+            paragraphIndex = paragraphIndex,
+            startOffset = link.start,
+            text = text,
+            isNote = true,
+        )
+    }
 
     /** Встаёт на первый фрагмент в позиции [position] или на ближайший следующий текст. */
     fun startAt(position: BookPosition?): TtsSegment? {

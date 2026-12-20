@@ -1,13 +1,19 @@
 package com.reader.app.ui
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,6 +91,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -124,6 +132,7 @@ import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.TtsEngine
+import com.reader.app.data.TtsSegment
 import com.reader.app.data.ReadingMode
 import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ChapterImage
@@ -375,6 +384,9 @@ private fun SystemBarsVisible(visible: Boolean) {
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 
+/** Комфортная ширина строки на планшете: одна колонка или разворот из двух. */
+private val MaxReadingWidth = 640.dp
+
 /** Текущее время для строки состояния, обновляется раз в минуту. */
 @Composable
 private fun rememberClock(): String {
@@ -402,16 +414,19 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     var translationRequest by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val cornerInset = rememberRoundedCornerInsets().bottomHorizontal
-    val ttsController = remember(bookId) { TtsController(app) }
-    DisposableEffect(ttsController) { onDispose { ttsController.release() } }
+    // Озвучка живёт в общем плеере: переживает уход в фон и смену экрана.
+    val ttsController = remember { TtsPlayback.controller(app) }
     LaunchedEffect(
         settings.ttsEngine,
         settings.ttsSpeed,
         settings.ttsPitch,
         settings.ttsPronunciation,
+        settings.ttsNoteMode,
         settings.ttsSileroVoice,
         settings.ttsSystemVoice,
         settings.ttsServerUrl,
+        settings.ttsApiKey,
+        settings.ttsAllowSelfSigned,
     ) {
         ttsController.onSettingsChanged(settings)
     }
@@ -482,6 +497,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         onBack,
                         onSync = { showSync = true },
                         onTranslate = { translationRequest = it },
+                        bookId = bookId,
                         cornerInset = cornerInset,
                     )
                 } else {
@@ -496,6 +512,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         onBack,
                         onSync = { showSync = true },
                         onTranslate = { translationRequest = it },
+                        bookId = bookId,
                         cornerInset = cornerInset,
                     )
                 }
@@ -640,11 +657,15 @@ private fun ScrolledReader(
     onBack: () -> Unit,
     onSync: () -> Unit,
     onTranslate: (String) -> Unit,
+    bookId: String,
     cornerInset: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
     val flat = remember(parsed) { flatten(parsed) }
     val items = flat.first
     val ranges = flat.second
@@ -698,8 +719,9 @@ private fun ScrolledReader(
         derivedStateOf { items.getOrNull(listState.firstVisibleItemIndex) }
     }
     val currentPosition = currentItem?.let { BookPosition(it.chapterIndex, it.paragraphIndex) }
-    LaunchedEffect(ttsState.segment, items) {
+    LaunchedEffect(ttsState.segment, items, ttsState.bookId) {
         val seg = ttsState.segment ?: return@LaunchedEffect
+        if (ttsState.bookId != bookId) return@LaunchedEffect
         if (items.isEmpty()) return@LaunchedEffect
         val target = BookPosition(seg.chapterIndex, seg.paragraphIndex).itemIndex(items)
         val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == target }
@@ -985,8 +1007,25 @@ private fun ScrolledReader(
                             onSync = onSync,
                             onFonts = { showFonts = true },
                             onTts = {
-                                if (ttsState.active) ttsController.stop()
-                                else ttsController.start(parsed, currentPosition, settings)
+                                if (ttsState.active) {
+                                    ttsController.stop()
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                        PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    ttsController.start(
+                                        parsed = parsed,
+                                        position = currentPosition,
+                                        newSettings = settings,
+                                        bookId = bookId,
+                                        bookFile = assets?.file,
+                                        bookFormat = assets?.format,
+                                    )
+                                    TtsPlayback.start(context)
+                                }
                             },
                             ttsActive = ttsState.active,
                             cornerInset = cornerInset,
@@ -1014,14 +1053,19 @@ private fun ScrolledReader(
                         )
                     },
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        horizontal = settings.pageMarginHorizontal.dp,
-                        vertical = settings.pageMarginVertical.dp,
-                    ),
-                ) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val horizontalMargin = maxOf(
+                        settings.pageMarginHorizontal.dp,
+                        ((maxWidth - MaxReadingWidth) / 2).coerceAtLeast(0.dp),
+                    )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = horizontalMargin,
+                            vertical = settings.pageMarginVertical.dp,
+                        ),
+                    ) {
                     items(items.size) { index ->
                         val item = items[index]
                         // Пунктирная полоса на полях: у этого элемента есть закладка.
@@ -1070,8 +1114,9 @@ private fun ScrolledReader(
                                         },
                                     )
                                 }
-                                val ttsHighlight = remember(ttsState.segment, item.chapterIndex, item.paragraphIndex, item.text) {
+                                val ttsHighlight = remember(ttsState.segment, ttsState.bookId, item.chapterIndex, item.paragraphIndex, item.text) {
                                     val seg = ttsState.segment ?: return@remember null
+                                    if (ttsState.bookId != bookId || seg.isNote) return@remember null
                                     if (seg.chapterIndex == item.chapterIndex && seg.paragraphIndex == item.paragraphIndex) {
                                         val from = seg.startOffset.coerceIn(0, item.text.length)
                                         val to = seg.endOffset.coerceIn(from, item.text.length)
@@ -1203,6 +1248,7 @@ private fun ScrolledReader(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1700,11 +1746,14 @@ private fun PagedReader(
     onBack: () -> Unit,
     onSync: () -> Unit,
     onTranslate: (String) -> Unit,
+    bookId: String,
     cornerInset: Dp = 0.dp,
 ) {
     val screenDensity = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val textStyle = bodyTextStyle(settings)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val columns = if (settings.twoColumnLandscape && landscape) 2 else 1
     val headingSize = (settings.fontSizeSp * 1.35f).sp
     val headingColor = if (settings.theme == ReaderTheme.Cocoa) {
         MaterialTheme.colorScheme.onBackground
@@ -1720,6 +1769,9 @@ private fun PagedReader(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
 
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val quotes by viewModel.quotes.collectAsStateWithLifecycle()
@@ -1733,12 +1785,16 @@ private fun PagedReader(
     var showFonts by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
     var shownNote by remember { mutableStateOf<String?>(null) }
+    var shownNotePage by remember { mutableStateOf<ReaderPage?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
     val noteNotFound = stringResource(R.string.note_not_found)
 
     var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
-    val pagerState = rememberPagerState { pages.size }
+    val spreads = remember(pages, columns) { buildPageSpreads(pages, columns) }
+    val pageToSpread = remember(pages, spreads) { pageToSpreadIndex(pages, spreads) }
+    val pagerState = rememberPagerState { spreads.size }
+    fun spreadOfPage(page: Int): Int = pageToSpread.getOrElse(page) { 0 }
     var restored by remember { mutableStateOf(false) }
     var paginating by remember { mutableStateOf(false) }
     // Защита от устаревших результатов, если разбивка перезапустилась.
@@ -1776,36 +1832,46 @@ private fun PagedReader(
     val localDensity = LocalDensity.current
 
     fun turnPage(delta: Int) {
-        if (pages.isEmpty()) return
-        val target = (pagerState.currentPage + delta).coerceIn(0, pages.lastIndex)
+        if (spreads.isEmpty()) return
+        val target = (pagerState.currentPage + delta).coerceIn(0, spreads.lastIndex)
         if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
     }
 
-    /** Сохраняет точную позицию страницы: главу, абзац и смещение в тексте главы. */
-    fun saveCurrentPage(page: Int = pagerState.currentPage) {
-        pages.getOrNull(page)?.let { p ->
-            val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
-            viewModel.savePagePosition(
-                BookPosition(p.chapterIndex, paragraph, p.chapterOffset),
-                (page + 1).toFloat() / pages.size,
-            )
-        }
+    /** Сохраняет точную позицию первой страницы разворота. */
+    fun saveCurrentPage(spreadIndex: Int = pagerState.currentPage) {
+        val spread = spreads.getOrNull(spreadIndex) ?: return
+        val page = spread.pages.firstOrNull() ?: return
+        val paragraph = layouts.getOrNull(page.chapterIndex)?.paragraphAt(page.chapterOffset) ?: 0
+        val pagesRead = (spread.startIndex + spread.pages.size).coerceAtMost(pages.size)
+        viewModel.savePagePosition(
+            BookPosition(page.chapterIndex, paragraph, page.chapterOffset),
+            pagesRead.toFloat() / pages.size,
+        )
     }
 
-    val currentPage = pages.getOrNull(pagerState.currentPage)
+    val currentSpread = spreads.getOrNull(pagerState.currentPage)
+    val currentPages = currentSpread?.pages.orEmpty()
+    val currentPage = currentPages.firstOrNull()
     val currentPosition = currentPage?.position(layouts)
     // Страницы, где есть закладки: ленточка, пунктир и засечки на прогрессбаре.
     val bookmarkPages = remember(pages, layouts, bookmarks) {
         if (pages.isEmpty()) emptySet() else bookmarks.map { it.position.pageIndex(pages, layouts) }.toSet()
     }
-    val bookmarkTicks = remember(bookmarkPages, pages.size) {
-        if (pages.isEmpty()) emptyList() else bookmarkPages.map { it.toFloat() / pages.size }
+    val bookmarkTicks = remember(bookmarkPages, pageToSpread, spreads.size) {
+        if (spreads.isEmpty()) {
+            emptyList()
+        } else {
+            bookmarkPages.mapNotNull { pageToSpread.getOrNull(it) }
+                .distinct()
+                .map { it.toFloat() / spreads.size }
+        }
     }
-    // Закладка может стоять в любом месте страницы, а не только в её начале.
-    val currentPageBookmark = if (pages.isEmpty()) {
+    // Закладка может стоять в любом месте любой страницы разворота.
+    val currentPageBookmark = if (pages.isEmpty() || currentSpread == null) {
         null
     } else {
-        bookmarks.firstOrNull { it.position.pageIndex(pages, layouts) == pagerState.currentPage }
+        val range = currentSpread.startIndex until (currentSpread.startIndex + currentSpread.pages.size)
+        bookmarks.firstOrNull { it.position.pageIndex(pages, layouts) in range }
     }
     val currentBookmarked = currentPageBookmark != null
 
@@ -1863,12 +1929,12 @@ private fun PagedReader(
         if (direction == 0) {
             autoPageJob?.cancel()
             autoPageJob = null
-        } else if (autoPageJob == null && pages.isNotEmpty()) {
+        } else if (autoPageJob == null && spreads.isNotEmpty()) {
             autoPageJob = scope.launch {
                 try {
                     if (direction != 0) {
                         delay(350)
-                        val target = (pagerState.currentPage + direction).coerceIn(0, pages.lastIndex)
+                        val target = (pagerState.currentPage + direction).coerceIn(0, spreads.lastIndex)
                         if (target != pagerState.currentPage) {
                             pagerState.scrollToPage(target)
                             delay(120)
@@ -1893,13 +1959,13 @@ private fun PagedReader(
     }
 
     fun jumpTo(position: BookPosition) {
-        if (pages.isEmpty()) return
+        if (pages.isEmpty() || spreads.isEmpty()) return
         clearSelection()
-        scope.launch { pagerState.scrollToPage(position.pageIndex(pages, layouts)) }
+        scope.launch { pagerState.scrollToPage(spreadOfPage(position.pageIndex(pages, layouts))) }
     }
 
-    LaunchedEffect(pages, paginating) {
-        if (!restored && !paginating && pages.isNotEmpty()) {
+    LaunchedEffect(pages, columns, paginating) {
+        if (!restored && !paginating && pages.isNotEmpty() && spreads.isNotEmpty()) {
             val start = viewModel.startPosition(ReadingMode.Pages)
             val target = if (start != null) {
                 if (start.offset > 0) pageAt(pages, start.chapterIndex, start.offset)
@@ -1907,48 +1973,58 @@ private fun PagedReader(
             } else {
                 state.initialPage.coerceIn(0, pages.lastIndex)
             }
-            pagerState.scrollToPage(target)
+            pagerState.scrollToPage(spreadOfPage(target))
             restored = true
         }
     }
 
-    LaunchedEffect(pages, restored) {
-        if (!restored || pages.isEmpty()) return@LaunchedEffect
-        snapshotFlow { pagerState.currentPage }.collectLatest { page ->
-            pages.getOrNull(page)?.let { p ->
+    LaunchedEffect(spreads.size) {
+        if (spreads.isNotEmpty() && pagerState.currentPage > spreads.lastIndex) {
+            pagerState.scrollToPage(spreads.lastIndex)
+        }
+    }
+
+    LaunchedEffect(spreads, restored) {
+        if (!restored || pages.isEmpty() || spreads.isEmpty()) return@LaunchedEffect
+        snapshotFlow { pagerState.currentPage }.collectLatest { spreadIndex ->
+            val spread = spreads.getOrNull(spreadIndex)
+            spread?.pages?.firstOrNull()?.let { p ->
                 val paragraph = layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0
+                val pagesRead = (spread.startIndex + spread.pages.size).coerceAtMost(pages.size)
                 viewModel.trackPosition(
                     BookPosition(p.chapterIndex, paragraph, p.chapterOffset),
-                    (page + 1).toFloat() / pages.size,
+                    pagesRead.toFloat() / pages.size,
                 )
             }
             delay(700)
-            saveCurrentPage(page)
+            saveCurrentPage(spreadIndex)
         }
     }
 
     // Переход к позиции с сервера после выбора в конфликте.
-    LaunchedEffect(state.jumpTarget, pages) {
+    LaunchedEffect(state.jumpTarget, pages, columns) {
         val target = state.jumpTarget ?: return@LaunchedEffect
-        if (pages.isEmpty()) return@LaunchedEffect
+        if (pages.isEmpty() || spreads.isEmpty()) return@LaunchedEffect
         clearSelection()
         val page = if (target.offset > 0) {
             pageAt(pages, target.chapterIndex, target.offset)
         } else {
             target.pageIndex(pages, layouts)
         }
-        pagerState.scrollToPage(page)
+        pagerState.scrollToPage(spreadOfPage(page))
         viewModel.jumpHandled()
     }
 
     // Озвучка ведёт читалку за текущим фрагментом.
-    LaunchedEffect(ttsState.segment, pages) {
+    LaunchedEffect(ttsState.segment, pages, columns, ttsState.bookId) {
         val seg = ttsState.segment ?: return@LaunchedEffect
-        if (pages.isEmpty()) return@LaunchedEffect
+        if (ttsState.bookId != bookId) return@LaunchedEffect
+        if (pages.isEmpty() || spreads.isEmpty()) return@LaunchedEffect
         val layout = layouts.getOrNull(seg.chapterIndex) ?: return@LaunchedEffect
         val start = layout.paragraphStarts.getOrNull(seg.paragraphIndex) ?: return@LaunchedEffect
         val page = pageAt(pages, seg.chapterIndex, start + seg.startOffset)
-        if (page != pagerState.currentPage) pagerState.scrollToPage(page)
+        val spread = spreadOfPage(page)
+        if (spread != pagerState.currentPage) pagerState.scrollToPage(spread)
     }
 
     // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
@@ -1987,28 +2063,36 @@ private fun PagedReader(
     }
     BackHandler(onBack = ::saveAndBack)
 
-    val percent = if (pages.isEmpty()) 0f else (pagerState.currentPage + 1).toFloat() / pages.size
+    val pagesRead = (currentSpread?.let { it.startIndex + it.pages.size } ?: 0)
+        .coerceAtMost(pages.size)
+    val percent = if (pages.isEmpty()) 0f else pagesRead.toFloat() / pages.size
     val percentText = if (settings.progressDisplay == ProgressDisplay.Pages && pages.isNotEmpty()) {
-        "${pagerState.currentPage + 1} / ${pages.size}"
+        "$pagesRead / ${pages.size}"
     } else {
         formatPercent(percent)
     }
     val chapterNames = parsed.chapters.mapIndexed { index, chapter ->
         chapter.title ?: stringResource(R.string.chapter_number, index + 1)
     }
-    val chapterFirstPage = remember(pages) {
+    val chapterFirstPage = remember(pages, pageToSpread) {
         val map = mutableMapOf<Int, Int>()
-        pages.forEachIndexed { index, page -> map.putIfAbsent(page.chapterIndex, index) }
+        pages.forEachIndexed { index, page ->
+            map.putIfAbsent(page.chapterIndex, pageToSpread.getOrElse(index) { 0 })
+        }
         map
     }
     val ticks = chapterFirstPage.entries
         .sortedBy { it.value }
-        .map { (chapter, page) -> ChapterTick(page.toFloat() / pages.size, chapterNames[chapter]) }
+        .map { (chapter, page) ->
+            ChapterTick(page.toFloat() / spreads.size.coerceAtLeast(1), chapterNames[chapter])
+        }
 
     fun seek(target: Float) {
-        if (pages.isEmpty()) return
+        if (spreads.isEmpty()) return
         clearSelection()
-        scope.launch { pagerState.scrollToPage((target * pages.size).toInt().coerceIn(0, pages.lastIndex)) }
+        scope.launch {
+            pagerState.scrollToPage((target * spreads.size).toInt().coerceIn(0, spreads.lastIndex))
+        }
     }
 
     SystemBarsVisible(chromeVisible)
@@ -2095,8 +2179,25 @@ private fun PagedReader(
                             onSync = onSync,
                             onFonts = { showFonts = true },
                             onTts = {
-                                if (ttsState.active) ttsController.stop()
-                                else ttsController.start(parsed, currentPosition, settings)
+                                if (ttsState.active) {
+                                    ttsController.stop()
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                        PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    ttsController.start(
+                                        parsed = parsed,
+                                        position = currentPosition,
+                                        newSettings = settings,
+                                        bookId = bookId,
+                                        bookFile = assets?.file,
+                                        bookFormat = assets?.format,
+                                    )
+                                    TtsPlayback.start(context)
+                                }
                             },
                             ttsActive = ttsState.active,
                             cornerInset = cornerInset,
@@ -2111,15 +2212,27 @@ private fun PagedReader(
                     .padding(contentPadding)
                     .fillMaxSize(),
             ) {
-                val widthPx = with(screenDensity) {
-                    (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx().toInt()
+                val columnGap = 20.dp
+                val maxReadingWidth = if (columns == 2) {
+                    MaxReadingWidth * 2 + columnGap
+                } else {
+                    MaxReadingWidth
                 }
+                val horizontalMargin = maxOf(
+                    settings.pageMarginHorizontal.dp,
+                    ((maxWidth - maxReadingWidth) / 2).coerceAtLeast(0.dp),
+                )
+                val availableWidth = (maxWidth - horizontalMargin * 2).coerceAtLeast(80.dp)
+                val columnWidth = if (columns == 2) {
+                    ((availableWidth - columnGap) / 2).coerceAtLeast(40.dp)
+                } else {
+                    availableWidth
+                }
+                val widthPx = with(screenDensity) { columnWidth.toPx().toInt() }
                 val heightPx = with(screenDensity) {
                     (maxHeight - (settings.pageMarginVertical * 2).dp).toPx().toInt()
                 }
-                val textWidthPx = with(screenDensity) {
-                    (maxWidth - (settings.pageMarginHorizontal * 2).dp).toPx()
-                }
+                val textWidthPx = with(screenDensity) { columnWidth.toPx() }
 
                 // Строки глав зависят от ширины и шрифта, но не от высоты страницы:
                 // показ/скрытие нижней панели только перерезает их на новые страницы.
@@ -2166,7 +2279,8 @@ private fun PagedReader(
                     if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
                     val run = paginationRun.incrementAndGet()
                     val anchor = if (restored) {
-                        pages.getOrNull(pagerState.currentPage)?.let { it.chapterIndex to it.chapterOffset }
+                        spreads.getOrNull(pagerState.currentPage)?.pages?.firstOrNull()
+                            ?.let { it.chapterIndex to it.chapterOffset }
                     } else {
                         null
                     }
@@ -2238,13 +2352,20 @@ private fun PagedReader(
                     derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
                 }
 
-                HorizontalPager(state = pagerState) { page ->
+                HorizontalPager(state = pagerState) { spreadIndex ->
+                    val spread = spreads.getOrNull(spreadIndex)
+                    val spreadPages = spread?.pages.orEmpty()
+                    val spreadStart = spread?.startIndex ?: 0
+                    val spreadIndices = spreadPages.indices.map { spreadStart + it }
+                    val isImageSpread = spreadPages.size == 1 && spreadPages[0].image != null
+                    val slotCount = if (isImageSpread) 1 else columns
+                    val columnGap = 20.dp
                     Box(
                         Modifier
                             .fillMaxSize()
                             .pointerInput(Unit) {
                                 detectTapGestures(
-                                    // Долгое нажатие выделяет текст, а не считаетcя тапом.
+                                    // Долгое нажатие выделяет текст, а не считается тапом.
                                     onLongPress = {},
                                     onTap = { offset ->
                                         if (selection != null) {
@@ -2261,7 +2382,7 @@ private fun PagedReader(
                             }
                             .graphicsLayer {
                                 if (settings.pageTurn == PageTurn.Flip) {
-                                    val turned = position - page
+                                    val turned = position - spreadIndex
                                     rotationY = (-90f * turned).coerceIn(-90f, 90f)
                                     transformOrigin = TransformOrigin(0f, 0.5f)
                                     cameraDistance = 16f * density
@@ -2269,9 +2390,9 @@ private fun PagedReader(
                                 }
                             }
                             .drawBehind {
-                                // Пунктирная полоса в поле: на странице есть закладка.
-                                if (page in bookmarkPages) {
-                                    val x = settings.pageMarginHorizontal.dp.toPx() / 2
+                                // Пунктирная полоса в поле: на развороте есть закладка.
+                                if (spreadIndices.any { it in bookmarkPages }) {
+                                    val x = horizontalMargin.toPx() / 2
                                     drawLine(
                                         color = bookmarkTint,
                                         start = Offset(x, 0f),
@@ -2282,214 +2403,63 @@ private fun PagedReader(
                                 }
                             }
                             .padding(
-                                horizontal = settings.pageMarginHorizontal.dp,
+                                horizontal = horizontalMargin,
                                 vertical = settings.pageMarginVertical.dp,
                             ),
                     ) {
-                        val pageData = pages.getOrNull(page)
-                        val image = pageData?.image
-                        val book = assets
-                        if (image != null && book != null) {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BookImageView(
-                                    bookId = book.bookId,
-                                    file = book.file,
-                                    format = book.format,
-                                    image = image,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        } else {
-                            val linksOnPage = pageData?.let {
-                                pageLinks(it, layouts, parsed.chapters.getOrNull(it.chapterIndex))
-                            } ?: emptyList()
-                            // Цитаты, пересечённые с текстом этой страницы (в том числе
-                            // цитаты на несколько абзацев и страниц).
-                            val pageQuotes = remember(quotes, pageData, layouts, parsed) {
-                                val data = pageData ?: return@remember emptyList()
-                                val layout = layouts.getOrNull(data.chapterIndex) ?: return@remember emptyList()
-                                val chapter = parsed.chapters.getOrNull(data.chapterIndex) ?: return@remember emptyList()
-                                val pageStart = data.chapterOffset
-                                val pageEnd = pageStart + data.content.length
-                                if (pageEnd <= pageStart) return@remember emptyList()
-                                val firstParagraph = layout.paragraphAt(pageStart)
-                                val lastParagraph = layout.paragraphAt((pageEnd - 1).coerceAtLeast(0))
-                                quotes.mapNotNull { quote ->
-                                    val ranges = mutableListOf<IntRange>()
-                                    for (paragraphIndex in firstParagraph..lastParagraph) {
-                                        val paragraph = chapter.paragraphs.getOrNull(paragraphIndex) ?: continue
-                                        val local = quote.rangeInParagraph(
-                                            data.chapterIndex,
-                                            paragraphIndex,
-                                            paragraph,
-                                        ) ?: continue
-                                        val paragraphStart = layout.paragraphStarts.getOrNull(paragraphIndex) ?: continue
-                                        val paragraphEnd = paragraphStart + paragraph.length
-                                        if (paragraphEnd <= pageStart || paragraphStart >= pageEnd) continue
-                                        val from = maxOf(paragraphStart + local.first, pageStart)
-                                        val to = minOf(paragraphStart + local.last + 1, pageEnd)
-                                        if (from < to) ranges += (from - pageStart) until (to - pageStart)
-                                    }
-                                    if (ranges.isEmpty()) null else PageQuote(quote, ranges)
-                                }
-                            }
-                            val quoteHighlights = remember(pageQuotes) {
-                                pageQuotes.flatMap { (quote, ranges) ->
-                                    ranges.map { QuoteHighlight(it, quote.displayColors) }
-                                }
-                            }
-                            val data = pageData
-                            val layout = data?.let { layouts.getOrNull(it.chapterIndex) }
-                            val paragraphs = data?.let { parsed.chapters.getOrNull(it.chapterIndex)?.paragraphs }
-                            val pageBinding = remember(page, pageData, layouts, parsed, selectionRegistry) {
-                                val d = pageData
-                                val l = d?.let { layouts.getOrNull(it.chapterIndex) }
-                                val ps = d?.let { parsed.chapters.getOrNull(it.chapterIndex)?.paragraphs }
-                                if (d == null || l == null || ps == null) {
-                                    null
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(columnGap),
+                        ) {
+                            repeat(slotCount) { column ->
+                                val singleIndex = spreadStart + column
+                                val data = if (isImageSpread) {
+                                    spreadPages.firstOrNull()
                                 } else {
-                                    ReaderTextSelectionBinding(
-                                        registry = selectionRegistry,
-                                        key = "page:$page",
-                                        rangeStart = chapterOffsetToPosition(
-                                            d.chapterIndex,
-                                            l,
-                                            ps,
-                                            d.chapterOffset,
-                                        ),
-                                        rangeEnd = chapterOffsetToPosition(
-                                            d.chapterIndex,
-                                            l,
-                                            ps,
-                                            d.chapterOffset + d.content.length,
-                                        ),
-                                        toPosition = { offset ->
-                                            chapterOffsetToPosition(
-                                                d.chapterIndex,
-                                                l,
-                                                ps,
-                                                d.chapterOffset + offset,
-                                            )
+                                    spreadPages.getOrNull(column)
+                                }
+                                if (data != null) {
+                                    PagedPageView(
+                                        pageIndex = singleIndex,
+                                        pageData = data,
+                                        assets = assets,
+                                        parsed = parsed,
+                                        layouts = layouts,
+                                        settings = settings,
+                                        quotes = quotes,
+                                        searchQuery = searchState.query,
+                                        ttsSegment = ttsState.segment?.takeIf {
+                                            ttsState.bookId == bookId && !it.isNote
                                         },
-                                        toLocalOffset = { position ->
-                                            if (position.chapterIndex == d.chapterIndex) {
-                                                val local = chapterTextOffset(position, l) - d.chapterOffset
-                                                if (local in 0..d.content.length) local else null
-                                            } else {
-                                                null
-                                            }
+                                        selection = selection,
+                                        selectionAnchor = selectionAnchor,
+                                        selectionBaseEnd = selectionBaseEnd,
+                                        selectionRegistry = selectionRegistry,
+                                        textWidthPx = textWidthPx,
+                                        hasBookmark = singleIndex in bookmarkPages,
+                                        onSelectionStart = { startPos, endPos ->
+                                            selectionAnchor = startPos
+                                            selectionBaseEnd = endPos
+                                            selection = ReaderSelection(startPos, endPos)
                                         },
+                                        onSelectionChange = { newSelection ->
+                                            selection = newSelection
+                                        },
+                                        onOpenNote = { note, page ->
+                                            shownNotePage = page
+                                            scope.openNote(note, assets, noteNotFound) { shownNote = it }
+                                        },
+                                        onClearSelection = ::clearSelection,
+                                        onTurnPage = ::turnPage,
+                                        onToggleChrome = { chromeVisible = !chromeVisible },
+                                        onQuoteMenu = { quoteMenu = it },
+                                        onGlobalSelectionDrag = ::freeDrag,
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
+                                } else {
+                                    Spacer(Modifier.weight(1f).fillMaxHeight())
                                 }
                             }
-                            val localSelection = if (
-                                selection != null && data != null && layout != null && paragraphs != null
-                            ) {
-                                selection?.localRangeOnPage(
-                                    data.chapterIndex,
-                                    data.chapterOffset,
-                                    data.content.length,
-                                    layout,
-                                    paragraphs,
-                                )
-                            } else {
-                                null
-                            }
-                            val speechHighlight = remember(ttsState.segment, pageData, layouts) {
-                                val seg = ttsState.segment ?: return@remember null
-                                val d = pageData ?: return@remember null
-                                if (seg.chapterIndex != d.chapterIndex) return@remember null
-                                val l = layouts.getOrNull(seg.chapterIndex) ?: return@remember null
-                                val paragraphStart = l.paragraphStarts.getOrNull(seg.paragraphIndex) ?: return@remember null
-                                val pageStart = d.chapterOffset
-                                val pageEnd = pageStart + d.content.length
-                                val from = (paragraphStart + seg.startOffset).coerceIn(pageStart, pageEnd) - pageStart
-                                val to = (paragraphStart + seg.endOffset).coerceIn(pageStart, pageEnd) - pageStart
-                                if (from < to) from until to else null
-                            }
-                            SelectableReaderText(
-                                text = pageData?.displayContent ?: AnnotatedString(""),
-                                style = textStyle,
-                                modifier = Modifier.fillMaxWidth(),
-                                searchQuery = searchState.query,
-                                selection = localSelection,
-                                linkRanges = linksOnPage,
-                                noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
-                                quoteHighlights = quoteHighlights,
-                                speechHighlight = speechHighlight,
-                                onSelectionStart = { range ->
-                                    if (data != null && layout != null && paragraphs != null) {
-                                        val startOffset = range.first.coerceIn(0, data.content.length)
-                                        val endOffset = (range.last + 1).coerceIn(startOffset, data.content.length)
-                                        val startPos = chapterOffsetToPosition(
-                                            data.chapterIndex,
-                                            layout,
-                                            paragraphs,
-                                            data.chapterOffset + startOffset,
-                                        )
-                                        val endPos = chapterOffsetToPosition(
-                                            data.chapterIndex,
-                                            layout,
-                                            paragraphs,
-                                            data.chapterOffset + endOffset,
-                                        )
-                                        selectionAnchor = startPos
-                                        selectionBaseEnd = endPos
-                                        selection = ReaderSelection(startPos, endPos)
-                                    }
-                                },
-                                onSelectionChange = { range ->
-                                    val anchor = selectionAnchor
-                                    val baseEnd = selectionBaseEnd
-                                    if (anchor != null && baseEnd != null &&
-                                        data != null && layout != null && paragraphs != null
-                                    ) {
-                                        val anchorInPage = chapterTextOffset(anchor, layout) - data.chapterOffset
-                                        val offset = (if (range.first <= anchorInPage) range.first else range.last + 1)
-                                            .coerceIn(0, data.content.length)
-                                        val position = chapterOffsetToPosition(
-                                            data.chapterIndex,
-                                            layout,
-                                            paragraphs,
-                                            data.chapterOffset + offset,
-                                        )
-                                        selection = normalizeSelection(anchor, position)
-                                    }
-                                },
-                                onTap = { offset, position, note ->
-                                    when {
-                                        note != null -> scope.openNote(note, assets, noteNotFound) { shownNote = it }
-                                        selection != null -> clearSelection()
-                                        position.x < textWidthPx * 0.3f -> turnPage(-1)
-                                        position.x > textWidthPx * 0.7f -> turnPage(1)
-                                        else -> chromeVisible = !chromeVisible
-                                    }
-                                },
-                                onQuoteLongPress = { offset ->
-                                    pageQuotes.firstOrNull { pageQuote ->
-                                        pageQuote.ranges.any { offset in it }
-                                    }?.quote?.let { quoteMenu = it }
-                                },
-                                selectionBinding = pageBinding,
-                                onGlobalSelectionDrag = ::freeDrag,
-                                showHandles = false,
-                            )
-                        }
-                        // Ленточка на полях: на этой странице есть закладка.
-                        if (page in bookmarkPages) {
-                            AppIcon(
-                                MurIcons.Bookmark,
-                                contentDescription = stringResource(R.string.bookmarks),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(18.dp),
-                            )
                         }
                     }
                 }
@@ -2631,11 +2601,14 @@ private fun PagedReader(
                 onTranslate(selected)
             },
             onQuote = { quote, colors ->
-                pages.getOrNull(pagerState.currentPage)?.let { page ->
+                (shownNotePage ?: currentSpread?.pages?.firstOrNull())?.let { page ->
                     viewModel.addQuote(page.position(layouts), quote, colors)
                 }
             },
-            onDismiss = { shownNote = null },
+            onDismiss = {
+                shownNote = null
+                shownNotePage = null
+            },
             colorNames = settings.quoteColorNames,
         )
     }
@@ -2660,6 +2633,240 @@ private fun PagedReader(
         onDeletingQuoteChange = { deletingQuote = it },
         onTranslate = onTranslate,
     )
+}
+
+/** Содержимое одной страницы (или одной колонки разворота) в постраничном режиме. */
+@Composable
+private fun PagedPageView(
+    pageIndex: Int,
+    pageData: ReaderPage?,
+    assets: ReaderAssets?,
+    parsed: ParsedBook,
+    layouts: List<ChapterLayout>,
+    settings: ReaderSettings,
+    quotes: List<Quote>,
+    searchQuery: String,
+    ttsSegment: TtsSegment?,
+    selection: ReaderSelection?,
+    selectionAnchor: BookPosition?,
+    selectionBaseEnd: BookPosition?,
+    selectionRegistry: SelectionRegistry,
+    textWidthPx: Float,
+    hasBookmark: Boolean,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onOpenNote: (String, ReaderPage?) -> Unit,
+    onClearSelection: () -> Unit,
+    onTurnPage: (Int) -> Unit,
+    onToggleChrome: () -> Unit,
+    onQuoteMenu: (Quote) -> Unit,
+    onGlobalSelectionDrag: (Offset) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textStyle = bodyTextStyle(settings)
+    val bookmarkTint = MaterialTheme.colorScheme.tertiary
+    Box(modifier) {
+        val image = pageData?.image
+        val book = assets
+        if (image != null && book != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BookImageView(
+                    bookId = book.bookId,
+                    file = book.file,
+                    format = book.format,
+                    image = image,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            val linksOnPage = pageData?.let {
+                pageLinks(it, layouts, parsed.chapters.getOrNull(it.chapterIndex))
+            } ?: emptyList()
+            // Цитаты, пересечённые с текстом этой страницы (в том числе
+            // цитаты на несколько абзацев и страниц).
+            val pageQuotes = remember(quotes, pageData, layouts, parsed) {
+                val data = pageData ?: return@remember emptyList()
+                val layout = layouts.getOrNull(data.chapterIndex) ?: return@remember emptyList()
+                val chapter = parsed.chapters.getOrNull(data.chapterIndex) ?: return@remember emptyList()
+                val pageStart = data.chapterOffset
+                val pageEnd = pageStart + data.content.length
+                if (pageEnd <= pageStart) return@remember emptyList()
+                val firstParagraph = layout.paragraphAt(pageStart)
+                val lastParagraph = layout.paragraphAt((pageEnd - 1).coerceAtLeast(0))
+                quotes.mapNotNull { quote ->
+                    val ranges = mutableListOf<IntRange>()
+                    for (paragraphIndex in firstParagraph..lastParagraph) {
+                        val paragraph = chapter.paragraphs.getOrNull(paragraphIndex) ?: continue
+                        val local = quote.rangeInParagraph(
+                            data.chapterIndex,
+                            paragraphIndex,
+                            paragraph,
+                        ) ?: continue
+                        val paragraphStart = layout.paragraphStarts.getOrNull(paragraphIndex) ?: continue
+                        val paragraphEnd = paragraphStart + paragraph.length
+                        if (paragraphEnd <= pageStart || paragraphStart >= pageEnd) continue
+                        val from = maxOf(paragraphStart + local.first, pageStart)
+                        val to = minOf(paragraphStart + local.last + 1, pageEnd)
+                        if (from < to) ranges += (from - pageStart) until (to - pageStart)
+                    }
+                    if (ranges.isEmpty()) null else PageQuote(quote, ranges)
+                }
+            }
+            val quoteHighlights = remember(pageQuotes) {
+                pageQuotes.flatMap { (quote, ranges) ->
+                    ranges.map { QuoteHighlight(it, quote.displayColors) }
+                }
+            }
+            val data = pageData
+            val layout = data?.let { layouts.getOrNull(it.chapterIndex) }
+            val paragraphs = data?.let { parsed.chapters.getOrNull(it.chapterIndex)?.paragraphs }
+            val pageBinding = remember(pageIndex, pageData, layouts, parsed, selectionRegistry) {
+                val d = pageData
+                val l = d?.let { layouts.getOrNull(it.chapterIndex) }
+                val ps = d?.let { parsed.chapters.getOrNull(it.chapterIndex)?.paragraphs }
+                if (d == null || l == null || ps == null) {
+                    null
+                } else {
+                    ReaderTextSelectionBinding(
+                        registry = selectionRegistry,
+                        key = "page:$pageIndex",
+                        rangeStart = chapterOffsetToPosition(
+                            d.chapterIndex,
+                            l,
+                            ps,
+                            d.chapterOffset,
+                        ),
+                        rangeEnd = chapterOffsetToPosition(
+                            d.chapterIndex,
+                            l,
+                            ps,
+                            d.chapterOffset + d.content.length,
+                        ),
+                        toPosition = { offset ->
+                            chapterOffsetToPosition(
+                                d.chapterIndex,
+                                l,
+                                ps,
+                                d.chapterOffset + offset,
+                            )
+                        },
+                        toLocalOffset = { position ->
+                            if (position.chapterIndex == d.chapterIndex) {
+                                val local = chapterTextOffset(position, l) - d.chapterOffset
+                                if (local in 0..d.content.length) local else null
+                            } else {
+                                null
+                            }
+                        },
+                    )
+                }
+            }
+            val localSelection = if (
+                selection != null && data != null && layout != null && paragraphs != null
+            ) {
+                selection.localRangeOnPage(
+                    data.chapterIndex,
+                    data.chapterOffset,
+                    data.content.length,
+                    layout,
+                    paragraphs,
+                )
+            } else {
+                null
+            }
+            val speechHighlight = remember(ttsSegment, pageData, layouts) {
+                val seg = ttsSegment ?: return@remember null
+                val d = pageData ?: return@remember null
+                if (seg.chapterIndex != d.chapterIndex) return@remember null
+                val l = layouts.getOrNull(seg.chapterIndex) ?: return@remember null
+                val paragraphStart = l.paragraphStarts.getOrNull(seg.paragraphIndex) ?: return@remember null
+                val pageStart = d.chapterOffset
+                val pageEnd = pageStart + d.content.length
+                val from = (paragraphStart + seg.startOffset).coerceIn(pageStart, pageEnd) - pageStart
+                val to = (paragraphStart + seg.endOffset).coerceIn(pageStart, pageEnd) - pageStart
+                if (from < to) from until to else null
+            }
+            SelectableReaderText(
+                text = pageData?.displayContent ?: AnnotatedString(""),
+                style = textStyle,
+                modifier = Modifier.fillMaxWidth(),
+                searchQuery = searchQuery,
+                selection = localSelection,
+                linkRanges = linksOnPage,
+                noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
+                quoteHighlights = quoteHighlights,
+                speechHighlight = speechHighlight,
+                onSelectionStart = { range ->
+                    if (data != null && layout != null && paragraphs != null) {
+                        val startOffset = range.first.coerceIn(0, data.content.length)
+                        val endOffset = (range.last + 1).coerceIn(startOffset, data.content.length)
+                        val startPos = chapterOffsetToPosition(
+                            data.chapterIndex,
+                            layout,
+                            paragraphs,
+                            data.chapterOffset + startOffset,
+                        )
+                        val endPos = chapterOffsetToPosition(
+                            data.chapterIndex,
+                            layout,
+                            paragraphs,
+                            data.chapterOffset + endOffset,
+                        )
+                        onSelectionStart(startPos, endPos)
+                    }
+                },
+                onSelectionChange = { range ->
+                    if (selectionAnchor != null && selectionBaseEnd != null &&
+                        data != null && layout != null && paragraphs != null
+                    ) {
+                        val anchorInPage = chapterTextOffset(selectionAnchor, layout) - data.chapterOffset
+                        val offset = (if (range.first <= anchorInPage) range.first else range.last + 1)
+                            .coerceIn(0, data.content.length)
+                        val position = chapterOffsetToPosition(
+                            data.chapterIndex,
+                            layout,
+                            paragraphs,
+                            data.chapterOffset + offset,
+                        )
+                        onSelectionChange(normalizeSelection(selectionAnchor, position))
+                    }
+                },
+                onTap = { _, position, note ->
+                    when {
+                        note != null -> onOpenNote(note, pageData)
+                        selection != null -> onClearSelection()
+                        position.x < textWidthPx * 0.3f -> onTurnPage(-1)
+                        position.x > textWidthPx * 0.7f -> onTurnPage(1)
+                        else -> onToggleChrome()
+                    }
+                },
+                onQuoteLongPress = { offset ->
+                    pageQuotes.firstOrNull { pageQuote ->
+                        pageQuote.ranges.any { offset in it }
+                    }?.quote?.let(onQuoteMenu)
+                },
+                selectionBinding = pageBinding,
+                onGlobalSelectionDrag = onGlobalSelectionDrag,
+                showHandles = false,
+            )
+        }
+        // Ленточка на полях: на этой странице есть закладка.
+        if (hasBookmark) {
+            AppIcon(
+                MurIcons.Bookmark,
+                contentDescription = stringResource(R.string.bookmarks),
+                tint = bookmarkTint,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(18.dp),
+            )
+        }
+    }
 }
 
 // ---------- Общие части ----------

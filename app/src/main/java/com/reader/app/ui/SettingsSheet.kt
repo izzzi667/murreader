@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -66,6 +69,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.reader.app.R
 import com.reader.app.data.AccentColor
 import com.reader.app.data.AppIconTheme
+import com.reader.app.data.AppOrientation
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -81,8 +85,11 @@ import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.TranslationEngine
+import com.reader.app.data.formatSpeechDictionaryRows
+import com.reader.app.data.parseSpeechDictionaryRows
 import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.TtsEngine
+import com.reader.app.data.TtsNoteMode
 import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -133,6 +140,12 @@ interface SettingsActions {
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
     }
+    fun setOrientation(orientation: AppOrientation) {
+        settingsScope.launch { settingsStore.updateOrientation(orientation) }
+    }
+    fun setTwoColumnLandscape(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateTwoColumnLandscape(enabled) }
+    }
     fun setProgressDisplay(value: ProgressDisplay) {
         settingsScope.launch { settingsStore.updateProgressDisplay(value) }
     }
@@ -142,9 +155,16 @@ interface SettingsActions {
     fun setTtsPronunciation(rules: String) {
         settingsScope.launch { settingsStore.updateTtsPronunciation(rules) }
     }
+    fun setTtsNoteMode(mode: TtsNoteMode) {
+        settingsScope.launch { settingsStore.updateTtsNoteMode(mode) }
+    }
     fun setTtsSileroVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSileroVoice(voice) } }
     fun setTtsSystemVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSystemVoice(voice) } }
     fun setTtsServerUrl(url: String) { settingsScope.launch { settingsStore.updateTtsServerUrl(url) } }
+    fun setTtsApiKey(key: String) { settingsScope.launch { settingsStore.updateTtsApiKey(key) } }
+    fun setTtsAllowSelfSigned(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateTtsAllowSelfSigned(enabled) }
+    }
     fun setTranslationEngine(engine: TranslationEngine) {
         settingsScope.launch { settingsStore.updateTranslationEngine(engine) }
     }
@@ -196,6 +216,8 @@ fun SettingsSheet(
 
     val tabs = listOf(
         R.string.settings_tab_reader,
+        R.string.settings_tab_screen,
+        R.string.settings_library,
         R.string.settings_tab_tts,
         R.string.settings_tab_notes,
         R.string.settings_tab_sources,
@@ -219,15 +241,17 @@ fun SettingsSheet(
                             title = { Text(stringResource(R.string.settings)) },
                             navigationIcon = {
                                 IconButton(onClick = onDismiss) {
-                                    AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.close))
+                                    AppIcon(MurIcons.ClosePlain, contentDescription = stringResource(R.string.close))
                                 }
                             },
                         )
-                        SettingsTabRow(
-                            tabs = tabs,
-                            selected = tab,
-                            onSelect = { tab = it },
-                        )
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            SettingsTabRow(
+                                tabs = tabs,
+                                selected = tab,
+                                onSelect = { tab = it },
+                            )
+                        }
                     }
                 },
             ) { padding ->
@@ -237,29 +261,21 @@ fun SettingsSheet(
                 when (tab) {
                     0 -> SettingsTabScroll(contentModifier) {
                         ReadingTab(settings, actions)
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        ScreenTab(settings, actions)
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        Text(stringResource(R.string.settings_library), style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.library_open_animation), Modifier.weight(1f))
-                            Switch(
-                                checked = settings.libraryOpenAnimation,
-                                onCheckedChange = actions::setLibraryOpenAnimation,
-                            )
-                        }
-                        Text(
-                            stringResource(R.string.library_open_animation_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
 
                     1 -> SettingsTabScroll(contentModifier) {
-                        TtsSettingsTab(settings, actions)
+                        ScreenTab(settings, actions)
                     }
 
                     2 -> SettingsTabScroll(contentModifier) {
+                        LibraryTab(settings, actions)
+                    }
+
+                    3 -> SettingsTabScroll(contentModifier) {
+                        TtsSettingsTab(settings, actions)
+                    }
+
+                    4 -> SettingsTabScroll(contentModifier) {
                         NotesTab(
                             settings = settings,
                             actions = actions,
@@ -270,7 +286,7 @@ fun SettingsSheet(
                         )
                     }
 
-                    3 -> SettingsTabScroll(contentModifier) {
+                    5 -> SettingsTabScroll(contentModifier) {
                         OpdsCatalogsTab()
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         KosyncSettingsTab()
@@ -278,7 +294,7 @@ fun SettingsSheet(
                         TranslationSettingsSection(settings, actions)
                     }
 
-                    4 -> SettingsTabScroll(contentModifier) {
+                    6 -> SettingsTabScroll(contentModifier) {
                         BackupTab(
                             backupMessage = backupMessage,
                             onExport = { exportLauncher.launch("murreader-backup.json") },
@@ -350,6 +366,9 @@ private fun SettingsTabRow(
 ) {
     ScrollableTabRow(
         selectedTabIndex = selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
+        modifier = Modifier
+            .widthIn(max = 760.dp)
+            .fillMaxWidth(),
         edgePadding = 8.dp,
         containerColor = Color.Transparent,
     ) {
@@ -378,13 +397,17 @@ private fun SettingsTabScroll(
     modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 72.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content,
-    )
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 72.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -527,6 +550,45 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
+    Text(stringResource(R.string.orientation), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppOrientation.entries.forEach { orientation ->
+            FilterChip(
+                selected = settings.orientation == orientation,
+                onClick = { actions.setOrientation(orientation) },
+                label = {
+                    Text(
+                        stringResource(
+                            when (orientation) {
+                                AppOrientation.Auto -> R.string.orientation_auto
+                                AppOrientation.Portrait -> R.string.orientation_portrait
+                                AppOrientation.Landscape -> R.string.orientation_landscape
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.orientation_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.two_columns_landscape), Modifier.weight(1f))
+        Switch(
+            checked = settings.twoColumnLandscape,
+            onCheckedChange = actions::setTwoColumnLandscape,
+        )
+    }
+    Text(
+        stringResource(R.string.two_columns_landscape_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    HorizontalDivider()
     Text("Тема", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ReaderTheme.entries.forEach { theme ->
@@ -668,7 +730,11 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    HorizontalDivider()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryTab(settings: ReaderSettings, actions: SettingsActions) {
     Text("При запуске открывать", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StartScreen.entries.forEach { screen ->
@@ -679,6 +745,20 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
             )
         }
     }
+    HorizontalDivider()
+    Text(stringResource(R.string.settings_library), style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.library_open_animation), Modifier.weight(1f))
+        Switch(
+            checked = settings.libraryOpenAnimation,
+            onCheckedChange = actions::setLibraryOpenAnimation,
+        )
+    }
+    Text(
+        stringResource(R.string.library_open_animation_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -687,14 +767,22 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var serverUrl by rememberSaveable { mutableStateOf(settings.ttsServerUrl) }
+    var apiKey by rememberSaveable { mutableStateOf(settings.ttsApiKey) }
+    var apiKeyVisible by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var checkStatus by remember { mutableStateOf<String?>(null) }
     var sileroVoices by remember { mutableStateOf(SileroTtsClient.DEFAULT_VOICES) }
-    var pronunciation by rememberSaveable { mutableStateOf(settings.ttsPronunciation) }
+    var dictionaryRows by remember {
+        mutableStateOf(parseSpeechDictionaryRows(settings.ttsPronunciation))
+    }
 
     LaunchedEffect(serverUrl) { actions.setTtsServerUrl(serverUrl) }
-    LaunchedEffect(pronunciation) {
-        if (pronunciation != settings.ttsPronunciation) actions.setTtsPronunciation(pronunciation)
+    LaunchedEffect(apiKey) {
+        if (apiKey.trim() != settings.ttsApiKey) actions.setTtsApiKey(apiKey)
+    }
+    LaunchedEffect(dictionaryRows) {
+        val serialized = formatSpeechDictionaryRows(dictionaryRows)
+        if (serialized != settings.ttsPronunciation) actions.setTtsPronunciation(serialized)
     }
 
     Text(stringResource(R.string.tts_engine), style = MaterialTheme.typography.titleMedium)
@@ -754,17 +842,85 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    OutlinedTextField(
-        value = pronunciation,
-        onValueChange = { pronunciation = it },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.tts_dictionary)) },
-        placeholder = { Text(stringResource(R.string.tts_dictionary_placeholder)) },
-        minLines = 3,
-        maxLines = 6,
-    )
+    Text(stringResource(R.string.tts_dictionary), style = MaterialTheme.typography.titleMedium)
     Text(
         stringResource(R.string.tts_dictionary_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    dictionaryRows.forEachIndexed { index, (word, value) ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            OutlinedTextField(
+                value = word,
+                onValueChange = { updated ->
+                    dictionaryRows = dictionaryRows.toMutableList().also {
+                        it[index] = updated to it[index].second
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = { Text(stringResource(R.string.tts_dictionary_word)) },
+                placeholder = { Text(stringResource(R.string.tts_dictionary_placeholder)) },
+                singleLine = true,
+            )
+            Text(
+                "→",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = { updated ->
+                    dictionaryRows = dictionaryRows.toMutableList().also {
+                        it[index] = it[index].first to updated
+                    }
+                },
+                modifier = Modifier.weight(1.15f),
+                label = { Text(stringResource(R.string.tts_dictionary_pronunciation)) },
+                placeholder = { Text(stringResource(R.string.tts_dictionary_pronunciation_placeholder)) },
+                singleLine = true,
+            )
+            IconButton(
+                onClick = {
+                    dictionaryRows = dictionaryRows.toMutableList().also { it.removeAt(index) }
+                },
+            ) {
+                AppIcon(
+                    MurIcons.Delete,
+                    contentDescription = stringResource(R.string.delete),
+                )
+            }
+        }
+    }
+    TextButton(onClick = { dictionaryRows = dictionaryRows + ("" to "") }) {
+        AppIcon(MurIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(stringResource(R.string.tts_dictionary_add), Modifier.padding(start = 6.dp))
+    }
+
+    Text(stringResource(R.string.tts_notes), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TtsNoteMode.entries.forEach { mode ->
+            FilterChip(
+                selected = settings.ttsNoteMode == mode,
+                onClick = { actions.setTtsNoteMode(mode) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (mode == TtsNoteMode.Skip) {
+                                R.string.tts_notes_skip
+                            } else {
+                                R.string.tts_notes_lower
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.tts_notes_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -781,6 +937,49 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
             label = { Text(stringResource(R.string.tts_server)) },
             singleLine = true,
         )
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = {
+                apiKey = it
+                checkStatus = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.tts_api_key)) },
+            placeholder = { Text(stringResource(R.string.tts_api_key_placeholder)) },
+            singleLine = true,
+            visualTransformation = if (apiKeyVisible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            trailingIcon = {
+                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                    AppIcon(
+                        if (apiKeyVisible) MurIcons.VisibilityOff else MurIcons.Visibility,
+                        contentDescription = stringResource(
+                            if (apiKeyVisible) R.string.translate_hide_key else R.string.translate_show_key,
+                        ),
+                    )
+                }
+            },
+        )
+        Text(
+            stringResource(R.string.tts_api_key_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.tts_allow_self_signed), Modifier.weight(1f))
+            Switch(
+                checked = settings.ttsAllowSelfSigned,
+                onCheckedChange = actions::setTtsAllowSelfSigned,
+            )
+        }
+        Text(
+            stringResource(R.string.tts_allow_self_signed_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 enabled = !checking && serverUrl.isNotBlank(),
@@ -789,7 +988,11 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                     checkStatus = null
                     scope.launch {
                         checkStatus = runCatching {
-                            val voices = SileroTtsClient().voices(serverUrl)
+                            val voices = SileroTtsClient().voices(
+                                serverUrl,
+                                apiKey,
+                                settings.ttsAllowSelfSigned,
+                            )
                             sileroVoices = voices.ifEmpty { SileroTtsClient.DEFAULT_VOICES }
                             context.getString(R.string.tts_server_ok, voices.size)
                         }.getOrElse { error ->

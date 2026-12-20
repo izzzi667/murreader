@@ -1,0 +1,88 @@
+package com.reader.app.data
+
+import com.reader.app.parser.NoteLink
+import com.reader.app.parser.ParsedBook
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TtsNotesTest {
+
+    private val book = ParsedBook(
+        title = "Книга",
+        author = null,
+        chapters = listOf(
+            ParsedBook.Chapter(
+                title = null,
+                paragraphs = listOf("Текст с примечанием1 и продолжением."),
+                noteLinks = listOf(NoteLink(0, 19, 20, "n1", "Текст примечания.")),
+            ),
+        ),
+    )
+
+    private fun collect(nav: TtsNavigator): List<TtsSegment> {
+        val first = nav.startAt(BookPosition(0, 0)) ?: return emptyList()
+        val result = mutableListOf(first)
+        while (true) {
+            val next = nav.next() ?: break
+            result += next
+        }
+        return result
+    }
+
+    @Test
+    fun `skip mode drops note markers and note text`() {
+        val segments = collect(TtsNavigator(book, TtsNoteMode.Skip))
+        assertTrue(segments.none { it.isNote })
+        val spoken = segments.joinToString(" ") { prepareSpeechText(it.text) }
+        assertFalse(spoken.contains("примечанием1"))
+        assertTrue(spoken.contains("Текст с примечанием и продолжением."))
+    }
+
+    @Test
+    fun `lower pitch mode adds note text as separate segment`() {
+        val segments = collect(TtsNavigator(book, TtsNoteMode.LowerPitch))
+        val note = segments.single { it.isNote }
+        assertEquals("Текст примечания.", note.text)
+        assertEquals(0, note.chapterIndex)
+        assertEquals(0, note.paragraphIndex)
+        val main = segments.filterNot { it.isNote }
+        assertTrue(main.none { prepareSpeechText(it.text).contains("примечанием1") })
+        assertTrue(segments.indexOf(note) > 0)
+    }
+
+    @Test
+    fun `lower pitch mode resolves text from map for external notes`() {
+        val epubBook = ParsedBook(
+            title = "Книга",
+            author = null,
+            chapters = listOf(
+                ParsedBook.Chapter(
+                    title = null,
+                    paragraphs = listOf("Слово2 конец."),
+                    noteLinks = listOf(NoteLink(0, 5, 6, "notes.xhtml#n2")),
+                ),
+            ),
+        )
+        val segments = collect(
+            TtsNavigator(
+                book = epubBook,
+                noteMode = TtsNoteMode.LowerPitch,
+                noteTexts = mapOf("notes.xhtml#n2" to "Внешнее примечание."),
+            ),
+        )
+        assertEquals("Внешнее примечание.", segments.single { it.isNote }.text)
+    }
+
+    @Test
+    fun `dictionary rows round trip through editor format`() {
+        val rows = listOf("Витте" to "Виттэ", "замок" to "з+амок", "" to "ignore")
+        val serialized = formatSpeechDictionaryRows(rows)
+        assertEquals("Витте=Виттэ\nзамок=з+амок", serialized)
+        assertEquals(
+            listOf("Витте" to "Виттэ", "замок" to "з+амок"),
+            parseSpeechDictionaryRows(serialized),
+        )
+    }
+}

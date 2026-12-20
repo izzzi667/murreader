@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.reader.app.R
+import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SileroTtsClient
@@ -15,10 +16,12 @@ import com.reader.app.data.SileroTtsException
 import com.reader.app.data.SPEECH_TEXT_VERSION
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNavigator
+import com.reader.app.data.TtsNoteMode
 import com.reader.app.data.TtsSegment
 import com.reader.app.data.applySpeechDictionary
 import com.reader.app.data.prepareSpeechText
 import com.reader.app.data.stripSpeechStressMarks
+import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +52,10 @@ data class TtsUiState(
     val active: Boolean = false,
     val playing: Boolean = false,
     val loading: Boolean = false,
+    /** Название книги для плеера и уведомления. */
+    val title: String = "",
+    /** Идентификатор озвучиваемой книги. */
+    val bookId: String = "",
     val segment: TtsSegment? = null,
     val engine: TtsEngine = TtsEngine.System,
     val speed: Float = 1f,
@@ -71,9 +79,18 @@ class TtsController(private val context: Context) {
     val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
     private var settings = ReaderSettings()
+    private var bookTitle = ""
+    private var bookId = ""
     private var navigator: TtsNavigator? = null
     private var current: TtsSegment? = null
     private var desiredPlaying = false
+    private var currentParsed: ParsedBook? = null
+    private var currentFile: File? = null
+    private var currentFormat: BookFormat? = null
+    private var requestedPosition: BookPosition? = null
+    private var noteTexts: Map<String, String> = emptyMap()
+    private var noteLoadJob: Job? = null
+    private var startToken = 0
 
     // ---------- Silero ----------
 
@@ -89,6 +106,8 @@ class TtsController(private val context: Context) {
         val voice: String,
         val speed: Float,
         val pronunciation: String = "",
+        val apiKey: String = "",
+        val allowSelfSigned: Boolean = false,
     )
 
     private fun sileroConfig(source: ReaderSettings = settings) = SileroConfig(
@@ -96,6 +115,8 @@ class TtsController(private val context: Context) {
         voice = source.ttsSileroVoice.ifBlank { "baya" },
         speed = source.ttsSpeed.coerceIn(0.5f, 2f),
         pronunciation = source.ttsPronunciation,
+        apiKey = source.ttsApiKey,
+        allowSelfSigned = source.ttsAllowSelfSigned,
     )
 
     // ---------- Системный TTS ----------
@@ -113,15 +134,69 @@ class TtsController(private val context: Context) {
     // ---------- Запуск и остановка ----------
 
     /** Начинает озвучку с [position] или с ближайшего текста после неё. */
-    fun start(parsed: ParsedBook, position: BookPosition?, newSettings: ReaderSettings) {
+    fun start(
+        parsed: ParsedBook,
+        position: BookPosition?,
+        newSettings: ReaderSettings,
+        bookId: String = "",
+        bookFile: File? = null,
+        bookFormat: BookFormat? = null,
+    ) {
         stopInternal(clearState = false)
+        val token = ++startToken
         settings = newSettings
-        val nav = TtsNavigator(parsed)
+        bookTitle = parsed.title
+        this.bookId = bookId
+        currentParsed = parsed
+        currentFile = bookFile
+        currentFormat = bookFormat
+        requestedPosition = position
+        noteTexts = emptyMap()
+
+        // В режиме «ниже тоном» для EPUB/HTML нужно заранее достать тексты
+        // примечаний из файла: делаем это в фоне, не блокируя интерфейс.
+        val targets = if (newSettings.ttsNoteMode == TtsNoteMode.LowerPitch) {
+            parsed.chapters.flatMap { it.noteLinks }
+                .filter { it.noteText.isNullOrBlank() }
+                .map { it.target }
+                .distinct()
+        } else {
+            emptyList()
+        }
+        if (targets.isNotEmpty() && bookFile != null && bookFormat != null) {
+            _state.value = TtsUiState(
+                active = true,
+                loading = true,
+                title = parsed.title,
+                bookId = bookId,
+                engine = settings.ttsEngine,
+                speed = settings.ttsSpeed,
+                voice = configuredVoice(settings),
+                voices = initialVoices(settings),
+            )
+            noteLoadJob = scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { BookNotes.loadAll(bookFile, bookFormat, targets) }
+                        .getOrDefault(emptyMap())
+                }
+                if (token != startToken) return@launch
+                noteTexts = loaded
+                beginPlayback(parsed, position)
+            }
+        } else {
+            beginPlayback(parsed, position)
+        }
+    }
+
+    private fun beginPlayback(parsed: ParsedBook, position: BookPosition?) {
+        val nav = TtsNavigator(parsed, settings.ttsNoteMode, noteTexts)
         navigator = nav
         val first = nav.startAt(position)
         if (first == null) {
             _state.value = TtsUiState(
                 active = true,
+                title = parsed.title,
+                bookId = bookId,
                 engine = settings.ttsEngine,
                 speed = settings.ttsSpeed,
                 voice = configuredVoice(settings),
@@ -135,7 +210,7 @@ class TtsController(private val context: Context) {
         systemResumeOffset = 0
         updateConfigState(first, loading = true, error = null, playing = false)
         if (settings.ttsEngine == TtsEngine.Silero) {
-            fetchSileroVoices(sileroConfig().server)
+            fetchSileroVoices(sileroConfig())
             playSileroCurrent()
         } else {
             initSystemTtsIfNeeded()
@@ -150,6 +225,9 @@ class TtsController(private val context: Context) {
     private fun stopInternal(clearState: Boolean) {
         desiredPlaying = false
         playToken++
+        startToken++
+        noteLoadJob?.cancel()
+        noteLoadJob = null
         sileroJob?.cancel()
         sileroJob = null
         cancelPrefetches()
@@ -157,6 +235,13 @@ class TtsController(private val context: Context) {
         shutdownSystemTts()
         current = null
         navigator = null
+        currentParsed = null
+        currentFile = null
+        currentFormat = null
+        requestedPosition = null
+        noteTexts = emptyMap()
+        bookTitle = ""
+        bookId = ""
         voicesJob?.cancel()
         voicesJob = null
         if (clearState) {
@@ -165,6 +250,8 @@ class TtsController(private val context: Context) {
                     active = false,
                     playing = false,
                     loading = false,
+                    title = "",
+                    bookId = "",
                     segment = null,
                     error = null,
                     engine = settings.ttsEngine,
@@ -282,11 +369,22 @@ class TtsController(private val context: Context) {
         val old = settings
         settings = newSettings
         if (!_state.value.active) return
+        if (old.ttsNoteMode != newSettings.ttsNoteMode) {
+            val parsed = currentParsed
+            if (parsed != null) {
+                val pos = current?.let { BookPosition(it.chapterIndex, it.paragraphIndex, it.startOffset) }
+                    ?: requestedPosition
+                start(parsed, pos, newSettings, bookId, currentFile, currentFormat)
+            }
+            return
+        }
         val engineChanged = old.ttsEngine != newSettings.ttsEngine
         val sileroChanged = old.ttsServerUrl != newSettings.ttsServerUrl ||
             old.ttsSileroVoice != newSettings.ttsSileroVoice ||
             old.ttsSpeed != newSettings.ttsSpeed ||
-            old.ttsPronunciation != newSettings.ttsPronunciation
+            old.ttsPronunciation != newSettings.ttsPronunciation ||
+            old.ttsApiKey != newSettings.ttsApiKey ||
+            old.ttsAllowSelfSigned != newSettings.ttsAllowSelfSigned
         val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
             old.ttsSpeed != newSettings.ttsSpeed ||
             old.ttsPitch != newSettings.ttsPitch ||
@@ -301,7 +399,7 @@ class TtsController(private val context: Context) {
                 )
             }
             if (newSettings.ttsEngine == TtsEngine.Silero) {
-                fetchSileroVoices(sileroConfig().server)
+                fetchSileroVoices(sileroConfig())
             }
             return
         }
@@ -324,7 +422,7 @@ class TtsController(private val context: Context) {
                             error = null,
                         )
                     }
-                    fetchSileroVoices(sileroConfig().server)
+                    fetchSileroVoices(sileroConfig())
                     playSileroCurrent()
                 } else if (pitchChanged) {
                     // Тон — параметр воспроизведения: уже готовый MP3 не синтезируем заново.
@@ -388,6 +486,8 @@ class TtsController(private val context: Context) {
                 engine = TtsEngine.Silero,
                 speed = config.speed,
                 voice = config.voice,
+                title = bookTitle,
+                bookId = bookId,
                 segment = seg,
                 loading = true,
                 playing = false,
@@ -395,25 +495,39 @@ class TtsController(private val context: Context) {
             )
         }
         sileroJob = scope.launch {
-            val file = try {
-                obtainAudioFile(seg, config)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (token == playToken) {
-                    desiredPlaying = false
-                    _state.update {
-                        it.copy(
-                            loading = false,
-                            playing = false,
-                            error = errorText(e, config),
-                        )
+            var attempt = 0
+            while (true) {
+                val file = try {
+                    obtainAudioFile(seg, config)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // В фоне сеть может моргнуть: несколько повторов подряд
+                    // лучше, чем остановка озвучки на середине книги.
+                    if (token == playToken && desiredPlaying && attempt < SILERO_RETRIES &&
+                        isRetryable(e)
+                    ) {
+                        attempt++
+                        delay(1_000L shl (attempt - 1))
+                        if (token != playToken || !isActive) return@launch
+                        continue
                     }
+                    if (token == playToken) {
+                        desiredPlaying = false
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                playing = false,
+                                error = errorText(e, config),
+                            )
+                        }
+                    }
+                    return@launch
                 }
+                if (token != playToken || !isActive) return@launch
+                startMediaPlayer(file, token)
                 return@launch
             }
-            if (token != playToken || !isActive) return@launch
-            startMediaPlayer(file, token)
         }
     }
 
@@ -484,9 +598,14 @@ class TtsController(private val context: Context) {
         }
     }
 
+    private fun pitchFor(segment: TtsSegment?): Float {
+        val factor = if (segment?.isNote == true) NOTE_PITCH_FACTOR else 1f
+        return (settings.ttsPitch * factor).coerceIn(0.5f, 2f)
+    }
+
     private fun applyMediaSpeed(player: MediaPlayer) {
         val speed = sileroConfig().speed
-        val pitch = settings.ttsPitch.coerceIn(0.5f, 2f)
+        val pitch = pitchFor(current)
         player.playbackParams = player.playbackParams.setSpeed(speed).setPitch(pitch)
     }
 
@@ -577,6 +696,8 @@ class TtsController(private val context: Context) {
             text = prepareSpeechText(segment.text, config.pronunciation),
             voice = config.voice,
             speed = config.speed,
+            apiKey = config.apiKey,
+            allowSelfSigned = config.allowSelfSigned,
         )
         cacheDir.mkdirs()
         val temp = File(cacheDir, "${file.name}.tmp")
@@ -611,11 +732,13 @@ class TtsController(private val context: Context) {
         files.drop(MAX_CACHED_AUDIO).forEach { if (it != keep) runCatching { it.delete() } }
     }
 
-    private fun fetchSileroVoices(server: String) {
+    private fun fetchSileroVoices(config: SileroConfig) {
         voicesJob?.cancel()
-        if (!server.startsWith("http://") && !server.startsWith("https://")) return
+        if (!config.server.startsWith("http://") && !config.server.startsWith("https://")) return
         voicesJob = scope.launch {
-            val voices = runCatching { client.voices(server) }.getOrNull().orEmpty()
+            val voices = runCatching {
+                client.voices(config.server, config.apiKey, config.allowSelfSigned)
+            }.getOrNull().orEmpty()
             if (voices.isNotEmpty() && _state.value.active && settings.ttsEngine == TtsEngine.Silero) {
                 val current = settings.ttsSileroVoice
                 val options = (voices + current).filter { it.isNotBlank() }.distinct()
@@ -628,6 +751,12 @@ class TtsController(private val context: Context) {
     private fun sileroVoiceOptions(selected: String): List<TtsVoiceOption> =
         (SileroTtsClient.DEFAULT_VOICES + selected).filter { it.isNotBlank() }.distinct()
             .map { TtsVoiceOption(it, it) }
+
+    private fun isRetryable(error: Throwable): Boolean = when (error) {
+        is SileroTtsException -> error.code >= 500 || error.code == 408 || error.code == 429
+        is IOException -> true
+        else -> false
+    }
 
     private fun errorText(error: Throwable, config: SileroConfig): String = when {
         !config.server.startsWith("http://") && !config.server.startsWith("https://") ->
@@ -778,6 +907,7 @@ class TtsController(private val context: Context) {
             return
         }
         applySystemVoiceAndRate()
+        runCatching { tts.setPitch(pitchFor(seg)) }
         tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f))
         val id = "mr-${++utteranceSeq}"
         currentUtteranceId = id
@@ -889,6 +1019,8 @@ class TtsController(private val context: Context) {
                 speed = settings.ttsSpeed,
                 voice = configuredVoice(settings),
                 voices = desiredVoices,
+                title = bookTitle,
+                bookId = bookId,
                 segment = segment,
                 loading = loading,
                 playing = playing,
@@ -900,5 +1032,9 @@ class TtsController(private val context: Context) {
     private companion object {
         /** Сколько MP3-фрагментов держать в кэше: текущий, следующий и немного предыдущих. */
         const val MAX_CACHED_AUDIO = 8
+        /** Сколько раз повторять запрос к Silero при сетевой ошибке. */
+        const val SILERO_RETRIES = 3
+        /** Насколько ниже читать примечания при выбранном режиме. */
+        const val NOTE_PITCH_FACTOR = 0.86f
     }
 }

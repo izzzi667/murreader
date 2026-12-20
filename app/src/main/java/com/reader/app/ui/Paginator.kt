@@ -47,6 +47,47 @@ class ReaderPage(
         }
 }
 
+/** Разворот постраничного режима: одна страница или две колонки в альбомной ориентации. */
+data class PageSpread(
+    val pages: List<ReaderPage>,
+    /** Индекс первой страницы разворота в общем списке страниц. */
+    val startIndex: Int,
+)
+
+/**
+ * Группирует страницы в развороты. При [columns] = 2 две текстовые страницы
+ * встают рядом, а иллюстрация занимает отдельный разворот целиком.
+ */
+internal fun buildPageSpreads(pages: List<ReaderPage>, columns: Int): List<PageSpread> {
+    if (columns <= 1) return pages.mapIndexed { index, page -> PageSpread(listOf(page), index) }
+    val spreads = mutableListOf<PageSpread>()
+    var index = 0
+    while (index < pages.size) {
+        val page = pages[index]
+        if (page.image != null) {
+            spreads += PageSpread(listOf(page), index)
+            index++
+        } else if (index + 1 < pages.size && pages[index + 1].image == null) {
+            spreads += PageSpread(listOf(page, pages[index + 1]), index)
+            index += 2
+        } else {
+            spreads += PageSpread(listOf(page), index)
+            index++
+        }
+    }
+    return spreads
+}
+
+/** Таблица «страница → разворот» для переходов по закладкам, цитатам и озвучке. */
+internal fun pageToSpreadIndex(pages: List<ReaderPage>, spreads: List<PageSpread>): IntArray {
+    val map = IntArray(pages.size) { -1 }
+    spreads.forEachIndexed { spreadIndex, spread ->
+        val end = minOf(spread.startIndex + spread.pages.size, pages.size)
+        for (i in spread.startIndex until end) map[i] = spreadIndex
+    }
+    return map
+}
+
 /** Размечает текст главы: заголовок жирным, крупнее и цветом главы, остальное — обычным стилем. */
 fun ChapterLayout.toAnnotatedString(
     headingSize: TextUnit,
