@@ -10,17 +10,21 @@ HTML, MOBI/AZW3), заметки, цитаты, закладки, синхрон
 
 ## Скриншоты
 
-| Библиотека | Книжная полка |
+| Библиотека | Книги плиткой |
 | --- | --- |
-| ![Библиотека](docs/screenshots/library.png) | ![Книжная полка](docs/screenshots/shelf.png) |
+| ![Библиотека](docs/screenshots/library.png) | ![Книги плиткой](docs/screenshots/library-grid.png) |
 
-| Чтение | Перевод выделенного текста |
+| Книжная полка | Чтение |
 | --- | --- |
-| ![Чтение](docs/screenshots/reader.png) | ![Перевод](docs/screenshots/translation.png) |
+| ![Книжная полка](docs/screenshots/shelf.png) | ![Чтение](docs/screenshots/reader.png) |
 
-| Цитаты и заметки | Настройки |
+| Перевод выделенного текста | Цитаты и заметки |
 | --- | --- |
-| ![Цитаты](docs/screenshots/quotes.png) | ![Настройки](docs/screenshots/settings.png) |
+| ![Перевод](docs/screenshots/translation.png) | ![Цитаты](docs/screenshots/quotes.png) |
+
+| Настройки |
+| --- |
+| ![Настройки](docs/screenshots/settings.png) |
 
 ### Другие темы
 
