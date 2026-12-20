@@ -277,8 +277,9 @@ data class TtsSegment(
  * Ленивый курсор по фрагментам книги: абзацы режутся на фрагменты только при
  * подходе к ним, поэтому вся книга заранее не готовится.
  *
- * Маркеры примечаний не читаются: в [TtsNoteMode.LowerPitch] после фрагмента
- * с маркером добавляется отдельный фрагмент с текстом примечания ([TtsSegment.isNote]).
+ * Маркеры примечаний не читаются: в [TtsNoteMode.SameVoice] и [TtsNoteMode.LowerPitch]
+ * после фрагмента с маркером добавляется отдельный фрагмент с текстом примечания
+ * ([TtsSegment.isNote]); в [TtsNoteMode.LowerPitch] он читается ниже тоном.
  */
 class TtsNavigator(
     private val book: ParsedBook,
@@ -293,6 +294,9 @@ class TtsNavigator(
     private fun segments(chapterIndex: Int): List<TtsSegment> =
         chapterSegments.getOrPut(chapterIndex) {
             val source = book.chapters.getOrNull(chapterIndex) ?: return@getOrPut emptyList()
+            // Отдельные главы с примечаниями не читаем: примечания озвучиваются
+            // по месту ссылки (или пропускаются), без дублирования и номеров.
+            if (isNotesChapter(source)) return@getOrPut emptyList()
             buildList {
                 val linksByParagraph = source.noteLinks.groupBy { it.paragraphIndex }
                 source.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
@@ -325,7 +329,7 @@ class TtsNavigator(
         val chunks = splitSpeechChunks(masked)
         val result = mutableListOf<TtsSegment>()
         if (chunks.isEmpty()) {
-            if (noteMode == TtsNoteMode.LowerPitch) {
+            if (noteMode != TtsNoteMode.Skip) {
                 validLinks.forEach { link -> addNoteSegment(result, chapterIndex, paragraphIndex, link) }
             }
             return result
@@ -337,7 +341,7 @@ class TtsNavigator(
         }
         chunks.forEachIndexed { index, chunk ->
             result += TtsSegment(chapterIndex, paragraphIndex, chunk.start, chunk.text)
-            if (noteMode == TtsNoteMode.LowerPitch) {
+            if (noteMode != TtsNoteMode.Skip) {
                 notesByChunk[index]?.forEach { link ->
                     addNoteSegment(result, chapterIndex, paragraphIndex, link)
                 }
@@ -346,15 +350,24 @@ class TtsNavigator(
         return result
     }
 
+    private fun isNotesChapter(chapter: ParsedBook.Chapter): Boolean {
+        val title = chapter.title?.lowercase().orEmpty()
+        if (title.isBlank()) return false
+        return listOf("примеч", "сноск", "коммент", "endnote", "footnote", "notes")
+            .any { title.contains(it) }
+    }
+
     private fun addNoteSegment(
         target: MutableList<TtsSegment>,
         chapterIndex: Int,
         paragraphIndex: Int,
         link: NoteLink,
     ) {
-        val text = link.noteText?.takeIf { it.isNotBlank() }
+        val rawText = link.noteText?.takeIf { it.isNotBlank() }
             ?: noteTexts[link.target]?.takeIf { it.isNotBlank() }
             ?: return
+        val text = rawText.replace(Regex("^\\s*\\d{1,4}\\s*[.)]\\s*"), "").trim()
+        if (text.isBlank()) return
         target += TtsSegment(
             chapterIndex = chapterIndex,
             paragraphIndex = paragraphIndex,

@@ -32,7 +32,7 @@ enum class TtsEngine { System, Silero }
 enum class AppIconTheme { Standard, Cat }
 
 /** Что делать с примечаниями (сносками) при озвучке книги. */
-enum class TtsNoteMode { Skip, LowerPitch }
+enum class TtsNoteMode { Skip, SameVoice, LowerPitch }
 
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }

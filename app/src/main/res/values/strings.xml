@@ -266,8 +266,9 @@
     <string name="tts_dictionary_hint">Укажите слово и как его произносить. Регистр не важен. Для ударения в Silero поставьте + перед гласной: з+амок или Ви́ттэ. Пустое произношение удаляет слово из озвучки.</string>
     <string name="tts_notes">Примечания при озвучке</string>
     <string name="tts_notes_skip">Не озвучивать</string>
-    <string name="tts_notes_lower">Читать ниже тоном</string>
-    <string name="tts_notes_hint">«Не озвучивать» пропускает маркеры и текст примечаний. «Читать ниже тоном» озвучивает текст примечания чуть более низким голосом.</string>
+    <string name="tts_notes_same">Тем же голосом</string>
+    <string name="tts_notes_lower">Ниже тоном</string>
+    <string name="tts_notes_hint">«Не озвучивать» пропускает маркеры и текст примечаний. «Тем же голосом» читает текст примечаний обычным голосом, «Ниже тоном» — чуть более низким.</string>
     <string name="tts_server">Адрес сервера Silero</string>
     <string name="tts_api_key">API-ключ (необязательно)</string>
     <string name="tts_api_key_placeholder">YOUR_API_KEY</string>
@@ -290,6 +291,7 @@
     <string name="tts_silero_hint">Сервер Silero API синтезирует MP3 по запросу POST /v1/audio/speech. Голоса: aidar, baya, kseniya, xenia, eugene.</string>
     <string name="tts_system_hint">Используется системный синтезатор Android (TextToSpeech). Голос и скорость можно менять прямо в плеере, тон голоса — здесь.</string>
     <string name="tts_loading">Синтез…</string>
+    <string name="tts_player_options">Параметры озвучки</string>
     <string name="tts_notification_channel">Озвучка книги</string>
     <string name="tts_notification_channel_desc">Управление озвучкой книги в фоне</string>
     <string name="tts_play">Играть</string>

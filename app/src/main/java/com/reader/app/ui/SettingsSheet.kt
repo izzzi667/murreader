@@ -922,10 +922,10 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                 label = {
                     Text(
                         stringResource(
-                            if (mode == TtsNoteMode.Skip) {
-                                R.string.tts_notes_skip
-                            } else {
-                                R.string.tts_notes_lower
+                            when (mode) {
+                                TtsNoteMode.Skip -> R.string.tts_notes_skip
+                                TtsNoteMode.SameVoice -> R.string.tts_notes_same
+                                TtsNoteMode.LowerPitch -> R.string.tts_notes_lower
                             },
                         ),
                     )

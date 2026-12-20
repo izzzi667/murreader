@@ -3,6 +3,7 @@ package com.reader.app.parser
 import com.reader.app.data.BookFormat
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -91,8 +92,15 @@ object BookNotes {
     private fun noteText(document: Document, id: String): String? {
         if (id.isEmpty()) return null
         val element = document.getElementById(id) ?: return null
-        var text = element.text().trim()
-        if (text.isEmpty()) text = element.parent()?.text()?.trim().orEmpty()
+        // В EPUB примечание часто лежит в общем div вместе с заголовком-номером
+        // («<h2>1</h2><p>Текст</p>»): номер сноски читать не нужно.
+        fun cleanText(source: Element): String {
+            val copy = source.clone()
+            copy.select("h1, h2, h3, h4, h5, h6").remove()
+            return copy.text().trim()
+        }
+        var text = cleanText(element)
+        if (text.isEmpty()) text = element.parent()?.let { cleanText(it) }.orEmpty()
         return text.ifEmpty { null }
     }
 }

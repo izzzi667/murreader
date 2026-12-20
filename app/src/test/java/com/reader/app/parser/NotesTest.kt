@@ -184,6 +184,19 @@ class NotesTest {
     }
 
     @Test
+    fun `html примечание без номера в заголовке`() {
+        val file = File.createTempFile("notes-heading", ".html")
+        file.writeText(
+            """<html><body><div id="n1"><h2>7</h2><p>Пояснение без номера.</p></div></body></html>""",
+        )
+        assertEquals(
+            "Пояснение без номера.",
+            BookNotes.load(file, BookFormat.HTML, "#n1"),
+        )
+        file.delete()
+    }
+
+    @Test
     fun `html достаёт примечание по якорю`() {
         val file = File.createTempFile("notes", ".html")
         file.writeText(

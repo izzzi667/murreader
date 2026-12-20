@@ -53,6 +53,37 @@ class TtsNotesTest {
     }
 
     @Test
+    fun `same voice mode adds note text as separate segment`() {
+        val segments = collect(TtsNavigator(book, TtsNoteMode.SameVoice))
+        assertEquals("Текст примечания.", segments.single { it.isNote }.text)
+        val main = segments.filterNot { it.isNote }
+        assertTrue(main.none { prepareSpeechText(it.text).contains("примечанием1") })
+    }
+
+    @Test
+    fun `notes chapter is skipped and note numbers are not spoken`() {
+        val withNotesChapter = ParsedBook(
+            title = "Книга",
+            author = null,
+            chapters = listOf(
+                ParsedBook.Chapter(
+                    title = "Глава 1",
+                    paragraphs = listOf("Обычный текст."),
+                ),
+                ParsedBook.Chapter(
+                    title = "Примечания",
+                    paragraphs = listOf("1", "Текст примечания.", "2", "Ещё примечание."),
+                    headingParagraphs = listOf(0, 2),
+                ),
+            ),
+        )
+        val segments = collect(
+            TtsNavigator(withNotesChapter, TtsNoteMode.SameVoice),
+        )
+        assertEquals(listOf("Обычный текст."), segments.map { it.text })
+    }
+
+    @Test
     fun `lower pitch mode resolves text from map for external notes`() {
         val epubBook = ParsedBook(
             title = "Книга",

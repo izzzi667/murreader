@@ -160,7 +160,7 @@ class TtsController(private val context: Context) {
 
         // В режиме «ниже тоном» для EPUB/HTML нужно заранее достать тексты
         // примечаний из файла: делаем это в фоне, не блокируя интерфейс.
-        val targets = if (newSettings.ttsNoteMode == TtsNoteMode.LowerPitch) {
+        val targets = if (newSettings.ttsNoteMode != TtsNoteMode.Skip) {
             parsed.chapters.flatMap { it.noteLinks }
                 .filter { it.noteText.isNullOrBlank() }
                 .map { it.target }
@@ -605,7 +605,11 @@ class TtsController(private val context: Context) {
     }
 
     private fun pitchFor(segment: TtsSegment?): Float {
-        val factor = if (segment?.isNote == true) NOTE_PITCH_FACTOR else 1f
+        val factor = if (segment?.isNote == true && settings.ttsNoteMode == TtsNoteMode.LowerPitch) {
+            NOTE_PITCH_FACTOR
+        } else {
+            1f
+        }
         return (settings.ttsPitch * factor).coerceIn(0.5f, 2f)
     }
 
