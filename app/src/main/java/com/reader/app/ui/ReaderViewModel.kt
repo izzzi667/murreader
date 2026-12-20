@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -154,7 +155,9 @@ class ReaderViewModel(
         viewModelScope.launch {
             val book = repository.listBooks().firstOrNull { it.id == bookId }
             if (book == null) {
-                _state.update { it.copy(loading = false, error = "Книга не найдена") }
+                _state.update {
+                    it.copy(loading = false, error = text(R.string.reader_error_not_found))
+                }
                 return@launch
             }
             settingsStore.saveLastBookId(bookId)
@@ -190,7 +193,7 @@ class ReaderViewModel(
             if (parsed == null) {
                 remoteJob?.cancel()
                 _state.update {
-                    it.copy(book = book, loading = false, error = parseError?.message ?: "Не удалось открыть книгу")
+                    it.copy(book = book, loading = false, error = text(R.string.reader_error_open))
                 }
                 return@launch
             }
@@ -579,10 +582,10 @@ class ReaderViewModel(
             else -> kosyncServerMessage(error.detail) ?: "HTTP ${error.code}"
         }
 
-        is UnknownHostException, is ConnectException, is SocketTimeoutException ->
-            text(R.string.kosync_sync_error_network)
+        is UnknownHostException, is ConnectException, is SocketTimeoutException,
+        is IOException -> text(R.string.kosync_sync_error_network)
 
-        else -> error.message ?: text(R.string.kosync_sync_error_unknown)
+        else -> text(R.string.kosync_sync_error_unknown)
     }
 
     private fun text(id: Int, vararg args: Any): String =

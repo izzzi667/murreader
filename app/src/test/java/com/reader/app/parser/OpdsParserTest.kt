@@ -102,6 +102,23 @@ class OpdsParserTest {
     }
 
     @Test
+    fun `accepts html named entities in opds xml`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Библиотека &mdash; каталог</title>
+  <entry>
+    <title>Сказка &nbsp; о царе Салтане</title>
+    <id>urn:book:1</id>
+    <link href="/book.epub" rel="http://opds-spec.org/acquisition" type="application/epub+zip"/>
+  </entry>
+</feed>"""
+        val feed = parse(xml)
+        assertEquals("Библиотека — каталог", feed.title)
+        assertEquals("Сказка о царе Салтане", feed.entries.single().title)
+        assertEquals(1, feed.entries.single().acquisitions.size)
+    }
+
+    @Test
     fun `parses open search template preferring atom`() {
         val xml = """<?xml version="1.0" encoding="UTF-8"?>
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">

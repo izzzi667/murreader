@@ -97,6 +97,11 @@ fun OpdsScreen(
         viewModel.consumeMessage()
     }
 
+    LaunchedEffect(state.error, state.feedUrl) {
+        val error = state.error ?: return@LaunchedEffect
+        if (state.feed != null) snackbarHostState.showSnackbar(error)
+    }
+
     LaunchedEffect(searchOpen) {
         if (searchOpen) searchFocus.requestFocus()
     }
@@ -289,9 +294,15 @@ private fun CatalogContent(state: OpdsUiState, viewModel: OpdsViewModel) {
             Text("⚠️", style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(12.dp))
             Text(
+                stringResource(R.string.opds_load_error_title),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
                 state.error,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))

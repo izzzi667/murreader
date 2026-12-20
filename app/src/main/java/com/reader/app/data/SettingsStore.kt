@@ -47,7 +47,7 @@ data class ReaderSettings(
     /** Акцентный цвет элементов поверх темы. */
     val accent: AccentColor = AccentColor.Default,
     /** Тема значков интерфейса. */
-    val iconTheme: AppIconTheme = AppIconTheme.Cat,
+    val iconTheme: AppIconTheme = AppIconTheme.Standard,
     val mode: ReadingMode = ReadingMode.Scroll,
     val pageTurn: PageTurn = PageTurn.Slide,
     val texture: PaperTexture = PaperTexture.None,
@@ -138,7 +138,7 @@ class SettingsStore(private val context: Context) {
             lineHeight = p[KEY_LINE_HEIGHT] ?: 1.5f,
             theme = p[KEY_THEME].toEnum(ReaderTheme.System),
             accent = p[KEY_ACCENT].toEnum(AccentColor.Default),
-            iconTheme = p[KEY_ICON_THEME].toEnum(AppIconTheme.Cat),
+            iconTheme = p[KEY_ICON_THEME].toEnum(AppIconTheme.Standard),
             mode = p[KEY_MODE].toEnum(ReadingMode.Scroll),
             pageTurn = p[KEY_PAGE_TURN].toEnum(PageTurn.Slide),
             texture = p[KEY_TEXTURE].toEnum(PaperTexture.None),

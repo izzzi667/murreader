@@ -84,6 +84,7 @@ import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.data.SileroTtsClient
+import com.reader.app.data.SileroTtsException
 import com.reader.app.data.TranslationEngine
 import com.reader.app.data.formatSpeechDictionaryRows
 import com.reader.app.data.parseSpeechDictionaryRows
@@ -93,6 +94,8 @@ import com.reader.app.data.TtsNoteMode
 import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.io.IOException
+import javax.net.ssl.SSLException
 
 /**
  * Действия шторки настроек: их умеют выполнять и читалка, и библиотека,
@@ -996,7 +999,18 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                             sileroVoices = voices.ifEmpty { SileroTtsClient.DEFAULT_VOICES }
                             context.getString(R.string.tts_server_ok, voices.size)
                         }.getOrElse { error ->
-                            context.getString(R.string.tts_server_error, error.message ?: "")
+                            val reason = when (error) {
+                                is SileroTtsException -> if (error.code in setOf(401, 403)) {
+                                    context.getString(R.string.tts_error_auth)
+                                } else {
+                                    context.getString(R.string.tts_error_server, error.code)
+                                }
+
+                                is SSLException -> context.getString(R.string.tts_error_certificate)
+                                is IOException -> context.getString(R.string.tts_error_network)
+                                else -> context.getString(R.string.tts_error_unknown)
+                            }
+                            context.getString(R.string.tts_server_error, reason)
                         }
                         checking = false
                     }

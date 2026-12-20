@@ -1,9 +1,32 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Параметры release-подписи берутся из переменных окружения или локального
+// keystore.properties (не коммитится). В репозитории нет ключей и паролей.
+val signingProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+fun signingValue(name: String): String? =
+    System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: signingProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("MURREADER_RELEASE_STORE_FILE")
+val releaseStorePassword = signingValue("MURREADER_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingValue("MURREADER_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingValue("MURREADER_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { it != null }
 
 android {
     namespace = "com.reader.app"
@@ -13,25 +36,29 @@ android {
         applicationId = "com.reader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
+        versionCode = 11
         versionName = "0.3.2"
     }
 
     signingConfigs {
-        // Общий ключ для локальных и CI-сборок, чтобы APK можно было обновлять поверх.
-        create("shared") {
-            storeFile = rootProject.file("keystore/murreader.jks")
-            storePassword = "murreader"
-            keyAlias = "murreader"
-            keyPassword = "murreader"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("shared")
+            // Стандартная отладочная подпись Android (~/.android/debug.keystore):
+            // в исходниках нет ни ключа, ни пароля.
         }
         release {
-            signingConfig = signingConfigs.getByName("shared")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

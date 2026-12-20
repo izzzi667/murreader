@@ -60,7 +60,7 @@ data class AppIconSpec(
 )
 
 /** Включена ли кошачья тема иконок (см. настройку «Тема иконок»). */
-val LocalCatIcons = staticCompositionLocalOf { true }
+val LocalCatIcons = staticCompositionLocalOf { false }
 
 /**
  * Все значки приложения. В кошачьей теме вместо стандартной векторной иконки

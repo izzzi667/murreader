@@ -561,9 +561,22 @@ private fun ErrorView(message: String, onBack: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(message, style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = onBack) { Text("Назад") }
+        Text("⚠️", style = MaterialTheme.typography.displaySmall)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            stringResource(R.string.reader_error_title),
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onBack) { Text(stringResource(R.string.opds_back)) }
     }
 }
 
@@ -2232,7 +2245,11 @@ private fun PagedReader(
                 val heightPx = with(screenDensity) {
                     (maxHeight - (settings.pageMarginVertical * 2).dp).toPx().toInt()
                 }
-                val textWidthPx = with(screenDensity) { columnWidth.toPx() }
+                // Зоны перелистывания привязаны ко всему экрану, а не к колонке.
+                val screenWidthPx = with(screenDensity) { maxWidth.toPx() }
+                val horizontalMarginPx = with(screenDensity) { horizontalMargin.toPx() }
+                val columnGapPx = with(screenDensity) { columnGap.toPx() }
+                val columnWidthPx = with(screenDensity) { columnWidth.toPx() }
 
                 // Строки глав зависят от ширины и шрифта, но не от высоты страницы:
                 // показ/скрытие нижней панели только перерезает их на новые страницы.
@@ -2435,7 +2452,9 @@ private fun PagedReader(
                                         selectionAnchor = selectionAnchor,
                                         selectionBaseEnd = selectionBaseEnd,
                                         selectionRegistry = selectionRegistry,
-                                        textWidthPx = textWidthPx,
+                                        tapOffsetPx = horizontalMarginPx +
+                                            column * (columnWidthPx + columnGapPx),
+                                        tapScreenWidthPx = screenWidthPx,
                                         hasBookmark = singleIndex in bookmarkPages,
                                         onSelectionStart = { startPos, endPos ->
                                             selectionAnchor = startPos
@@ -2651,7 +2670,8 @@ private fun PagedPageView(
     selectionAnchor: BookPosition?,
     selectionBaseEnd: BookPosition?,
     selectionRegistry: SelectionRegistry,
-    textWidthPx: Float,
+    tapOffsetPx: Float,
+    tapScreenWidthPx: Float,
     hasBookmark: Boolean,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
@@ -2837,11 +2857,12 @@ private fun PagedPageView(
                     }
                 },
                 onTap = { _, position, note ->
+                    val screenX = tapOffsetPx + position.x
                     when {
                         note != null -> onOpenNote(note, pageData)
                         selection != null -> onClearSelection()
-                        position.x < textWidthPx * 0.3f -> onTurnPage(-1)
-                        position.x > textWidthPx * 0.7f -> onTurnPage(1)
+                        screenX < tapScreenWidthPx * 0.3f -> onTurnPage(-1)
+                        screenX > tapScreenWidthPx * 0.7f -> onTurnPage(1)
                         else -> onToggleChrome()
                     }
                 },

@@ -3,6 +3,11 @@
 Уютная читалка для Android с кошачьим характером: свои книги (EPUB, FB2, FB2.ZIP, TXT,
 HTML, MOBI/AZW3), заметки, цитаты, закладки, синхронизация прогресса и озвучка.
 
+> [!WARNING]
+> **Внимание:** проект создан с активным использованием нейросетей. Код, интерфейс и
+> ресурсы генерировались и дорабатывались с помощью ИИ — проверяйте изменения перед
+> использованием в продакшене.
+
 ## Скриншоты
 
 | Библиотека | Книжная полка |
@@ -79,6 +84,12 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
 ```
 
 Готовый APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+Debug-сборка использует стандартную отладочную подпись Android. Для release-сборки
+создайте локальный `keystore.properties` (не коммитится) или задайте переменные окружения
+`MURREADER_RELEASE_STORE_FILE`, `MURREADER_RELEASE_STORE_PASSWORD`,
+`MURREADER_RELEASE_KEY_ALIAS`, `MURREADER_RELEASE_KEY_PASSWORD` — ключ и пароли в
+репозиторий не входят.
 
 Минимальная версия: **Android 8.0 (API 26)**, целевая — **Android 15 (API 35)**.
 

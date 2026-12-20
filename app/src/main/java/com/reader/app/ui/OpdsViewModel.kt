@@ -18,7 +18,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 /** Звено истории переходов внутри каталога. */
@@ -270,11 +274,24 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
         is OpdsHttpException -> when (code) {
             401, 403 -> text(R.string.opds_error_auth, code)
             404 -> text(R.string.opds_error_not_found)
+            in 500..599 -> text(R.string.opds_error_server, code)
             else -> text(R.string.opds_error_http, code)
         }
 
         is SSLException -> text(R.string.opds_error_certificate)
-        is IOException -> message?.takeIf { it.isNotBlank() } ?: text(R.string.opds_error_network)
-        else -> message?.takeIf { it.isNotBlank() } ?: text(R.string.opds_error_unknown)
+        is XmlPullParserException -> text(R.string.opds_error_parse)
+        is ConnectException, is SocketTimeoutException, is UnknownHostException ->
+            text(R.string.opds_error_network)
+
+        is IOException -> {
+            // Собственные понятные сообщения клиента на русском показываем как есть,
+            // системные исключения вида «Connection reset» — заменяем общим текстом.
+            val own = message?.takeIf { text ->
+                text.any { it in 'А'..'я' || it == 'Ё' || it == 'ё' }
+            }
+            own ?: text(R.string.opds_error_network)
+        }
+
+        else -> text(R.string.opds_error_unknown)
     }
 }

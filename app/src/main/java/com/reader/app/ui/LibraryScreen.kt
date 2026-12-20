@@ -707,7 +707,9 @@ private fun BooksTab(
             BooksFilterTabs(filter, onFilterChange)
             val sectionTitle = when {
                 searching -> stringResource(R.string.library_search_results)
-                continueBooks.isNotEmpty() -> stringResource(R.string.continue_reading)
+                continueBooks.isNotEmpty() && viewMode != LibraryViewMode.Shelf ->
+                    stringResource(R.string.continue_reading)
+
                 else -> stringResource(filter.titleRes())
             }
             val emptyText = stringResource(
@@ -813,11 +815,6 @@ private fun BooksTab(
 
                     LibraryViewMode.Shelf -> ShelfBooks(
                         books = visibleBooks,
-                        inProgress = continueBooks,
-                        progress = state.progress,
-                        bookPages = state.bookPages,
-                        progressDisplay = progressDisplay,
-                        coverFile = viewModel::coverFile,
                         sectionTitle = sectionTitle,
                         emptyText = emptyText,
                         bookmarkCounts = bookmarkCounts,
@@ -1185,11 +1182,6 @@ private fun GridBookCard(
 @Composable
 private fun ShelfBooks(
     books: List<Book>,
-    inProgress: List<Book>,
-    progress: Map<String, Float>,
-    bookPages: Map<String, Int>,
-    progressDisplay: ProgressDisplay,
-    coverFile: (Book) -> File?,
     sectionTitle: String,
     emptyText: String,
     bookmarkCounts: Map<String, Int>,
@@ -1219,19 +1211,6 @@ private fun ShelfBooks(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (inProgress.isNotEmpty()) {
-                item(key = "continue") {
-                    ContinueReadingSection(
-                        books = inProgress,
-                        progress = progress,
-                        bookPages = bookPages,
-                        progressDisplay = progressDisplay,
-                        coverFile = coverFile,
-                        onOpenBook = onOpenBook,
-                        onBookMenu = onBookMenu,
-                    )
-                }
             }
             if (books.isEmpty()) {
                 item(key = "empty") { EmptyBooksSection(emptyText) }

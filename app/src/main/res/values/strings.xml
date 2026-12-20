@@ -178,13 +178,16 @@
     <string name="opds_catalog_save_failed">Не удалось сохранить каталог: %1$s</string>
     <string name="opds_catalog_deleted">Каталог удалён</string>
     <string name="opds_catalog_delete_failed">Не удалось удалить каталог: %1$s</string>
-    <string name="opds_error_auth">нужны логин и пароль (HTTP %1$d)</string>
-    <string name="opds_error_not_found">адрес не найден (HTTP 404)</string>
-    <string name="opds_error_http">сервер ответил HTTP %1$d</string>
-    <string name="opds_error_certificate">сертификат сервера не принят: включите «Самоподписанный сертификат» в настройках каталога</string>
-    <string name="opds_error_network">ошибка сети</string>
-    <string name="opds_error_unknown">неизвестная ошибка</string>
+    <string name="opds_error_auth">Нужны логин и пароль (HTTP %1$d)</string>
+    <string name="opds_error_not_found">Адрес не найден (HTTP 404)</string>
+    <string name="opds_error_http">Сервер ответил ошибкой (HTTP %1$d)</string>
+    <string name="opds_error_certificate">Сертификат сервера не принят. Для самоподписанного сертификата включите соответствующую опцию в настройках каталога.</string>
+    <string name="opds_error_network">Нет связи с сервером. Проверьте интернет и адрес каталога.</string>
+    <string name="opds_error_unknown">Не удалось выполнить запрос. Попробуйте ещё раз.</string>
     <string name="opds_error_format_unsupported">Формат не поддерживается</string>
+    <string name="opds_error_parse">Сервер каталога вернул данные в неверном формате.</string>
+    <string name="opds_error_server">Сервер каталога временно недоступен (HTTP %1$d)</string>
+    <string name="opds_load_error_title">Не удалось загрузить каталог</string>
     <string name="opds_error_url_required">Укажите адрес каталога</string>
     <string name="opds_error_url_scheme">Поддерживаются только http:// и https://</string>
 
@@ -273,7 +276,7 @@
     <string name="tts_allow_self_signed_hint">Принимать самоподписанный HTTPS-сертификат этого сервера (только для Silero API).</string>
     <string name="tts_server_check">Проверить сервер</string>
     <string name="tts_server_ok">Сервер доступен, голосов: %1$d</string>
-    <string name="tts_server_error">Не удалось подключиться: %1$s</string>
+    <string name="tts_server_error">Проверка не удалась: %1$s</string>
     <string name="tts_voice">Голос</string>
     <string name="tts_voice_default">По умолчанию</string>
     <string name="tts_silero_hint">Сервер Silero API синтезирует MP3 по запросу POST /v1/audio/speech. Голоса: aidar, baya, kseniya, xenia, eugene.</string>
@@ -288,11 +291,16 @@
     <string name="tts_stop_short">Остановить</string>
     <string name="tts_error_no_text">В книге нет текста для озвучки</string>
     <string name="tts_error_config">Укажите адрес сервера Silero в настройках</string>
+    <string name="tts_error_auth">Сервер Silero отклонил ключ API</string>
+    <string name="tts_error_certificate">Сертификат сервера Silero не принят. Включите «Самоподписанный сертификат» в настройках.</string>
     <string name="tts_error_network">Нет связи с сервером Silero</string>
     <string name="tts_error_server">Сервер Silero ответил ошибкой (HTTP %1$d)</string>
     <string name="tts_error_system">Системный синтезатор речи недоступен</string>
     <string name="tts_error_audio">Не удалось воспроизвести звук</string>
     <string name="tts_error_unknown">Не удалось озвучить текст</string>
+    <string name="reader_error_title">Не удалось открыть книгу</string>
+    <string name="reader_error_open">Файл повреждён или формат книги не поддерживается.</string>
+    <string name="reader_error_not_found">Книга не найдена в библиотеке — возможно, её удалили.</string>
     <!-- Тема иконок -->
     <string name="icon_theme">Тема иконок</string>
     <string name="icon_theme_cat">Кошачьи</string>

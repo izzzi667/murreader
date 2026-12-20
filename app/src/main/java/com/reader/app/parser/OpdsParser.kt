@@ -5,8 +5,10 @@ import com.reader.app.data.OpdsEntry
 import com.reader.app.data.OpdsFeed
 import com.reader.app.data.resolveUrl
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 /**
@@ -28,8 +30,40 @@ object OpdsParser {
     fun parse(input: InputStream, baseUrl: String): OpdsFeed {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(input, null)
+        parser.setInput(normalizeXmlEntities(input), null)
         return parse(parser, baseUrl)
+    }
+
+    private val XML_BUILTIN_ENTITIES = setOf("amp", "lt", "gt", "quot", "apos")
+    private val NAMED_ENTITY = Regex("&([A-Za-z][A-Za-z0-9]+);")
+
+    /**
+     * В XML допустимы только пять predefined-сущностей, но OPDS-серверы (например,
+     * lib.ru) часто вставляют HTML-сущности вроде `&nbsp;` и `&mdash;`. Заменяем их
+     * на числовые ссылки, сохраняя байты и кодировку исходного XML.
+     */
+    private fun normalizeXmlEntities(input: InputStream): InputStream {
+        val bytes = input.readBytes()
+        if (bytes.none { it == '&'.code.toByte() }) return ByteArrayInputStream(bytes)
+        val raw = bytes.toString(Charsets.ISO_8859_1)
+        val fixed = NAMED_ENTITY.replace(raw) { match ->
+            val name = match.groupValues[1]
+            if (name in XML_BUILTIN_ENTITIES) return@replace match.value
+            val decoded = Parser.unescapeEntities(match.value, false)
+            if (decoded == match.value) {
+                "&amp;$name;"
+            } else {
+                buildString {
+                    var i = 0
+                    while (i < decoded.length) {
+                        val codePoint = decoded.codePointAt(i)
+                        append("&#").append(codePoint).append(';')
+                        i += Character.charCount(codePoint)
+                    }
+                }
+            }
+        }
+        return ByteArrayInputStream(fixed.toByteArray(Charsets.ISO_8859_1))
     }
 
     private enum class Field { None, FeedTitle, EntryTitle, EntryId, Author, Summary }
@@ -69,7 +103,7 @@ object OpdsParser {
         }
 
         fun flushField() {
-            val text = buffer.toString().trim().replace(Regex("\\s+"), " ")
+            val text = buffer.toString().replace('\u00A0', ' ').trim().replace(Regex("\\s+"), " ")
             if (text.isNotEmpty()) {
                 val current = entry
                 when (field) {
@@ -184,7 +218,7 @@ object OpdsParser {
     fun parseSearchTemplate(input: InputStream): String? {
         val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(input, null)
+        parser.setInput(normalizeXmlEntities(input), null)
         var fallback: String? = null
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {

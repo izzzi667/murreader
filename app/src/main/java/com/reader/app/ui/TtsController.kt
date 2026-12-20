@@ -43,6 +43,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
+import javax.net.ssl.SSLException
 
 /** Вариант голоса в меню плеера. */
 data class TtsVoiceOption(val id: String, val label: String)
@@ -761,10 +762,17 @@ class TtsController(private val context: Context) {
     private fun errorText(error: Throwable, config: SileroConfig): String = when {
         !config.server.startsWith("http://") && !config.server.startsWith("https://") ->
             context.getString(R.string.tts_error_config)
+
+        error is SileroTtsException && error.code in setOf(401, 403) ->
+            context.getString(R.string.tts_error_auth)
+
         error is SileroTtsException ->
             context.getString(R.string.tts_error_server, error.code)
+
+        error is SSLException -> context.getString(R.string.tts_error_certificate)
         error is IOException || error is java.net.SocketTimeoutException ->
             context.getString(R.string.tts_error_network)
+
         else -> context.getString(R.string.tts_error_unknown)
     }
 

@@ -11,3 +11,9 @@ local.properties
 # Misc
 .DS_Store
 captures/
+
+# Signing secrets
+keystore/
+keystore.properties
+*.jks
+*.keystore
