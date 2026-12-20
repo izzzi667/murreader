@@ -77,6 +77,31 @@ class QuoteHighlightsTest {
     }
 
     @Test
+    fun `старая цитата не подсвечивается в чужом абзаце`() {
+        val quote = quote("цитата", start = 2, end = 8)
+        assertEquals(2 until 8, quote.rangeInParagraph(0, 0, "xxцитата"))
+        assertNull(quote.rangeInParagraph(0, 1, "другой длинный абзац книги"))
+        assertNull(quote.rangeInParagraph(1, 0, "xxцитата"))
+    }
+
+    @Test
+    fun `цитата на несколько абзацев подсвечивается в каждом абзаце`() {
+        val quote = Quote(
+            id = "multi",
+            position = BookPosition(0, 0),
+            text = "Начало\n\nСередина\n\nКонец",
+            colors = listOf(QuoteColor.Green),
+            start = 2,
+            end = 2,
+            endPosition = BookPosition(0, 2, 5),
+        )
+        assertEquals(2 until 8, quote.rangeInParagraph(0, 0, "xxНачало"))
+        assertEquals(0 until 8, quote.rangeInParagraph(0, 1, "Середина"))
+        assertEquals(0 until 5, quote.rangeInParagraph(0, 2, "Конецxx"))
+        assertNull(quote.rangeInParagraph(0, 3, "Дальше"))
+    }
+
+    @Test
     fun `одна цитата с несколькими цветами смешивает их на всём диапазоне`() {
         val text = AnnotatedString("абвгде")
         val colors = listOf(QuoteColor.Yellow, QuoteColor.Green)

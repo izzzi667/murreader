@@ -22,6 +22,9 @@ enum class LibraryViewMode { List, Grid, Shelf }
 enum class LibrarySort { Added, Title, Author }
 enum class ProgressDisplay { Percent, Pages }
 
+/** Движок синтеза речи: системный Android TTS или сервер Silero API. */
+enum class TtsEngine { System, Silero }
+
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
 
@@ -69,6 +72,16 @@ data class ReaderSettings(
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
     val quoteColorNames: Map<QuoteColor, String> = emptyMap(),
+    /** Синтезатор речи для озвучки книги. */
+    val ttsEngine: TtsEngine = TtsEngine.System,
+    /** Скорость речи: 1.0 — обычная. */
+    val ttsSpeed: Float = 1f,
+    /** Голос Silero API. */
+    val ttsSileroVoice: String = "baya",
+    /** Имя выбранного системного голоса; пусто — голос по умолчанию. */
+    val ttsSystemVoice: String = "",
+    /** Адрес сервера Silero API. */
+    val ttsServerUrl: String = "http://192.168.10.36:8010",
 )
 
 data class ReadingProgress(
@@ -111,6 +124,11 @@ class SettingsStore(private val context: Context) {
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
             }.toMap(),
+            ttsEngine = p[KEY_TTS_ENGINE].toEnum(TtsEngine.System),
+            ttsSpeed = (p[KEY_TTS_SPEED] ?: 1f).coerceIn(0.5f, 2f),
+            ttsSileroVoice = p[KEY_TTS_SILERO_VOICE]?.takeIf { it.isNotBlank() } ?: "baya",
+            ttsSystemVoice = p[KEY_TTS_SYSTEM_VOICE].orEmpty(),
+            ttsServerUrl = p[KEY_TTS_SERVER_URL]?.takeIf { it.isNotBlank() } ?: "http://192.168.10.36:8010",
         )
     }
 
@@ -223,6 +241,34 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateKeepScreenOn(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun updateTtsEngine(engine: TtsEngine) {
+        context.readerDataStore.edit { it[KEY_TTS_ENGINE] = engine.name }
+    }
+
+    suspend fun updateTtsSpeed(speed: Float) {
+        context.readerDataStore.edit { it[KEY_TTS_SPEED] = speed.coerceIn(0.5f, 2f) }
+    }
+
+    suspend fun updateTtsSileroVoice(voice: String) {
+        context.readerDataStore.edit { prefs ->
+            val value = voice.trim()
+            if (value.isEmpty()) prefs.remove(KEY_TTS_SILERO_VOICE) else prefs[KEY_TTS_SILERO_VOICE] = value
+        }
+    }
+
+    suspend fun updateTtsSystemVoice(voice: String) {
+        context.readerDataStore.edit { prefs ->
+            if (voice.isBlank()) prefs.remove(KEY_TTS_SYSTEM_VOICE) else prefs[KEY_TTS_SYSTEM_VOICE] = voice
+        }
+    }
+
+    suspend fun updateTtsServerUrl(url: String) {
+        context.readerDataStore.edit { prefs ->
+            val value = url.trim()
+            if (value.isEmpty()) prefs.remove(KEY_TTS_SERVER_URL) else prefs[KEY_TTS_SERVER_URL] = value
+        }
     }
 
     suspend fun updateNoteDisplay(value: NoteDisplay) {
@@ -376,6 +422,11 @@ class SettingsStore(private val context: Context) {
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
+        val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
+        val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
+        val KEY_TTS_SILERO_VOICE = stringPreferencesKey("tts_silero_voice")
+        val KEY_TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
+        val KEY_TTS_SERVER_URL = stringPreferencesKey("tts_server_url")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         const val PERCENT_PREFIX = "percent_"
     }

@@ -14,7 +14,7 @@ import java.security.MessageDigest
  * Версия формата кэша: увеличивать при изменении алгоритма разбивки
  * и при изменениях парсеров, меняющих структуру текста.
  */
-private const val PAGE_CACHE_VERSION = 5
+private const val PAGE_CACHE_VERSION = 6
 
 /** Сколько вариантов разбивки хранить на диск для одной книги. */
 private const val PAGE_CACHE_VARIANTS = 3
@@ -29,6 +29,7 @@ internal data class CachedPage(
     val offset: Int,
     val end: Int,
     val imageRef: String? = null,
+    val hyphenatedEnd: Boolean = false,
 )
 
 @Serializable
@@ -119,7 +120,7 @@ internal object PageMemoryCache {
 // ---------- Преобразование страниц ----------
 
 internal fun ReaderPage.toCachedPage(): CachedPage =
-    CachedPage(chapterIndex, chapterOffset, chapterOffset + content.length, image?.sourceRef)
+    CachedPage(chapterIndex, chapterOffset, chapterOffset + content.length, image?.sourceRef, hyphenatedEnd)
 
 internal fun CachedPage.toReaderPage(parsed: ParsedBook, chapterTexts: List<AnnotatedString>): ReaderPage {
     val chapterText = chapterTexts.getOrNull(chapter)
@@ -133,5 +134,5 @@ internal fun CachedPage.toReaderPage(parsed: ParsedBook, chapterTexts: List<Anno
     val image = imageRef?.let { ref ->
         parsed.chapters.getOrNull(chapter)?.images?.firstOrNull { it.sourceRef == ref }
     }
-    return ReaderPage(chapter, offset, content, image)
+    return ReaderPage(chapter, offset, content, image, hyphenatedEnd)
 }

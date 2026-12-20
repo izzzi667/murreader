@@ -32,7 +32,20 @@ class ReaderPage(
     val chapterOffset: Int,
     val content: AnnotatedString,
     val image: ChapterImage? = null,
-)
+    /** Последняя строка страницы обрывается переносом слова — нужен дефис. */
+    val hyphenatedEnd: Boolean = false,
+) {
+    /** Текст для отображения: на переносе в конце страницы добавляет видимый дефис. */
+    val displayContent: AnnotatedString
+        get() = if (!hyphenatedEnd || content.isEmpty()) {
+            content
+        } else {
+            buildAnnotatedString {
+                append(content)
+                append('-')
+            }
+        }
+}
 
 /** Размечает текст главы: заголовок жирным, крупнее и цветом главы, остальное — обычным стилем. */
 fun ChapterLayout.toAnnotatedString(
@@ -224,6 +237,18 @@ private fun lineAtOffset(metrics: ChapterLineMetrics, offset: Int): Int {
     return found
 }
 
+/** Перенос внутри слова на границе строк: в конце строки нужен дефис. */
+private fun hyphenatedBreakAt(text: AnnotatedString, metrics: ChapterLineMetrics, line: Int): Boolean {
+    if (line < 0 || line + 1 >= metrics.lineCount) return false
+    val end = metrics.lineEnds[line]
+    val nextStart = metrics.lineStarts[line + 1]
+    if (end <= 0 || end >= text.length || nextStart != end) return false
+    val last = text[end - 1]
+    // После уже стоящего дефиса/мягкого переноса второй дефис не нужен.
+    if (last == '-' || last == '\u00AD') return false
+    return !last.isWhitespace() && !text[end].isWhitespace()
+}
+
 /**
  * Режет измеренные строки главы на страницы высотой [height].
  * Если задан [anchorOffset], страница с этой позицией начинается ровно с её начала:
@@ -235,6 +260,7 @@ internal fun sliceChapterPages(
     metrics: ChapterLineMetrics,
     height: Int,
     anchorOffset: Int? = null,
+    hyphenate: Boolean = false,
 ): List<ReaderPage> {
     if (height <= 0 || text.isEmpty() || metrics.lineCount == 0) return emptyList()
     val pages = mutableListOf<ReaderPage>()
@@ -255,7 +281,13 @@ internal fun sliceChapterPages(
         }
         val pageStart = metrics.lineStarts[line].coerceIn(0, text.length)
         val pageEnd = metrics.lineEnds[last].coerceIn(pageStart, text.length)
-        pages += ReaderPage(chapterIndex, pageStart, text.subSequence(pageStart, pageEnd))
+        val hyphenatedEnd = hyphenate && hyphenatedBreakAt(text, metrics, last)
+        pages += ReaderPage(
+            chapterIndex,
+            pageStart,
+            text.subSequence(pageStart, pageEnd),
+            hyphenatedEnd = hyphenatedEnd,
+        )
 
         line = last + 1
         // Не тащим пустые строки в начало следующей страницы.
@@ -288,6 +320,7 @@ suspend fun paginateBook(
     lineCache: ChapterLineCache,
     measureLines: (Int, AnnotatedString) -> ChapterLineMetrics,
     anchor: Pair<Int, Int>? = null,
+    hyphenate: Boolean = false,
     onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
     if (height <= 0) return emptyList()
@@ -301,7 +334,7 @@ suspend fun paginateBook(
         if (text.isNotEmpty()) {
             val metrics = lineCache.getOrMeasure(chapterIndex) { measureLines(chapterIndex, text) }
             val chapterAnchor = anchor?.takeIf { it.first == chapterIndex }?.second
-            pages += sliceChapterPages(chapterIndex, text, metrics, height, chapterAnchor)
+            pages += sliceChapterPages(chapterIndex, text, metrics, height, chapterAnchor, hyphenate)
         }
 
         // Иллюстрации: отдельная страница сразу после страницы с концом абзаца-якоря.

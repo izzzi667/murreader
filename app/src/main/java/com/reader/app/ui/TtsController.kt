@@ -1,0 +1,871 @@
+package com.reader.app.ui
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.reader.app.R
+import com.reader.app.data.BookPosition
+import com.reader.app.data.ReaderSettings
+import com.reader.app.data.SileroTtsClient
+import com.reader.app.data.SileroTtsException
+import com.reader.app.data.TtsEngine
+import com.reader.app.data.TtsNavigator
+import com.reader.app.data.TtsSegment
+import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
+
+/** Вариант голоса в меню плеера. */
+data class TtsVoiceOption(val id: String, val label: String)
+
+/** Состояние озвучки для панели плеера и подсветки текста. */
+data class TtsUiState(
+    val active: Boolean = false,
+    val playing: Boolean = false,
+    val loading: Boolean = false,
+    val segment: TtsSegment? = null,
+    val engine: TtsEngine = TtsEngine.System,
+    val speed: Float = 1f,
+    val voice: String = "",
+    val voices: List<TtsVoiceOption> = emptyList(),
+    val error: String? = null,
+)
+
+/**
+ * Плеер озвучки книги: лениво режет текст на фрагменты, синтезирует текущий
+ * (Silero — по сети с предзагрузкой следующего) или отдаёт его системному TTS.
+ * Держит только текущий и соседние фрагменты, а не всю книгу.
+ */
+class TtsController(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val client = SileroTtsClient()
+    private val cacheDir = File(context.cacheDir, "tts")
+
+    private val _state = MutableStateFlow(TtsUiState())
+    val state: StateFlow<TtsUiState> = _state.asStateFlow()
+
+    private var settings = ReaderSettings()
+    private var navigator: TtsNavigator? = null
+    private var current: TtsSegment? = null
+    private var desiredPlaying = false
+
+    // ---------- Silero ----------
+
+    private var playToken = 0
+    private var sileroJob: Job? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaPrepared = false
+    private val prefetches = mutableMapOf<String, Deferred<File?>>()
+    private var voicesJob: Job? = null
+
+    private data class SileroConfig(val server: String, val voice: String, val speed: Float)
+
+    private fun sileroConfig(source: ReaderSettings = settings) = SileroConfig(
+        server = source.ttsServerUrl.trim().trimEnd('/'),
+        voice = source.ttsSileroVoice.ifBlank { "baya" },
+        speed = source.ttsSpeed.coerceIn(0.5f, 2f),
+    )
+
+    // ---------- Системный TTS ----------
+
+    private var systemTts: TextToSpeech? = null
+    private var systemReady = false
+    private var systemToken = 0
+    private var systemVoices: List<TtsVoiceOption> = emptyList()
+    private var systemVoiceObjects: Map<String, android.speech.tts.Voice> = emptyMap()
+    private var utteranceSeq = 0
+    private var currentUtteranceId = ""
+    private var systemUtteranceStart = 0
+    private var systemResumeOffset = 0
+
+    // ---------- Запуск и остановка ----------
+
+    /** Начинает озвучку с [position] или с ближайшего текста после неё. */
+    fun start(parsed: ParsedBook, position: BookPosition?, newSettings: ReaderSettings) {
+        stopInternal(clearState = false)
+        settings = newSettings
+        val nav = TtsNavigator(parsed)
+        navigator = nav
+        val first = nav.startAt(position)
+        if (first == null) {
+            _state.value = TtsUiState(
+                active = true,
+                engine = settings.ttsEngine,
+                speed = settings.ttsSpeed,
+                voice = configuredVoice(settings),
+                voices = initialVoices(settings),
+                error = context.getString(R.string.tts_error_no_text),
+            )
+            return
+        }
+        current = first
+        desiredPlaying = true
+        systemResumeOffset = 0
+        updateConfigState(first, loading = true, error = null, playing = false)
+        if (settings.ttsEngine == TtsEngine.Silero) {
+            fetchSileroVoices(sileroConfig().server)
+            playSileroCurrent()
+        } else {
+            initSystemTtsIfNeeded()
+        }
+    }
+
+    /** Останавливает озвучку и освобождает плеер. */
+    fun stop() {
+        stopInternal(clearState = true)
+    }
+
+    private fun stopInternal(clearState: Boolean) {
+        desiredPlaying = false
+        playToken++
+        sileroJob?.cancel()
+        sileroJob = null
+        cancelPrefetches()
+        releaseMedia()
+        shutdownSystemTts()
+        current = null
+        navigator = null
+        voicesJob?.cancel()
+        voicesJob = null
+        if (clearState) {
+            _state.update {
+                it.copy(
+                    active = false,
+                    playing = false,
+                    loading = false,
+                    segment = null,
+                    error = null,
+                    engine = settings.ttsEngine,
+                    speed = settings.ttsSpeed,
+                    voice = configuredVoice(settings),
+                )
+            }
+        }
+    }
+
+    /** Освобождает все ресурсы при уходе с экрана чтения. */
+    fun release() {
+        stopInternal(clearState = true)
+        scope.cancel()
+    }
+
+    // ---------- Управление плеером ----------
+
+    fun togglePlayPause() {
+        if (!_state.value.active) return
+        if (desiredPlaying) pause() else resume()
+    }
+
+    fun pause() {
+        if (!_state.value.active || !desiredPlaying) return
+        desiredPlaying = false
+        if (settings.ttsEngine == TtsEngine.Silero) {
+            val player = mediaPlayer
+            if (mediaPrepared && player != null) {
+                runCatching { if (player.isPlaying) player.pause() }
+            }
+            _state.update { it.copy(playing = false) }
+        } else {
+            // У системного TTS нет паузы: запоминаем смещение и останавливаем фразу.
+            currentUtteranceId = ""
+            runCatching { systemTts?.stop() }
+            _state.update { it.copy(playing = false, loading = false) }
+        }
+    }
+
+    fun resume() {
+        if (!_state.value.active || desiredPlaying) return
+        val seg = current ?: return
+        desiredPlaying = true
+        if (settings.ttsEngine == TtsEngine.Silero) {
+            val player = mediaPlayer
+            when {
+                mediaPrepared && player != null -> {
+                    runCatching {
+                        applyMediaSpeed(player)
+                        player.start()
+                    }.onFailure {
+                        _state.update { state ->
+                            state.copy(
+                                playing = false,
+                                loading = false,
+                                error = context.getString(R.string.tts_error_audio),
+                            )
+                        }
+                        desiredPlaying = false
+                    }
+                    if (desiredPlaying) {
+                        _state.update { it.copy(playing = true, loading = false, error = null) }
+                    }
+                }
+                _state.value.loading -> {
+                    // Синтез уже идёт: onPrepared запустит воспроизведение.
+                    _state.update { it.copy(error = null) }
+                }
+                else -> playSileroCurrent()
+            }
+        } else {
+            systemResumeOffset = systemResumeOffset.coerceIn(0, seg.text.length)
+            if (systemResumeOffset >= seg.text.length) systemResumeOffset = 0
+            _state.update { it.copy(loading = true, playing = false, error = null, segment = seg) }
+            if (systemReady) speakSystemCurrent(systemResumeOffset) else initSystemTtsIfNeeded()
+        }
+    }
+
+    fun next() {
+        if (!_state.value.active) return
+        val target = navigator?.next() ?: return
+        moveToSegment(target)
+    }
+
+    fun previous() {
+        if (!_state.value.active) return
+        val target = navigator?.previous() ?: return
+        moveToSegment(target)
+    }
+
+    private fun moveToSegment(target: TtsSegment) {
+        val hadError = _state.value.error != null
+        current = target
+        systemResumeOffset = 0
+        // После ошибки переход вперёд/назад пробует продолжить с нового места.
+        if (hadError) desiredPlaying = true
+        updateConfigState(target, loading = settings.ttsEngine == TtsEngine.Silero && desiredPlaying,
+            error = null, playing = false)
+        if (settings.ttsEngine == TtsEngine.Silero) {
+            playSileroCurrent()
+        } else {
+            currentUtteranceId = ""
+            runCatching { systemTts?.stop() }
+            if (desiredPlaying) {
+                if (systemReady) speakSystemCurrent(0) else initSystemTtsIfNeeded()
+            } else {
+                _state.update { it.copy(loading = false, playing = false) }
+            }
+        }
+    }
+
+    /** Настройки изменились в шторке или из плеера: перезапускаем текущий фрагмент при необходимости. */
+    fun onSettingsChanged(newSettings: ReaderSettings) {
+        val old = settings
+        settings = newSettings
+        if (!_state.value.active) return
+        val engineChanged = old.ttsEngine != newSettings.ttsEngine
+        val sileroChanged = old.ttsServerUrl != newSettings.ttsServerUrl ||
+            old.ttsSileroVoice != newSettings.ttsSileroVoice ||
+            old.ttsSpeed != newSettings.ttsSpeed
+        val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
+            old.ttsSpeed != newSettings.ttsSpeed
+        val seg = current ?: run {
+            _state.update {
+                it.copy(
+                    engine = newSettings.ttsEngine,
+                    speed = newSettings.ttsSpeed,
+                    voice = configuredVoice(newSettings),
+                )
+            }
+            if (newSettings.ttsEngine == TtsEngine.Silero) {
+                fetchSileroVoices(sileroConfig().server)
+            }
+            return
+        }
+
+        when (newSettings.ttsEngine) {
+            TtsEngine.Silero -> {
+                if (engineChanged || sileroChanged) {
+                    shutdownSystemTts()
+                    cancelSileroPlayback()
+                    systemResumeOffset = 0
+                    _state.update {
+                        it.copy(
+                            engine = TtsEngine.Silero,
+                            speed = newSettings.ttsSpeed,
+                            voice = configuredVoice(newSettings),
+                            voices = sileroVoiceOptions(newSettings.ttsSileroVoice),
+                            segment = seg,
+                            playing = false,
+                            loading = desiredPlaying || !engineChanged,
+                            error = null,
+                        )
+                    }
+                    fetchSileroVoices(sileroConfig().server)
+                    playSileroCurrent()
+                }
+            }
+            TtsEngine.System -> {
+                if (engineChanged || systemChanged) {
+                    cancelSileroPlayback()
+                    currentUtteranceId = ""
+                    runCatching { systemTts?.stop() }
+                    systemResumeOffset = 0
+                    _state.update {
+                        it.copy(
+                            engine = TtsEngine.System,
+                            speed = newSettings.ttsSpeed,
+                            voice = configuredVoice(newSettings),
+                            voices = systemVoiceOptions(),
+                            segment = seg,
+                            playing = false,
+                            loading = desiredPlaying,
+                            error = null,
+                        )
+                    }
+                    if (systemReady) {
+                        if (desiredPlaying) speakSystemCurrent(0) else applySystemVoiceAndRate()
+                    } else {
+                        initSystemTtsIfNeeded()
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Silero: синтез на лету ----------
+
+    private fun playSileroCurrent() {
+        val seg = current ?: return
+        val config = sileroConfig()
+        playToken++
+        val token = playToken
+        sileroJob?.cancel()
+        releaseMedia()
+        if (!config.server.startsWith("http://") && !config.server.startsWith("https://")) {
+            desiredPlaying = false
+            _state.update {
+                it.copy(
+                    loading = false,
+                    playing = false,
+                    error = context.getString(R.string.tts_error_config),
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                active = true,
+                engine = TtsEngine.Silero,
+                speed = config.speed,
+                voice = config.voice,
+                segment = seg,
+                loading = true,
+                playing = false,
+                error = null,
+            )
+        }
+        sileroJob = scope.launch {
+            val file = try {
+                obtainAudioFile(seg, config)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token == playToken) {
+                    desiredPlaying = false
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            playing = false,
+                            error = errorText(e, config),
+                        )
+                    }
+                }
+                return@launch
+            }
+            if (token != playToken || !isActive) return@launch
+            startMediaPlayer(file, token)
+        }
+    }
+
+    private fun startMediaPlayer(file: File, token: Int) {
+        val created = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                setDataSource(file.absolutePath)
+                setOnPreparedListener { player ->
+                    if (token != playToken) {
+                        runCatching { player.release() }
+                        return@setOnPreparedListener
+                    }
+                    mediaPrepared = true
+                    runCatching { applyMediaSpeed(player) }
+                    _state.update { it.copy(loading = false, playing = desiredPlaying, error = null) }
+                    if (desiredPlaying) {
+                        runCatching { player.start() }.onFailure {
+                            desiredPlaying = false
+                            _state.update { state ->
+                                state.copy(
+                                    playing = false,
+                                    error = context.getString(R.string.tts_error_audio),
+                                )
+                            }
+                        }
+                    }
+                    prefetchSileroNext()
+                }
+                setOnCompletionListener { player ->
+                    if (token == playToken && desiredPlaying) {
+                        onSileroSegmentFinished()
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (token == playToken) {
+                        desiredPlaying = false
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                playing = false,
+                                error = context.getString(R.string.tts_error_audio),
+                            )
+                        }
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+        }
+        created.onSuccess { mediaPlayer = it }
+        created.onFailure {
+            if (token == playToken) {
+                desiredPlaying = false
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        playing = false,
+                        error = context.getString(R.string.tts_error_audio),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyMediaSpeed(player: MediaPlayer) {
+        val speed = sileroConfig().speed
+        player.playbackParams = player.playbackParams.setSpeed(speed)
+    }
+
+    private fun onSileroSegmentFinished() {
+        val next = navigator?.next()
+        if (next == null) {
+            stopInternal(clearState = true)
+            return
+        }
+        current = next
+        _state.update { it.copy(segment = next, error = null) }
+        playSileroCurrent()
+    }
+
+    private fun releaseMedia() {
+        mediaPrepared = false
+        mediaPlayer?.let { player ->
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        mediaPlayer = null
+    }
+
+    private fun cancelSileroPlayback() {
+        playToken++
+        sileroJob?.cancel()
+        sileroJob = null
+        cancelPrefetches()
+        releaseMedia()
+    }
+
+    private fun prefetchSileroNext() {
+        val next = navigator?.peekNext() ?: return
+        val config = sileroConfig()
+        if (!config.server.startsWith("http://") && !config.server.startsWith("https://")) return
+        val key = cacheKey(next, config)
+        val file = File(cacheDir, "$key.mp3")
+        if (file.exists()) {
+            file.setLastModified(System.currentTimeMillis())
+            return
+        }
+        if (prefetches.containsKey(key)) return
+        val task = scope.async(Dispatchers.IO) {
+            runCatching { synthesizeToFile(next, config, file) }.getOrNull()
+        }
+        prefetches[key] = task
+        task.invokeOnCompletion {
+            if (prefetches[key] === task) prefetches.remove(key)
+        }
+    }
+
+    private fun cancelPrefetches() {
+        prefetches.values.forEach { it.cancel() }
+        prefetches.clear()
+    }
+
+    private suspend fun obtainAudioFile(segment: TtsSegment, config: SileroConfig): File {
+        val key = cacheKey(segment, config)
+        val file = File(cacheDir, "$key.mp3")
+        val pending = prefetches.remove(key)
+        if (pending != null) {
+            val result = try {
+                pending.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (result != null && result.exists()) {
+                result.setLastModified(System.currentTimeMillis())
+                return result
+            }
+        }
+        if (file.exists()) {
+            file.setLastModified(System.currentTimeMillis())
+            return file
+        }
+        return withContext(Dispatchers.IO) { synthesizeToFile(segment, config, file) }
+    }
+
+    private suspend fun synthesizeToFile(
+        segment: TtsSegment,
+        config: SileroConfig,
+        file: File,
+    ): File = withContext(Dispatchers.IO) {
+        val bytes = client.synthesize(
+            baseUrl = config.server,
+            text = segment.text,
+            voice = config.voice,
+            speed = config.speed,
+        )
+        cacheDir.mkdirs()
+        val temp = File(cacheDir, "${file.name}.tmp")
+        temp.writeBytes(bytes)
+        if (!temp.renameTo(file)) {
+            file.writeBytes(bytes)
+            temp.delete()
+        }
+        file.setLastModified(System.currentTimeMillis())
+        pruneCache(keep = file)
+        file
+    }
+
+    private fun cacheKey(segment: TtsSegment, config: SileroConfig): String {
+        val raw = listOf(
+            config.server, config.voice, config.speed,
+            segment.chapterIndex, segment.paragraphIndex, segment.startOffset, segment.text,
+        ).joinToString("|")
+        return MessageDigest.getInstance("MD5")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    /** Держим в кэше только несколько последних фрагментов: книга не копируется целиком. */
+    private fun pruneCache(keep: File) {
+        val files = cacheDir.listFiles()
+            ?.filter { it.extension == "mp3" }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return
+        files.drop(MAX_CACHED_AUDIO).forEach { if (it != keep) runCatching { it.delete() } }
+    }
+
+    private fun fetchSileroVoices(server: String) {
+        voicesJob?.cancel()
+        if (!server.startsWith("http://") && !server.startsWith("https://")) return
+        voicesJob = scope.launch {
+            val voices = runCatching { client.voices(server) }.getOrNull().orEmpty()
+            if (voices.isNotEmpty() && _state.value.active && settings.ttsEngine == TtsEngine.Silero) {
+                val current = settings.ttsSileroVoice
+                val options = (voices + current).filter { it.isNotBlank() }.distinct()
+                    .map { TtsVoiceOption(it, it) }
+                _state.update { it.copy(voices = options) }
+            }
+        }
+    }
+
+    private fun sileroVoiceOptions(selected: String): List<TtsVoiceOption> =
+        (SileroTtsClient.DEFAULT_VOICES + selected).filter { it.isNotBlank() }.distinct()
+            .map { TtsVoiceOption(it, it) }
+
+    private fun errorText(error: Throwable, config: SileroConfig): String = when {
+        !config.server.startsWith("http://") && !config.server.startsWith("https://") ->
+            context.getString(R.string.tts_error_config)
+        error is SileroTtsException ->
+            context.getString(R.string.tts_error_server, error.code)
+        error is IOException || error is java.net.SocketTimeoutException ->
+            context.getString(R.string.tts_error_network)
+        else -> context.getString(R.string.tts_error_unknown)
+    }
+
+    // ---------- Системный TTS ----------
+
+    private fun initSystemTtsIfNeeded() {
+        if (systemTts != null) {
+            if (systemReady) {
+                _state.update {
+                    it.copy(
+                        engine = TtsEngine.System,
+                        speed = settings.ttsSpeed,
+                        voice = configuredVoice(settings),
+                        voices = systemVoiceOptions(),
+                    )
+                }
+                if (desiredPlaying && current != null) speakSystemCurrent(systemResumeOffset)
+            } else {
+                // Инициализация ещё идёт; результат придёт в onSystemInit.
+            }
+            return
+        }
+        systemReady = false
+        val token = ++systemToken
+        val tts = TextToSpeech(context.applicationContext) { status ->
+            scope.launch { onSystemInit(token, status) }
+        }
+        systemTts = tts
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                scope.launch {
+                    if (utteranceId != null && utteranceId == currentUtteranceId && desiredPlaying) {
+                        _state.update { it.copy(playing = true, loading = false, error = null) }
+                    }
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                scope.launch {
+                    if (utteranceId != null && utteranceId == currentUtteranceId && desiredPlaying) {
+                        onSystemSegmentFinished()
+                    }
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                scope.launch { onSystemError(utteranceId) }
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                scope.launch { onSystemError(utteranceId) }
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                // Остановку по паузе/переходу контролируем сами через currentUtteranceId.
+            }
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId != null && utteranceId == currentUtteranceId) {
+                    systemResumeOffset = (systemUtteranceStart + start).coerceAtLeast(0)
+                }
+            }
+        })
+    }
+
+    private fun onSystemInit(token: Int, status: Int) {
+        // Инициализация устаревшего экземпляра (уже выключен или заменён) не должна
+        // сбрасывать текущую озвучку.
+        if (token != systemToken) return
+        val tts = systemTts
+        if (status != TextToSpeech.SUCCESS || tts == null) {
+            systemReady = false
+            desiredPlaying = false
+            runCatching { tts?.shutdown() }
+            systemTts = null
+            _state.update {
+                it.copy(
+                    loading = false,
+                    playing = false,
+                    error = context.getString(R.string.tts_error_system),
+                )
+            }
+            return
+        }
+        systemReady = true
+        val ru = Locale("ru", "RU")
+        runCatching {
+            val result = tts.setLanguage(ru)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(Locale.getDefault())
+            }
+        }
+        val all = runCatching { tts.voices.orEmpty() }.getOrDefault(emptySet())
+        val ruVoices = all.filter { it.locale.language == "ru" }.sortedBy { it.name }
+        val candidates = if (ruVoices.isNotEmpty()) ruVoices else all.sortedBy { it.name }.take(24)
+        systemVoiceObjects = candidates.associateBy { it.name }
+        systemVoices = buildList {
+            add(TtsVoiceOption("", context.getString(R.string.tts_voice_default)))
+            candidates.forEach { voice ->
+                add(TtsVoiceOption(voice.name, "${voice.name} (${voice.locale.toLanguageTag()})"))
+            }
+        }
+        applySystemVoiceAndRate()
+        _state.update {
+            it.copy(
+                active = it.active,
+                engine = TtsEngine.System,
+                speed = settings.ttsSpeed,
+                voice = configuredVoice(settings),
+                voices = systemVoiceOptions(),
+                loading = desiredPlaying,
+                error = null,
+            )
+        }
+        if (desiredPlaying && current != null) {
+            speakSystemCurrent(systemResumeOffset)
+        } else {
+            _state.update { it.copy(loading = false, playing = false) }
+        }
+    }
+
+    private fun applySystemVoiceAndRate() {
+        val tts = systemTts ?: return
+        runCatching { tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f)) }
+        val wanted = settings.ttsSystemVoice
+        if (wanted.isNotBlank()) {
+            val voice = systemVoiceObjects[wanted]
+            if (voice != null) runCatching { tts.voice = voice }
+        }
+    }
+
+    private fun speakSystemCurrent(fromOffset: Int) {
+        val tts = systemTts ?: return
+        val seg = current ?: return
+        if (!systemReady) return
+        if (fromOffset >= seg.text.length) {
+            onSystemSegmentFinished()
+            return
+        }
+        applySystemVoiceAndRate()
+        tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f))
+        val id = "mr-${++utteranceSeq}"
+        currentUtteranceId = id
+        systemUtteranceStart = fromOffset
+        systemResumeOffset = fromOffset
+        val spoken = seg.text.substring(fromOffset)
+        val result = runCatching {
+            tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (result == TextToSpeech.SUCCESS) {
+            _state.update {
+                it.copy(
+                    active = true,
+                    engine = TtsEngine.System,
+                    segment = seg,
+                    loading = false,
+                    playing = true,
+                    error = null,
+                )
+            }
+        } else {
+            desiredPlaying = false
+            _state.update {
+                it.copy(
+                    loading = false,
+                    playing = false,
+                    error = context.getString(R.string.tts_error_system),
+                )
+            }
+        }
+    }
+
+    private fun onSystemSegmentFinished() {
+        val next = navigator?.next()
+        if (next == null) {
+            stopInternal(clearState = true)
+            return
+        }
+        current = next
+        systemResumeOffset = 0
+        _state.update { it.copy(segment = next, error = null) }
+        if (desiredPlaying) speakSystemCurrent(0)
+    }
+
+    private fun onSystemError(utteranceId: String?) {
+        if (utteranceId == null || utteranceId != currentUtteranceId) return
+        desiredPlaying = false
+        _state.update {
+            it.copy(
+                loading = false,
+                playing = false,
+                error = context.getString(R.string.tts_error_system),
+            )
+        }
+    }
+
+    private fun shutdownSystemTts() {
+        systemToken++
+        currentUtteranceId = ""
+        systemReady = false
+        runCatching { systemTts?.stop() }
+        runCatching { systemTts?.shutdown() }
+        systemTts = null
+        systemVoiceObjects = emptyMap()
+        systemVoices = emptyList()
+        systemResumeOffset = 0
+        systemUtteranceStart = 0
+    }
+
+    private fun systemVoiceOptions(): List<TtsVoiceOption> =
+        if (systemVoices.isEmpty()) {
+            listOf(TtsVoiceOption("", context.getString(R.string.tts_voice_default)))
+        } else {
+            systemVoices
+        }
+
+    // ---------- Общие помощники ----------
+
+    private fun configuredVoice(source: ReaderSettings): String =
+        if (source.ttsEngine == TtsEngine.System) source.ttsSystemVoice else source.ttsSileroVoice
+
+    private fun initialVoices(source: ReaderSettings): List<TtsVoiceOption> =
+        if (source.ttsEngine == TtsEngine.System) systemVoiceOptions()
+        else sileroVoiceOptions(source.ttsSileroVoice)
+
+    private fun updateConfigState(
+        segment: TtsSegment,
+        loading: Boolean,
+        error: String?,
+        playing: Boolean,
+    ) {
+        val desiredVoices = when (settings.ttsEngine) {
+            TtsEngine.Silero -> sileroVoiceOptions(settings.ttsSileroVoice)
+            TtsEngine.System -> systemVoiceOptions()
+        }
+        _state.update {
+            it.copy(
+                active = true,
+                engine = settings.ttsEngine,
+                speed = settings.ttsSpeed,
+                voice = configuredVoice(settings),
+                voices = desiredVoices,
+                segment = segment,
+                loading = loading,
+                playing = playing,
+                error = error,
+            )
+        }
+    }
+
+    private companion object {
+        /** Сколько MP3-фрагментов держать в кэше: текущий, следующий и немного предыдущих. */
+        const val MAX_CACHED_AUDIO = 8
+    }
+}

@@ -13,6 +13,7 @@ import com.reader.app.data.LibraryRepository
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.Quote
+import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.textCacheFingerprint
@@ -179,6 +180,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteQuote(bookId: String, quoteId: String) {
         viewModelScope.launch { annotationsStore.removeQuote(bookId, quoteId) }
+    }
+
+    fun updateQuote(bookId: String, quoteId: String, text: String, colors: List<QuoteColor>) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val existing = _state.value.quotes[bookId]?.firstOrNull { it.id == quoteId } ?: return
+        val picked = colors.ifEmpty { listOf(QuoteColor.Default) }
+        viewModelScope.launch {
+            annotationsStore.updateQuote(
+                bookId,
+                existing.copy(text = trimmed, colors = picked, color = picked.first()),
+            )
+        }
     }
 
     fun deleteBookmark(bookId: String, bookmarkId: String) {

@@ -69,6 +69,76 @@ class PaginationTest {
         assertEquals(listOf("line0", "line2"), pages.map { it.content.text })
     }
 
+
+    private fun wrappedLines(text: String, ends: List<Int>): ChapterLineMetrics {
+        // Строки заданы вручную: нужен перенос внутри слова без пробелов.
+        val starts = mutableListOf(0)
+        val lineEnds = mutableListOf<Int>()
+        for (end in ends) {
+            lineEnds += end
+            if (end < text.length) starts += end
+        }
+        val count = lineEnds.size
+        return ChapterLineMetrics(
+            lineStarts = starts.toIntArray(),
+            lineEnds = lineEnds.toIntArray(),
+            lineTops = FloatArray(count) { it * 10f },
+            lineBottoms = FloatArray(count) { (it + 1) * 10f },
+        )
+    }
+
+    @Test
+    fun `перенос в конце страницы получает дефис`() {
+        val text = AnnotatedString("слово")
+        val metrics = wrappedLines(text.text, listOf(3, 5))
+        val pages = sliceChapterPages(0, text, metrics, height = 10, hyphenate = true)
+
+        assertEquals(listOf("сло", "во"), pages.map { it.content.text })
+        assertTrue(pages[0].hyphenatedEnd)
+        assertEquals("сло-", pages[0].displayContent.text)
+        assertFalse(pages[1].hyphenatedEnd)
+        assertEquals("во", pages[1].displayContent.text)
+    }
+
+    @Test
+    fun `без переносов и на пробеле дефис не добавляется`() {
+        val word = AnnotatedString("слово")
+        val wordPages = sliceChapterPages(
+            chapterIndex = 0,
+            text = word,
+            metrics = wrappedLines(word.text, listOf(3, 5)),
+            height = 10,
+            hyphenate = false,
+        )
+        assertFalse(wordPages[0].hyphenatedEnd)
+        assertEquals("сло", wordPages[0].displayContent.text)
+
+        val spaced = AnnotatedString("сло во")
+        val spacedPages = sliceChapterPages(
+            chapterIndex = 0,
+            text = spaced,
+            metrics = wrappedLines(spaced.text, listOf(3, 6)),
+            height = 10,
+            hyphenate = true,
+        )
+        assertFalse(spacedPages[0].hyphenatedEnd)
+    }
+
+    @Test
+    fun `после явного дефиса второй дефис не добавляется`() {
+        val text = AnnotatedString("кто-то")
+        val pages = sliceChapterPages(
+            chapterIndex = 0,
+            text = text,
+            metrics = wrappedLines(text.text, listOf(4, 6)),
+            height = 10,
+            hyphenate = true,
+        )
+        assertEquals("кто-", pages[0].content.text)
+        assertFalse(pages[0].hyphenatedEnd)
+        assertEquals("кто-", pages[0].displayContent.text)
+    }
+
     @Test
     fun `кэш строк измеряет главу один раз`() = runBlocking {
         val text = AnnotatedString("line0\nline1")

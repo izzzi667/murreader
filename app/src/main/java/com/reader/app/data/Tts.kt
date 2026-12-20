@@ -1,0 +1,311 @@
+package com.reader.app.data
+
+import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Ошибка сервера Silero: HTTP-код и текст ответа для сообщения пользователю. */
+class SileroTtsException(val code: Int, message: String) : Exception(message)
+
+/** Клиент Silero API: синтез речи в MP3 и список голосов. */
+class SileroTtsClient {
+
+    @Serializable
+    private data class SpeechRequest(
+        val input: String,
+        val model: String = "silero-v5-ru",
+        val voice: String,
+        val response_format: String = "mp3",
+        val speed: Float = 1f,
+        val sample_rate: Int = 48000,
+    )
+
+    @Serializable
+    private data class VoicesResponse(val voices: List<String> = emptyList())
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** Синтезирует текст в MP3. Сервер получает только один фрагмент за запрос. */
+    suspend fun synthesize(
+        baseUrl: String,
+        text: String,
+        voice: String,
+        speed: Float,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val connection = open(
+            url = "${normalizeBase(baseUrl)}/v1/audio/speech",
+            method = "POST",
+        )
+        try {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "audio/mpeg")
+            val request = SpeechRequest(
+                input = text,
+                voice = voice.ifBlank { "baya" },
+                speed = speed.coerceIn(0.5f, 2f),
+            )
+            val body = json.encodeToString(request).toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val detail = runCatching {
+                    connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+                throw SileroTtsException(code, detail.ifBlank { "HTTP $code" }.take(300))
+            }
+            connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Список доступных голосов сервера. */
+    suspend fun voices(baseUrl: String): List<String> = withContext(Dispatchers.IO) {
+        val connection = open(
+            url = "${normalizeBase(baseUrl)}/v1/audio/voices",
+            method = "GET",
+        )
+        try {
+            connection.setRequestProperty("Accept", "application/json")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val detail = runCatching {
+                    connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+                throw SileroTtsException(code, detail.ifBlank { "HTTP $code" }.take(300))
+            }
+            val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            runCatching { json.decodeFromString<VoicesResponse>(text).voices }.getOrDefault(emptyList())
+                .filter { it.isNotBlank() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun normalizeBase(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        if (base.isEmpty() || (!base.startsWith("http://") && !base.startsWith("https://"))) {
+            throw IOException("Укажите адрес сервера http:// или https://")
+        }
+        return base
+    }
+
+    private fun open(url: String, method: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 5_000
+            readTimeout = 90_000
+            useCaches = false
+        }
+
+    companion object {
+        /** Голоса сервера по умолчанию: используются, пока список не загружен с сервера. */
+        val DEFAULT_VOICES = listOf("aidar", "baya", "kseniya", "xenia", "eugene")
+    }
+}
+
+/** Фрагмент абзаца для синтеза: смещение [start] и текст без краевых пробелов. */
+data class SpeechChunk(val start: Int, val text: String)
+
+/**
+ * Режет абзац на небольшие фрагменты для озвучки на лету: по предложениям,
+ * а слишком длинные предложения — по пробелам/знакам препинания.
+ */
+fun splitSpeechChunks(text: String, maxChars: Int = 300): List<SpeechChunk> {
+    if (text.isBlank()) return emptyList()
+    val limit = maxChars.coerceAtLeast(40)
+    val sentences = mutableListOf<IntRange>()
+    var start = 0
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\n' || c == '\r') {
+            if (i > start) sentences += start until i
+            start = i + 1
+        } else if (c in ".!?…;:") {
+            var end = i + 1
+            while (end < text.length && text[end] in ".!?…;:\"»”’)]") end++
+            if (end >= text.length || text[end].isWhitespace()) {
+                sentences += start until end
+                start = end
+                i = end
+                continue
+            }
+            i = end
+            continue
+        }
+        i++
+    }
+    if (start < text.length) sentences += start until text.length
+
+    val result = mutableListOf<SpeechChunk>()
+    fun addTrimmed(from: Int, to: Int) {
+        var a = from.coerceIn(0, text.length)
+        var b = to.coerceIn(a, text.length)
+        while (a < b && text[a].isWhitespace()) a++
+        while (b > a && text[b - 1].isWhitespace()) b--
+        if (b > a && text.substring(a, b).any { it.isLetterOrDigit() }) {
+            result += SpeechChunk(a, text.substring(a, b))
+        }
+    }
+
+    var bufferStart = -1
+    var bufferEnd = -1
+    fun flush() {
+        if (bufferStart >= 0) addTrimmed(bufferStart, bufferEnd)
+        bufferStart = -1
+        bufferEnd = -1
+    }
+
+    for (range in sentences) {
+        val s = range.first
+        val e = range.last + 1
+        if (text.substring(s, e).isBlank()) continue
+        if (bufferStart >= 0 && e - bufferStart <= limit) {
+            bufferEnd = e
+            continue
+        }
+        flush()
+        if (e - s <= limit) {
+            bufferStart = s
+            bufferEnd = e
+            continue
+        }
+        var pos = s
+        while (pos < e) {
+            val end = minOf(pos + limit, e)
+            if (end >= e) {
+                addTrimmed(pos, e)
+                pos = e
+            } else {
+                var cut = end
+                while (cut > pos + limit / 2 &&
+                    !text[cut - 1].isWhitespace() && text[cut - 1] !in ",;:—"
+                ) {
+                    cut--
+                }
+                if (cut <= pos) cut = end
+                addTrimmed(pos, cut)
+                pos = cut
+                while (pos < e && text[pos].isWhitespace()) pos++
+            }
+        }
+    }
+    flush()
+    return result
+}
+
+/** Озвучиваемый фрагмент: глава, абзац, смещение в абзаце и текст. */
+data class TtsSegment(
+    val chapterIndex: Int,
+    val paragraphIndex: Int,
+    val startOffset: Int,
+    val text: String,
+) {
+    val endOffset: Int get() = startOffset + text.length
+}
+
+/**
+ * Ленивый курсор по фрагментам книги: абзацы режутся на фрагменты только при
+ * подходе к ним, поэтому вся книга заранее не готовится.
+ */
+class TtsNavigator(private val book: ParsedBook) {
+
+    private val chapterSegments = mutableMapOf<Int, List<TtsSegment>>()
+    private var chapter = -1
+    private var local = -1
+
+    private fun segments(chapterIndex: Int): List<TtsSegment> =
+        chapterSegments.getOrPut(chapterIndex) {
+            val source = book.chapters.getOrNull(chapterIndex) ?: return@getOrPut emptyList()
+            buildList {
+                source.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
+                    splitSpeechChunks(paragraph).forEach { chunk ->
+                        add(TtsSegment(chapterIndex, paragraphIndex, chunk.start, chunk.text))
+                    }
+                }
+            }
+        }
+
+    /** Встаёт на первый фрагмент в позиции [position] или на ближайший следующий текст. */
+    fun startAt(position: BookPosition?): TtsSegment? {
+        val chapters = book.chapters.indices
+        if (chapters.isEmpty()) return null
+        val wantedChapter = (position?.chapterIndex ?: 0).coerceIn(0, chapters.last)
+        val wantedParagraph = position?.paragraphIndex ?: 0
+        for (ch in wantedChapter..chapters.last) {
+            val segs = segments(ch)
+            if (segs.isEmpty()) continue
+            val minParagraph = if (ch == wantedChapter) wantedParagraph else 0
+            val index = segs.indexOfFirst { it.paragraphIndex >= minParagraph }
+            if (index >= 0) {
+                chapter = ch
+                local = index
+                return segs[index]
+            }
+        }
+        // Позиция могла оказаться в конце книги: начинаем с первого текста.
+        for (ch in chapters) {
+            val segs = segments(ch)
+            if (segs.isNotEmpty()) {
+                chapter = ch
+                local = 0
+                return segs[0]
+            }
+        }
+        return null
+    }
+
+    fun current(): TtsSegment? {
+        if (chapter < 0 || local < 0) return null
+        return segments(chapter).getOrNull(local)
+    }
+
+    private fun nextLocation(): Pair<Int, Int>? {
+        if (chapter < 0) return null
+        var ch = chapter
+        var index = local + 1
+        while (ch <= book.chapters.lastIndex) {
+            val segs = segments(ch)
+            if (index < segs.size) return ch to index
+            ch++
+            index = 0
+        }
+        return null
+    }
+
+    fun peekNext(): TtsSegment? =
+        nextLocation()?.let { (ch, index) -> segments(ch).getOrNull(index) }
+
+    fun next(): TtsSegment? {
+        val location = nextLocation() ?: return null
+        chapter = location.first
+        local = location.second
+        return current()
+    }
+
+    fun previous(): TtsSegment? {
+        if (chapter < 0) return null
+        var ch = chapter
+        var index = local - 1
+        while (ch >= 0) {
+            val segs = segments(ch)
+            if (index >= 0 && index < segs.size) {
+                chapter = ch
+                local = index
+                return segs[index]
+            }
+            ch--
+            index = if (ch >= 0) segments(ch).lastIndex else -1
+        }
+        return null
+    }
+}

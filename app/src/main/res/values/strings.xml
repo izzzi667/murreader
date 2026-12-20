@@ -30,6 +30,10 @@
     <string name="quote_color_name">Название цвета</string>
     <string name="quote_colors_hint">Цвета можно переименовать под себя: они становятся метками цитат, и одна цитата может попасть сразу в несколько.</string>
     <string name="quote_position">Глава %1$d · абзац %2$d</string>
+    <string name="quote_position_range">Глава %1$d · абзацы %2$d–%3$d</string>
+    <string name="edit">Изменить</string>
+    <string name="edit_quote">Изменить цитату</string>
+    <string name="quote_text">Текст цитаты</string>
     <plurals name="quote_count">
         <item quantity="one">%1$d цитата</item>
         <item quantity="few">%1$d цитаты</item>
@@ -234,4 +238,37 @@
     <string name="add_book">Добавить книгу</string>
     <string name="add_local">Локально</string>
     <string name="add_from_source">Из OPDS Каталога</string>
+
+    <!-- Озвучка (TTS) -->
+    <string name="settings_tab_tts">Озвучка</string>
+    <string name="tts">Озвучка</string>
+    <string name="tts_start">Озвучить книгу</string>
+    <string name="tts_stop">Остановить озвучку</string>
+    <string name="tts_engine">Синтезатор речи</string>
+    <string name="tts_engine_system">Системный</string>
+    <string name="tts_engine_silero">Silero (API)</string>
+    <string name="tts_hint">Книга озвучивается по частям на лету: синтезируется только текущий фрагмент и следующий за ним.</string>
+    <string name="tts_speed">Скорость речи</string>
+    <string name="tts_speed_value">%1$.2f×</string>
+    <string name="tts_server">Адрес сервера Silero</string>
+    <string name="tts_server_check">Проверить сервер</string>
+    <string name="tts_server_ok">Сервер доступен, голосов: %1$d</string>
+    <string name="tts_server_error">Не удалось подключиться: %1$s</string>
+    <string name="tts_voice">Голос</string>
+    <string name="tts_voice_default">По умолчанию</string>
+    <string name="tts_silero_hint">Сервер Silero API синтезирует MP3 по запросу POST /v1/audio/speech. Голоса: aidar, baya, kseniya, xenia, eugene.</string>
+    <string name="tts_system_hint">Используется системный синтезатор Android (TextToSpeech). Голос и скорость можно менять прямо в плеере.</string>
+    <string name="tts_loading">Синтез…</string>
+    <string name="tts_play">Играть</string>
+    <string name="tts_pause">Пауза</string>
+    <string name="tts_previous">Предыдущий фрагмент</string>
+    <string name="tts_next">Следующий фрагмент</string>
+    <string name="tts_stop_short">Остановить</string>
+    <string name="tts_error_no_text">В книге нет текста для озвучки</string>
+    <string name="tts_error_config">Укажите адрес сервера Silero в настройках</string>
+    <string name="tts_error_network">Нет связи с сервером Silero</string>
+    <string name="tts_error_server">Сервер Silero ответил ошибкой (HTTP %1$d)</string>
+    <string name="tts_error_system">Системный синтезатор речи недоступен</string>
+    <string name="tts_error_audio">Не удалось воспроизвести звук</string>
+    <string name="tts_error_unknown">Не удалось озвучить текст</string>
 </resources>

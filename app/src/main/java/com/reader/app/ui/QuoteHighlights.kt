@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.reader.app.data.BookPosition
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 
@@ -19,15 +20,60 @@ data class QuoteHighlight(val range: IntRange, val colors: List<QuoteColor>)
  */
 fun Quote.resolveRange(paragraph: String): IntRange? {
     if (text.isEmpty() || paragraph.isEmpty()) return null
-    if (start in 0..paragraph.length && end in start..paragraph.length &&
-        paragraph.substring(start, end) == text
+    val rangeEnd = if (endPosition != null &&
+        endPosition.chapterIndex == position.chapterIndex &&
+        endPosition.paragraphIndex == position.paragraphIndex
     ) {
-        return start until end
+        endPosition.offset
+    } else {
+        end
+    }
+    if (start in 0..paragraph.length && rangeEnd in start..paragraph.length &&
+        paragraph.substring(start, rangeEnd) == text
+    ) {
+        return start until rangeEnd
     }
     val found = paragraph.indexOf(text)
     if (found >= 0) return found until found + text.length
-    if (start in 0 until paragraph.length && end in start..paragraph.length) return start until end
+    if (start in 0 until paragraph.length && rangeEnd in start..paragraph.length) {
+        return start until rangeEnd
+    }
     return null
+}
+
+/**
+ * Диапазон цитаты в конкретном абзаце главы. Для цитаты на несколько
+ * абзацев/страниц возвращает части в начальном, промежуточных и конечном абзацах.
+ */
+fun Quote.rangeInParagraph(chapterIndex: Int, paragraphIndex: Int, paragraph: String): IntRange? {
+    val endPos = endPosition
+    val startPos = BookPosition(position.chapterIndex, position.paragraphIndex, start.coerceAtLeast(0))
+    val multiParagraph = endPos != null &&
+        (endPos.chapterIndex != startPos.chapterIndex || endPos.paragraphIndex != startPos.paragraphIndex)
+    if (!multiParagraph) {
+        if (chapterIndex != startPos.chapterIndex || paragraphIndex != startPos.paragraphIndex) return null
+        return resolveRange(paragraph)
+    }
+    if (paragraph.isEmpty()) return null
+
+    if (compareParagraphs(startPos, endPos) == 0) return resolveRange(paragraph)
+    val current = BookPosition(chapterIndex, paragraphIndex, 0)
+    return when {
+        compareParagraphs(current, startPos) == 0 -> {
+            val from = startPos.offset.coerceIn(0, paragraph.length)
+            if (from < paragraph.length) from until paragraph.length else null
+        }
+
+        compareParagraphs(current, endPos) == 0 -> {
+            val to = endPos.offset.coerceIn(0, paragraph.length)
+            if (to > 0) 0 until to else null
+        }
+
+        compareParagraphs(current, startPos) > 0 && compareParagraphs(current, endPos) < 0 ->
+            0 until paragraph.length
+
+        else -> null
+    }
 }
 
 /** Оттенок цвета цитаты: [default] используется для «основного» цвета темы. */

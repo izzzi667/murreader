@@ -42,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -49,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +84,8 @@ import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
+import com.reader.app.data.SileroTtsClient
+import com.reader.app.data.TtsEngine
 import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -130,6 +135,11 @@ interface SettingsActions {
     fun setProgressDisplay(value: ProgressDisplay) {
         settingsScope.launch { settingsStore.updateProgressDisplay(value) }
     }
+    fun setTtsEngine(engine: TtsEngine) { settingsScope.launch { settingsStore.updateTtsEngine(engine) } }
+    fun setTtsSpeed(speed: Float) { settingsScope.launch { settingsStore.updateTtsSpeed(speed) } }
+    fun setTtsSileroVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSileroVoice(voice) } }
+    fun setTtsSystemVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSystemVoice(voice) } }
+    fun setTtsServerUrl(url: String) { settingsScope.launch { settingsStore.updateTtsServerUrl(url) } }
 
     suspend fun exportBackup(uri: Uri): String
     suspend fun importBackup(uri: Uri): String
@@ -160,6 +170,7 @@ fun SettingsSheet(
 
     val tabs = listOf(
         R.string.settings_tab_reader,
+        R.string.settings_tab_tts,
         R.string.settings_tab_notes,
         R.string.settings_tab_sources,
         R.string.settings_tab_backup,
@@ -219,6 +230,10 @@ fun SettingsSheet(
                     }
 
                     1 -> SettingsTabScroll(contentModifier) {
+                        TtsSettingsTab(settings, actions)
+                    }
+
+                    2 -> SettingsTabScroll(contentModifier) {
                         NotesTab(
                             settings = settings,
                             actions = actions,
@@ -229,13 +244,13 @@ fun SettingsSheet(
                         )
                     }
 
-                    2 -> SettingsTabScroll(contentModifier) {
+                    3 -> SettingsTabScroll(contentModifier) {
                         OpdsCatalogsTab()
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         KosyncSettingsTab()
                     }
 
-                    3 -> SettingsTabScroll(contentModifier) {
+                    4 -> SettingsTabScroll(contentModifier) {
                         BackupTab(
                             backupMessage = backupMessage,
                             onExport = { exportLauncher.launch("murreader-backup.json") },
@@ -297,55 +312,35 @@ fun SettingsSheet(
     }
 }
 
-/** Компактная строка вкладок без лишних отступов: все названия помещаются на телефон. */
+/** Прокручиваемая строка вкладок: названия читаемые, лишние вкладки уходят вправо. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsTabRow(
     tabs: List<Int>,
     selected: Int,
     onSelect: (Int) -> Unit,
 ) {
-    Column {
-        Row(Modifier.fillMaxWidth()) {
-            tabs.forEachIndexed { index, titleRes ->
-                val isSelected = selected == index
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clickable { onSelect(index) }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+    ScrollableTabRow(
+        selectedTabIndex = selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
+        edgePadding = 8.dp,
+        containerColor = Color.Transparent,
+    ) {
+        tabs.forEachIndexed { index, titleRes ->
+            Tab(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                text = {
                     Text(
                         stringResource(titleRes),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 11.sp,
-                            letterSpacing = 0.sp,
-                        ),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         softWrap = false,
                     )
-                }
-            }
+                },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Row(Modifier.fillMaxWidth()) {
-            tabs.indices.forEach { index ->
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(
-                            if (selected == index) MaterialTheme.colorScheme.primary
-                            else Color.Transparent,
-                        ),
-                )
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -616,6 +611,125 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
                 label = { Text(if (screen == StartScreen.Library) "Библиотеку" else "Последнюю книгу") },
             )
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var serverUrl by rememberSaveable { mutableStateOf(settings.ttsServerUrl) }
+    var checking by remember { mutableStateOf(false) }
+    var checkStatus by remember { mutableStateOf<String?>(null) }
+    var sileroVoices by remember { mutableStateOf(SileroTtsClient.DEFAULT_VOICES) }
+
+    LaunchedEffect(serverUrl) { actions.setTtsServerUrl(serverUrl) }
+
+    Text(stringResource(R.string.tts_engine), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TtsEngine.entries.forEach { engine ->
+            FilterChip(
+                selected = settings.ttsEngine == engine,
+                onClick = { actions.setTtsEngine(engine) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (engine == TtsEngine.System) R.string.tts_engine_system
+                            else R.string.tts_engine_silero,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.tts_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.tts_speed), Modifier.weight(1f))
+        Slider(
+            value = settings.ttsSpeed,
+            onValueChange = actions::setTtsSpeed,
+            valueRange = 0.5f..2f,
+            modifier = Modifier.weight(1.4f),
+        )
+        Text(
+            stringResource(R.string.tts_speed_value, settings.ttsSpeed),
+            Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+
+    if (settings.ttsEngine == TtsEngine.Silero) {
+        HorizontalDivider()
+        OutlinedTextField(
+            value = serverUrl,
+            onValueChange = {
+                serverUrl = it
+                checkStatus = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.tts_server)) },
+            singleLine = true,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                enabled = !checking && serverUrl.isNotBlank(),
+                onClick = {
+                    checking = true
+                    checkStatus = null
+                    scope.launch {
+                        checkStatus = runCatching {
+                            val voices = SileroTtsClient().voices(serverUrl)
+                            sileroVoices = voices.ifEmpty { SileroTtsClient.DEFAULT_VOICES }
+                            context.getString(R.string.tts_server_ok, voices.size)
+                        }.getOrElse { error ->
+                            context.getString(R.string.tts_server_error, error.message ?: "")
+                        }
+                        checking = false
+                    }
+                },
+            ) { Text(stringResource(R.string.tts_server_check)) }
+            if (checking) {
+                Text(
+                    stringResource(R.string.tts_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        checkStatus?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(stringResource(R.string.tts_voice), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            sileroVoices.forEach { voice ->
+                FilterChip(
+                    selected = settings.ttsSileroVoice == voice,
+                    onClick = { actions.setTtsSileroVoice(voice) },
+                    label = { Text(voice) },
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.tts_silero_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Text(
+            stringResource(R.string.tts_system_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

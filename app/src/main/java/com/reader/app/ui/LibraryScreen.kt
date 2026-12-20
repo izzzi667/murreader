@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GridView
@@ -510,6 +511,7 @@ fun LibraryScreen(
                     coverFile = viewModel::coverFile,
                     onOpen = { book, position -> onOpenBookAt(book.id, position) },
                     onDelete = viewModel::deleteQuote,
+                    onUpdate = viewModel::updateQuote,
                 )
 
                 else -> BookmarksTab(
@@ -1794,11 +1796,13 @@ private fun QuotesTab(
     coverFile: (Book) -> File?,
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
+    onUpdate: (String, String, String, List<QuoteColor>) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, Quote>?>(null) }
+    var editingQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(QuotesSort.Date) }
@@ -2004,6 +2008,7 @@ private fun QuotesTab(
                             onOpen = { book?.let { onOpen(it, quote.position) } },
                             onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
                             onShare = { shareText(context, quote.text) },
+                            onEdit = { editingQuote = bookId to quote },
                             onDelete = { pendingDelete = bookId to quote },
                         )
                     }
@@ -2030,10 +2035,22 @@ private fun QuotesTab(
             },
         )
     }
+
+    editingQuote?.let { (bookId, quote) ->
+        QuoteEditDialog(
+            quote = quote,
+            colorNames = colorNames,
+            onSave = { text, colors ->
+                onUpdate(bookId, quote.id, text, colors)
+                editingQuote = null
+            },
+            onDismiss = { editingQuote = null },
+        )
+    }
 }
 
 @Composable
-private fun QuoteCard(
+internal fun QuoteCard(
     quote: Quote,
     colorNames: Map<QuoteColor, String>,
     bookAvailable: Boolean,
@@ -2041,6 +2058,9 @@ private fun QuoteCard(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    openLabelRes: Int = R.string.quote_open_book,
+    onEdit: (() -> Unit)? = null,
+    showMenu: Boolean = true,
 ) {
     val accent = quote.displayColors.first().uiColor()
     Surface(
@@ -2080,11 +2100,23 @@ private fun QuoteCard(
                         )
                     }
                     val labels = quote.displayColors.map { it.label(colorNames) }
-                    val position = stringResource(
-                        R.string.quote_position,
-                        quote.position.chapterIndex + 1,
-                        quote.position.paragraphIndex + 1,
-                    )
+                    val endParagraph = quote.endPosition
+                        ?.takeIf { it.chapterIndex == quote.position.chapterIndex }
+                        ?.paragraphIndex
+                    val position = if (endParagraph != null && endParagraph != quote.position.paragraphIndex) {
+                        stringResource(
+                            R.string.quote_position_range,
+                            quote.position.chapterIndex + 1,
+                            quote.position.paragraphIndex + 1,
+                            endParagraph + 1,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.quote_position,
+                            quote.position.chapterIndex + 1,
+                            quote.position.paragraphIndex + 1,
+                        )
+                    }
                     val date = formatNoteDate(quote.createdAt)
                     val details = buildList {
                         addAll(labels)
@@ -2101,53 +2133,67 @@ private fun QuoteCard(
                     )
                 }
             }
-            var menuOpen by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = stringResource(R.string.more),
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                ) {
-                    if (bookAvailable) {
+            if (showMenu) {
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.more),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        if (bookAvailable) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(openLabelRes)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpen()
+                                },
+                            )
+                        }
+                        if (onEdit != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.edit)) },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onEdit()
+                                },
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.quote_open_book)) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                            text = { Text(stringResource(R.string.copy)) },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
-                                onOpen()
+                                onCopy()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.share)) },
+                            leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onShare()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.delete)) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.copy)) },
-                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onCopy()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.share)) },
-                        leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onShare()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.delete)) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
                 }
+            } else {
+                Spacer(Modifier.width(8.dp))
             }
         }
     }
@@ -2616,7 +2662,7 @@ private fun EmptyLibrary(modifier: Modifier = Modifier) {
     }
 }
 
-private fun formatNoteDate(timestamp: Long): String? {
+internal fun formatNoteDate(timestamp: Long): String? {
     if (timestamp <= 0L) return null
     return runCatching {
         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(timestamp))

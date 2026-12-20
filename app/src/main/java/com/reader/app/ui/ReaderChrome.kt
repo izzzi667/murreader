@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -137,6 +138,8 @@ internal fun ReaderBottomBar(
     onChapters: () -> Unit,
     onSync: () -> Unit,
     onFonts: () -> Unit,
+    onTts: () -> Unit = {},
+    ttsActive: Boolean = false,
     bookmarkTicks: List<Float> = emptyList(),
     /** Отступ от скруглений экрана, чтобы счётчик не залезал на угол. */
     cornerInset: Dp = 0.dp,
@@ -232,6 +235,19 @@ internal fun ReaderBottomBar(
                         Icons.Filled.CloudSync,
                         contentDescription = stringResource(R.string.kosync),
                         tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onTts) {
+                    Icon(
+                        Icons.Filled.RecordVoiceOver,
+                        contentDescription = stringResource(
+                            if (ttsActive) R.string.tts_stop else R.string.tts_start,
+                        ),
+                        tint = if (ttsActive) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                     )
                 }
                 TextButton(onClick = onFonts) {

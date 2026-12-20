@@ -344,12 +344,54 @@ class ReaderViewModel(
         }
     }
 
+    /** Сохраняет цитату из выделенного диапазона, в том числе на несколько абзацев/страниц. */
+    fun addQuote(start: BookPosition, end: BookPosition, colors: List<QuoteColor>) {
+        val parsed = _state.value.parsed ?: return
+        val (range, text) = parsed.trimmedQuote(normalizeSelection(start, end)) ?: return
+        val sameParagraph = compareParagraphs(range.start, range.end) == 0
+        viewModelScope.launch {
+            annotationsStore.addQuote(
+                bookId,
+                Quote(
+                    id = UUID.randomUUID().toString(),
+                    position = BookPosition(range.start.chapterIndex, range.start.paragraphIndex, 0),
+                    text = text,
+                    createdAt = System.currentTimeMillis(),
+                    colors = colors,
+                    color = colors.firstOrNull() ?: QuoteColor.Default,
+                    start = range.start.offset,
+                    end = if (sameParagraph) range.end.offset else -1,
+                    endPosition = range.end,
+                    bookTitle = _state.value.book?.title.orEmpty(),
+                ),
+            )
+        }
+    }
+
     fun deleteQuote(id: String) {
         viewModelScope.launch { annotationsStore.removeQuote(bookId, id) }
     }
 
     fun setQuoteColors(id: String, colors: List<QuoteColor>) {
         viewModelScope.launch { annotationsStore.setQuoteColors(bookId, id, colors) }
+    }
+
+    /** Меняет текст и цвета существующей цитаты, сохраняя её позицию в книге. */
+    fun updateQuote(id: String, text: String, colors: List<QuoteColor>) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val existing = quotes.value.firstOrNull { it.id == id } ?: return
+        val picked = colors.ifEmpty { listOf(QuoteColor.Default) }
+        viewModelScope.launch {
+            annotationsStore.updateQuote(
+                bookId,
+                existing.copy(
+                    text = trimmed,
+                    colors = picked,
+                    color = picked.first(),
+                ),
+            )
+        }
     }
 
     // ---------- Прогресс ----------

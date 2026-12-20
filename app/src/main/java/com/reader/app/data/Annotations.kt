@@ -51,10 +51,20 @@ data class Quote(
     val colors: List<QuoteColor> = emptyList(),
     val start: Int = -1,
     val end: Int = -1,
+    /** Конец цитаты в другой позиции для цитат на несколько абзацев или страниц. */
+    val endPosition: BookPosition? = null,
     val bookTitle: String = "",
 ) {
     /** Все цвета с учётом записей, сохранённых до появления списка цветов. */
     val displayColors: List<QuoteColor> get() = colors.ifEmpty { listOf(color) }
+
+    /** Конец цитаты одной позицией: поддержка старых записей и новых диапазонов. */
+    val endBookPosition: BookPosition?
+        get() = endPosition ?: if (end >= 0) {
+            BookPosition(position.chapterIndex, position.paragraphIndex, end)
+        } else {
+            null
+        }
 }
 
 /**
@@ -137,6 +147,16 @@ class AnnotationsStore(private val context: Context) {
                 prefs[key].decodeList<Quote>().map {
                     if (it.id == quoteId) it.copy(colors = colors, color = colors.firstOrNull() ?: it.color) else it
                 },
+            )
+        }
+    }
+
+    /** Полностью обновляет цитату с тем же id (текст, цвета, позиция). */
+    suspend fun updateQuote(bookId: String, quote: Quote) {
+        context.readerDataStore.edit { prefs ->
+            val key = quotesKey(bookId)
+            prefs[key] = json.encodeToString(
+                prefs[key].decodeList<Quote>().map { if (it.id == quote.id) quote else it },
             )
         }
     }

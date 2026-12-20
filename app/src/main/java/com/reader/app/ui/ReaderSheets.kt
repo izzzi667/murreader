@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
@@ -220,12 +221,13 @@ fun NotesSheet(
     onDeleteQuote: (String) -> Unit,
     onDismiss: () -> Unit,
     colorNames: Map<QuoteColor, String> = emptyMap(),
-    onRecolorQuote: (String, List<QuoteColor>) -> Unit = { _, _ -> },
+    onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var editingQuote by remember { mutableStateOf<Quote?>(null) }
-    var pickedColors by remember { mutableStateOf(emptyList<QuoteColor>()) }
     var deletingBookmark by remember { mutableStateOf<Bookmark?>(null) }
     var deletingQuote by remember { mutableStateOf<Quote?>(null) }
 
@@ -289,51 +291,17 @@ fun NotesSheet(
                 } else {
                     LazyColumn(Modifier.heightIn(max = 460.dp)) {
                         items(quotes, key = { it.id }) { quote ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(quote.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        quote.displayColors.forEach { color ->
-                                            Box(
-                                                Modifier
-                                                    .padding(end = 4.dp)
-                                                    .size(8.dp)
-                                                    .background(color.uiColor(), CircleShape),
-                                            )
-                                        }
-                                        Text(chapterLabel(chapterTitles, quote.position.chapterIndex))
-                                    }
-                                },
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.FormatQuote,
-                                        contentDescription = null,
-                                        tint = quote.displayColors.first().uiColor(),
-                                    )
-                                },
-                                trailingContent = {
-                                    Row {
-                                        IconButton(
-                                            onClick = {
-                                                editingQuote = quote
-                                                pickedColors = quote.displayColors
-                                            },
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Palette,
-                                                contentDescription = stringResource(R.string.quote_colors),
-                                            )
-                                        }
-                                        IconButton(onClick = { deletingQuote = quote }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.clickable { onJump(quote.position) },
+                            QuoteCard(
+                                quote = quote,
+                                colorNames = colorNames,
+                                bookAvailable = true,
+                                onOpen = { onJump(quote.position) },
+                                onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
+                                onShare = { shareText(context, quote.text) },
+                                onEdit = { editingQuote = quote },
+                                onDelete = { deletingQuote = quote },
+                                openLabelRes = R.string.go_to,
                             )
-                            HorizontalDivider()
                         }
                     }
                 }
@@ -348,47 +316,14 @@ fun NotesSheet(
     }
 
     editingQuote?.let { quote ->
-        AlertDialog(
-            onDismissRequest = { editingQuote = null },
-            title = { Text(stringResource(R.string.quote_colors)) },
-            text = {
-                Column {
-                    Text(quote.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(12.dp))
-                    QuoteColor.entries.forEach { color ->
-                        val selected = color in pickedColors
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    pickedColors = if (selected) pickedColors - color else pickedColors + color
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(14.dp).background(color.uiColor(), CircleShape))
-                            Text(
-                                color.label(colorNames),
-                                Modifier
-                                    .weight(1f)
-                                    .padding(start = 10.dp),
-                            )
-                            if (selected) Icon(Icons.Filled.Check, contentDescription = null)
-                        }
-                    }
-                }
+        QuoteEditDialog(
+            quote = quote,
+            colorNames = colorNames,
+            onSave = { text, colors ->
+                onUpdateQuote(quote.id, text, colors)
+                editingQuote = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onRecolorQuote(quote.id, pickedColors.ifEmpty { listOf(QuoteColor.Default) })
-                        editingQuote = null
-                    },
-                ) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingQuote = null }) { Text(stringResource(R.string.cancel)) }
-            },
+            onDismiss = { editingQuote = null },
         )
     }
 
@@ -435,6 +370,136 @@ fun NotesSheet(
             },
         )
     }
+}
+
+// ---------- Меню и редактирование цитаты ----------
+
+/** Диалог изменения текста и цветов-меток существующей цитаты. */
+@Composable
+fun QuoteEditDialog(
+    quote: Quote,
+    colorNames: Map<QuoteColor, String>,
+    onSave: (String, List<QuoteColor>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(quote.id) { mutableStateOf(quote.text) }
+    var pickedColors by remember(quote.id) { mutableStateOf(quote.displayColors) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.edit_quote)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.quote_text)) },
+                    minLines = 2,
+                    maxLines = 5,
+                )
+                Spacer(Modifier.height(12.dp))
+                QuoteColor.entries.forEach { color ->
+                    val selected = color in pickedColors
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                pickedColors = if (selected) pickedColors - color else pickedColors + color
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(14.dp).background(color.uiColor(), CircleShape))
+                        Text(
+                            color.label(colorNames),
+                            Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp),
+                        )
+                        if (selected) Icon(Icons.Filled.Check, contentDescription = null)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = text.isNotBlank(),
+                onClick = {
+                    onSave(text.trim(), pickedColors.ifEmpty { listOf(QuoteColor.Default) })
+                },
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/** Меню цитаты по нажатию на неё прямо в тексте книги. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuoteActionsSheet(
+    quote: Quote,
+    colorNames: Map<QuoteColor, String>,
+    onEdit: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            QuoteCard(
+                quote = quote,
+                colorNames = colorNames,
+                bookAvailable = false,
+                onOpen = {},
+                onCopy = onCopy,
+                onShare = onShare,
+                onDelete = onDelete,
+                showMenu = false,
+            )
+            HorizontalDivider()
+            QuoteActionRow(
+                icon = Icons.Filled.Edit,
+                label = stringResource(R.string.edit),
+                onClick = onEdit,
+            )
+            QuoteActionRow(
+                icon = Icons.Filled.ContentCopy,
+                label = stringResource(R.string.copy),
+                onClick = onCopy,
+            )
+            QuoteActionRow(
+                icon = Icons.Filled.Share,
+                label = stringResource(R.string.share),
+                onClick = onShare,
+            )
+            QuoteActionRow(
+                icon = Icons.Filled.Delete,
+                label = stringResource(R.string.delete),
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuoteActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(label) },
+        leadingContent = { Icon(icon, contentDescription = null) },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 @Composable
