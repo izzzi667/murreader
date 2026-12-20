@@ -9,11 +9,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,7 +44,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -81,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
@@ -94,6 +97,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -416,6 +420,16 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val cornerInset = rememberRoundedCornerInsets().bottomHorizontal
     // Озвучка живёт в общем плеере: переживает уход в фон и смену экрана.
     val ttsController = remember { TtsPlayback.controller(app) }
+    val globalTtsState by ttsController.state.collectAsStateWithLifecycle()
+    // Открытие другой книги закрывает плеер озвучки предыдущей.
+    LaunchedEffect(bookId, globalTtsState.active, globalTtsState.bookId) {
+        if (globalTtsState.active &&
+            globalTtsState.bookId.isNotBlank() &&
+            globalTtsState.bookId != bookId
+        ) {
+            ttsController.stop()
+        }
+    }
     LaunchedEffect(
         settings.ttsEngine,
         settings.ttsSpeed,
@@ -459,10 +473,14 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             // Фон и текстура привязаны ко всему окну, включая вырез и системные панели.
             .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
     ) {
+        // Для области чтения важна стабильная геометрия: системные панели
+        // скрываются в полноэкранном режиме, а при показе верхней/нижней панели
+        // накладываются поверх текста. Поэтому постоянный отступ берём только
+        // по вырезу камеры; системные панели учитывают сами оверлеи.
         Box(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.displayCutout),
         ) {
     when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -707,7 +725,7 @@ private fun ScrolledReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
-    var chromeVisible by remember { mutableStateOf(true) }
+    var chromeVisible by remember { mutableStateOf(false) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     val clock = rememberClock()
@@ -941,15 +959,6 @@ private fun ScrolledReader(
     }
 
     SystemBarsVisible(chromeVisible)
-    // В полноэкранном режиме текст занимает весь экран; под строку прогресса
-    // оставляем место, чтобы она не перекрывала текст.
-    val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
-    val fullscreenBottom = if (fullscreenOverlayVisible) {
-        FullscreenOverlayHeight +
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    } else {
-        0.dp
-    }
 
     Box(
         Modifier
@@ -959,114 +968,23 @@ private fun ScrolledReader(
                 overlaySize = it.size
             },
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            topBar = {
-                if (chromeVisible) {
-                    ReaderTopBar(
-                        title = title,
-                        author = state.book?.author,
-                        onLibrary = ::saveAndBack,
-                        onSettings = { showSettings = true },
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        // Долгое нажатие выделяет текст, а не считается тапом.
+                        onLongPress = {},
+                        onTap = { offset ->
+                            if (selection != null) {
+                                clearSelection()
+                            } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
+                                chromeVisible = !chromeVisible
+                            }
+                        },
                     )
-                }
-            },
-            bottomBar = {
-                Column {
-                    if (ttsState.active) {
-                        TtsPlayerBar(
-                            state = ttsState,
-                            speed = settings.ttsSpeed,
-                            onTogglePlayPause = ttsController::togglePlayPause,
-                            onPrevious = ttsController::previous,
-                            onNext = ttsController::next,
-                            onStop = ttsController::stop,
-                            onSpeedChange = viewModel::setTtsSpeed,
-                            onVoiceChange = { voice ->
-                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
-                                else viewModel.setTtsSileroVoice(voice)
-                            },
-                            onEngineChange = viewModel::setTtsEngine,
-                            cornerInset = cornerInset,
-                            navigationPadding = !(chromeVisible && items.isNotEmpty()),
-                        )
-                    }
-                    if (chromeVisible && items.isNotEmpty()) {
-                        ReaderBottomBar(
-                            progress = fraction,
-                            ticks = ticks,
-                            clock = clock,
-                            percent = percentText,
-                            showClock = settings.showClock,
-                            showPercent = settings.showStatus,
-                            showProgress = settings.showProgress,
-                            bookmarked = currentBookmarked,
-                            bookmarkTicks = bookmarkTicks,
-                            onSeek = ::seek,
-                            onSearch = { showSearch = true },
-                            onToggleBookmark = {
-                                val existing = visibleBookmark
-                                if (existing != null) {
-                                    viewModel.deleteBookmark(existing.id)
-                                } else {
-                                    currentPosition?.let { position ->
-                                        val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
-                                        pendingBookmark = position to preview
-                                    }
-                                }
-                            },
-                            onNotes = { showNotes = true },
-                            onChapters = { showChapters = true },
-                            onSync = onSync,
-                            onFonts = { showFonts = true },
-                            onTts = {
-                                if (ttsState.active) {
-                                    ttsController.stop()
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    ttsController.start(
-                                        parsed = parsed,
-                                        position = currentPosition,
-                                        newSettings = settings,
-                                        bookId = bookId,
-                                        bookFile = assets?.file,
-                                        bookFormat = assets?.format,
-                                    )
-                                    TtsPlayback.start(context)
-                                }
-                            },
-                            ttsActive = ttsState.active,
-                            cornerInset = cornerInset,
-                        )
-                    }
-                }
-            },
-        ) { padding ->
-            val contentPadding = if (chromeVisible || ttsState.active) padding else PaddingValues(bottom = fullscreenBottom)
-            Box(
-                Modifier
-                    .padding(contentPadding)
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            // Долгое нажатие выделяет текст, а не считаетcя тапом.
-                            onLongPress = {},
-                            onTap = { offset ->
-                                if (selection != null) {
-                                    clearSelection()
-                                } else if (offset.x > size.width * 0.3f && offset.x < size.width * 0.7f) {
-                                    chromeVisible = !chromeVisible
-                                }
-                            },
-                        )
-                    },
-            ) {
+                },
+        ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val horizontalMargin = maxOf(
                         settings.pageMarginHorizontal.dp,
@@ -1265,7 +1183,98 @@ private fun ScrolledReader(
                     }
                     }
                 }
-            }
+        }
+
+        // Верхняя и нижняя панели накладываются поверх текста, не меняя
+        // размер области чтения: вёрстка и разбивка страниц не перестраиваются.
+        if (chromeVisible) {
+            ReaderTopBar(
+                title = title,
+                author = state.book?.author,
+                onLibrary = ::saveAndBack,
+                onSettings = { showSettings = true },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) },
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures(onTap = {}) },
+        ) {
+                    if (ttsState.active && ttsState.bookId == bookId) {
+                        TtsPlayerBar(
+                            state = ttsState,
+                            speed = settings.ttsSpeed,
+                            onTogglePlayPause = ttsController::togglePlayPause,
+                            onPrevious = ttsController::previous,
+                            onNext = ttsController::next,
+                            onStop = ttsController::stop,
+                            onSpeedChange = viewModel::setTtsSpeed,
+                            onVoiceChange = { voice ->
+                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
+                                else viewModel.setTtsSileroVoice(voice)
+                            },
+                            onEngineChange = viewModel::setTtsEngine,
+                            cornerInset = cornerInset,
+                            navigationPadding = !(chromeVisible && items.isNotEmpty()),
+                        )
+                    }
+                    if (chromeVisible && items.isNotEmpty()) {
+                        ReaderBottomBar(
+                            progress = fraction,
+                            ticks = ticks,
+                            clock = clock,
+                            percent = percentText,
+                            showClock = settings.showClock,
+                            showPercent = settings.showStatus,
+                            showProgress = settings.showProgress,
+                            bookmarked = currentBookmarked,
+                            bookmarkTicks = bookmarkTicks,
+                            onSeek = ::seek,
+                            onSearch = { showSearch = true },
+                            onToggleBookmark = {
+                                val existing = visibleBookmark
+                                if (existing != null) {
+                                    viewModel.deleteBookmark(existing.id)
+                                } else {
+                                    currentPosition?.let { position ->
+                                        val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
+                                        pendingBookmark = position to preview
+                                    }
+                                }
+                            },
+                            onNotes = { showNotes = true },
+                            onChapters = { showChapters = true },
+                            onSync = onSync,
+                            onFonts = { showFonts = true },
+                            onTts = {
+                                if (ttsState.active) {
+                                    ttsController.stop()
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                        PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    ttsController.start(
+                                        parsed = parsed,
+                                        position = currentPosition,
+                                        newSettings = settings,
+                                        bookId = bookId,
+                                        bookFile = assets?.file,
+                                        bookFormat = assets?.format,
+                                    )
+                                    TtsPlayback.start(context)
+                                }
+                            },
+                            ttsActive = ttsState.active && ttsState.bookId == bookId,
+                            cornerInset = cornerInset,
+                        )
+                    }
         }
 
         SelectionOverlay(
@@ -1438,6 +1447,7 @@ internal fun SelectableReaderText(
     val linkColor = MaterialTheme.colorScheme.primary
     val quoteColor = MaterialTheme.colorScheme.primary
     val speechColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+    val haptics = LocalHapticFeedback.current
 
     val binding = selectionBinding
     fun updateRegistryEntry() {
@@ -1506,6 +1516,7 @@ internal fun SelectableReaderText(
                         onDragStart = { position ->
                             val result = layout ?: return@detectDragGesturesAfterLongPress
                             if (text.isEmpty()) return@detectDragGesturesAfterLongPress
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
                             // Долгое нажатие на готовую цитату открывает её меню, а не новое выделение.
                             if (currentOnQuoteLongPress != null &&
@@ -1797,7 +1808,7 @@ private fun PagedReader(
     var showNotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
-    var chromeVisible by remember { mutableStateOf(true) }
+    var chromeVisible by remember { mutableStateOf(false) }
     var shownNote by remember { mutableStateOf<String?>(null) }
     var shownNotePage by remember { mutableStateOf<ReaderPage?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
@@ -1845,10 +1856,54 @@ private fun PagedReader(
     var handleIsEnd by remember { mutableStateOf(false) }
     val localDensity = LocalDensity.current
 
+    // Быстрые тапы складываются: цель перелистывания считается от ещё не
+    // завершённой цели, а не от текущей страницы, поэтому серия тапов
+    // пролистывает несколько страниц подряд. Одиночный тап листает с короткой
+    // анимацией, а в серии быстрых тапов следующие страницы открываются сразу,
+    // без накопления и перезапуска долгой анимации.
+    var pageTurnTarget by remember { mutableStateOf<Int?>(null) }
+    var pageTurnFast by remember { mutableStateOf(false) }
+    var lastTurnTapAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(pageTurnTarget, pageTurnFast) {
+        val target = pageTurnTarget ?: return@LaunchedEffect
+        if (target !in spreads.indices) {
+            pageTurnTarget = null
+            return@LaunchedEffect
+        }
+        if (target == pagerState.currentPage) {
+            pageTurnTarget = null
+            return@LaunchedEffect
+        }
+        if (pageTurnFast) {
+            pagerState.scrollToPage(target)
+        } else {
+            pagerState.animateScrollToPage(
+                page = target,
+                animationSpec = tween(durationMillis = 180),
+            )
+        }
+        if (pageTurnTarget == target) pageTurnTarget = null
+    }
+    fun toggleChrome() {
+        if (!chromeVisible) pageTurnTarget = null
+        chromeVisible = !chromeVisible
+    }
     fun turnPage(delta: Int) {
         if (spreads.isEmpty()) return
-        val target = (pagerState.currentPage + delta).coerceIn(0, spreads.lastIndex)
-        if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+        // В обычном (неполноэкранном) режиме страницы не листаются: попытка
+        // перелистнуть страницу сначала включает полноэкранный режим.
+        if (chromeVisible) {
+            chromeVisible = false
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val rapid = pageTurnTarget != null || (lastTurnTapAt != 0L && now - lastTurnTapAt <= 300L)
+        lastTurnTapAt = now
+        val base = pageTurnTarget ?: pagerState.currentPage
+        val target = (base + delta).coerceIn(0, spreads.lastIndex)
+        if (target == base) return
+        pageTurnFast = rapid
+        pageTurnTarget = target
     }
 
     /** Сохраняет точную позицию первой страницы разворота. */
@@ -2110,15 +2165,6 @@ private fun PagedReader(
     }
 
     SystemBarsVisible(chromeVisible)
-    // В полноэкранном режиме текст занимает весь экран; под строку прогресса
-    // оставляем место, чтобы она не перекрывала текст.
-    val fullscreenOverlayVisible = settings.fullscreenClock || settings.fullscreenProgress
-    val fullscreenBottom = if (fullscreenOverlayVisible) {
-        FullscreenOverlayHeight +
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    } else {
-        0.dp
-    }
 
     Box(
         Modifier
@@ -2128,104 +2174,7 @@ private fun PagedReader(
                 overlaySize = it.size
             },
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            topBar = {
-                if (chromeVisible) {
-                    ReaderTopBar(
-                        title = title,
-                        author = state.book?.author,
-                        onLibrary = ::saveAndBack,
-                        onSettings = { showSettings = true },
-                    )
-                }
-            },
-            bottomBar = {
-                Column {
-                    if (ttsState.active) {
-                        TtsPlayerBar(
-                            state = ttsState,
-                            speed = settings.ttsSpeed,
-                            onTogglePlayPause = ttsController::togglePlayPause,
-                            onPrevious = ttsController::previous,
-                            onNext = ttsController::next,
-                            onStop = ttsController::stop,
-                            onSpeedChange = viewModel::setTtsSpeed,
-                            onVoiceChange = { voice ->
-                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
-                                else viewModel.setTtsSileroVoice(voice)
-                            },
-                            onEngineChange = viewModel::setTtsEngine,
-                            cornerInset = cornerInset,
-                            navigationPadding = !(chromeVisible && pages.isNotEmpty()),
-                        )
-                    }
-                    if (chromeVisible && pages.isNotEmpty()) {
-                        ReaderBottomBar(
-                            progress = percent,
-                            ticks = ticks,
-                            clock = clock,
-                            percent = percentText,
-                            showClock = settings.showClock,
-                            showPercent = settings.showStatus,
-                            showProgress = settings.showProgress,
-                            bookmarked = currentBookmarked,
-                            bookmarkTicks = bookmarkTicks,
-                            progressLoading = paginating,
-                            onSeek = ::seek,
-                            onSearch = { showSearch = true },
-                            onToggleBookmark = {
-                                val existing = currentPageBookmark
-                                if (existing != null) {
-                                    viewModel.deleteBookmark(existing.id)
-                                } else {
-                                    currentPosition?.let { position ->
-                                        val preview = currentPage?.let { page ->
-                                            page.image?.alt ?: previewText(page.content.text)
-                                        }.orEmpty()
-                                        pendingBookmark = position to preview
-                                    }
-                                }
-                            },
-                            onNotes = { showNotes = true },
-                            onChapters = { showChapters = true },
-                            onSync = onSync,
-                            onFonts = { showFonts = true },
-                            onTts = {
-                                if (ttsState.active) {
-                                    ttsController.stop()
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    ttsController.start(
-                                        parsed = parsed,
-                                        position = currentPosition,
-                                        newSettings = settings,
-                                        bookId = bookId,
-                                        bookFile = assets?.file,
-                                        bookFormat = assets?.format,
-                                    )
-                                    TtsPlayback.start(context)
-                                }
-                            },
-                            ttsActive = ttsState.active,
-                            cornerInset = cornerInset,
-                        )
-                    }
-                }
-            },
-        ) { padding ->
-            val contentPadding = if (chromeVisible || ttsState.active) padding else PaddingValues(bottom = fullscreenBottom)
-            BoxWithConstraints(
-                Modifier
-                    .padding(contentPadding)
-                    .fillMaxSize(),
-            ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columnGap = 20.dp
                 val maxReadingWidth = if (columns == 2) {
                     MaxReadingWidth * 2 + columnGap
@@ -2370,7 +2319,7 @@ private fun PagedReader(
                     derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
                 }
 
-                HorizontalPager(state = pagerState) { spreadIndex ->
+                HorizontalPager(state = pagerState, userScrollEnabled = !chromeVisible) { spreadIndex ->
                     val spread = spreads.getOrNull(spreadIndex)
                     val spreadPages = spread?.pages.orEmpty()
                     val spreadStart = spread?.startIndex ?: 0
@@ -2392,7 +2341,7 @@ private fun PagedReader(
                                             when {
                                                 offset.x < size.width * 0.3f -> turnPage(-1)
                                                 offset.x > size.width * 0.7f -> turnPage(1)
-                                                else -> chromeVisible = !chromeVisible
+                                                else -> toggleChrome()
                                             }
                                         }
                                     },
@@ -2471,7 +2420,7 @@ private fun PagedReader(
                                         },
                                         onClearSelection = ::clearSelection,
                                         onTurnPage = ::turnPage,
-                                        onToggleChrome = { chromeVisible = !chromeVisible },
+                                        onToggleChrome = ::toggleChrome,
                                         onQuoteMenu = { quoteMenu = it },
                                         onGlobalSelectionDrag = ::freeDrag,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -2506,7 +2455,101 @@ private fun PagedReader(
                             .fillMaxWidth(),
                     )
                 }
-            }
+        }
+
+        // Панели и плеер озвучки — оверлеи поверх текста: размер страницы
+        // не зависит от их видимости, поэтому страницы не перестраиваются.
+        if (chromeVisible) {
+            ReaderTopBar(
+                title = title,
+                author = state.book?.author,
+                onLibrary = ::saveAndBack,
+                onSettings = { showSettings = true },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) },
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures(onTap = {}) },
+        ) {
+                    if (ttsState.active && ttsState.bookId == bookId) {
+                        TtsPlayerBar(
+                            state = ttsState,
+                            speed = settings.ttsSpeed,
+                            onTogglePlayPause = ttsController::togglePlayPause,
+                            onPrevious = ttsController::previous,
+                            onNext = ttsController::next,
+                            onStop = ttsController::stop,
+                            onSpeedChange = viewModel::setTtsSpeed,
+                            onVoiceChange = { voice ->
+                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
+                                else viewModel.setTtsSileroVoice(voice)
+                            },
+                            onEngineChange = viewModel::setTtsEngine,
+                            cornerInset = cornerInset,
+                            navigationPadding = !(chromeVisible && pages.isNotEmpty()),
+                        )
+                    }
+                    if (chromeVisible && pages.isNotEmpty()) {
+                        ReaderBottomBar(
+                            progress = percent,
+                            ticks = ticks,
+                            clock = clock,
+                            percent = percentText,
+                            showClock = settings.showClock,
+                            showPercent = settings.showStatus,
+                            showProgress = settings.showProgress,
+                            bookmarked = currentBookmarked,
+                            bookmarkTicks = bookmarkTicks,
+                            progressLoading = paginating,
+                            onSeek = ::seek,
+                            onSearch = { showSearch = true },
+                            onToggleBookmark = {
+                                val existing = currentPageBookmark
+                                if (existing != null) {
+                                    viewModel.deleteBookmark(existing.id)
+                                } else {
+                                    currentPosition?.let { position ->
+                                        val preview = currentPage?.let { page ->
+                                            page.image?.alt ?: previewText(page.content.text)
+                                        }.orEmpty()
+                                        pendingBookmark = position to preview
+                                    }
+                                }
+                            },
+                            onNotes = { showNotes = true },
+                            onChapters = { showChapters = true },
+                            onSync = onSync,
+                            onFonts = { showFonts = true },
+                            onTts = {
+                                if (ttsState.active) {
+                                    ttsController.stop()
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                        PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    ttsController.start(
+                                        parsed = parsed,
+                                        position = currentPosition,
+                                        newSettings = settings,
+                                        bookId = bookId,
+                                        bookFile = assets?.file,
+                                        bookFormat = assets?.format,
+                                    )
+                                    TtsPlayback.start(context)
+                                }
+                            },
+                            ttsActive = ttsState.active && ttsState.bookId == bookId,
+                            cornerInset = cornerInset,
+                        )
+                    }
         }
 
         SelectionOverlay(

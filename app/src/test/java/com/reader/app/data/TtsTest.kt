@@ -74,6 +74,35 @@ class TtsTest {
     }
 
     @Test
+    fun `кнопки вперед и назад переходят между главами`() {
+        val book = ParsedBook(
+            title = "Книга",
+            author = null,
+            chapters = listOf(
+                ParsedBook.Chapter(title = "Глава 1", paragraphs = listOf("Первый абзац.", "Второй абзац.")),
+                ParsedBook.Chapter(title = "Глава 2", paragraphs = emptyList()),
+                ParsedBook.Chapter(title = "Глава 3", paragraphs = listOf("Третий абзац.")),
+            ),
+        )
+        val nav = TtsNavigator(book)
+        val first = nav.startAt(BookPosition(0, 0))!!
+        assertEquals("Первый абзац.", first.text)
+
+        // Из середины главы «Вперёд» ведёт на начало следующей непустой главы.
+        assertEquals("Второй абзац.", nav.next()?.text)
+        val nextChapter = nav.nextChapter()
+        assertEquals(2, nextChapter?.chapterIndex)
+        assertEquals("Третий абзац.", nextChapter?.text)
+        assertNull(nav.nextChapter())
+
+        // «Назад» — на начало предыдущей непустой главы.
+        val previousChapter = nav.previousChapter()
+        assertEquals(0, previousChapter?.chapterIndex)
+        assertEquals("Первый абзац.", previousChapter?.text)
+        assertNull(nav.previousChapter())
+    }
+
+    @Test
     fun `старт с середины абзаца выбирает его фрагмент`() {
         val book = ParsedBook(
             title = "Книга",

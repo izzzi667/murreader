@@ -88,6 +88,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -126,6 +128,7 @@ import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.QuoteExportFormat
+import com.reader.app.data.TtsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -251,6 +254,24 @@ fun LibraryScreen(
         viewModel.import(uris)
     }
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
+    val ttsController = remember { TtsPlayback.controller(appContext) }
+    val ttsState by ttsController.state.collectAsStateWithLifecycle()
+    LaunchedEffect(
+        settings.ttsEngine,
+        settings.ttsSpeed,
+        settings.ttsPitch,
+        settings.ttsPronunciation,
+        settings.ttsNoteMode,
+        settings.ttsSileroVoice,
+        settings.ttsSystemVoice,
+        settings.ttsServerUrl,
+        settings.ttsApiKey,
+        settings.ttsCertificateTrust,
+        settings.ttsCustomCertificate,
+    ) {
+        ttsController.onSettingsChanged(settings)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
     var actionBook by remember { mutableStateOf<Book?>(null) }
@@ -267,8 +288,17 @@ fun LibraryScreen(
     var openingBook by remember { mutableStateOf<Book?>(null) }
     val openingProgress = remember { Animatable(0f) }
 
+    // Озвучка относится к одной книге: переход в другую книгу закрывает плеер,
+    // а открытие той же книги продолжает воспроизведение.
+    fun stopTtsForOtherBook(bookId: String) {
+        if (ttsState.active && ttsState.bookId.isNotBlank() && ttsState.bookId != bookId) {
+            ttsController.stop()
+        }
+    }
+
     fun openBookAnimated(book: Book) {
         if (openingBook != null) return
+        stopTtsForOtherBook(book.id)
         if (!settings.libraryOpenAnimation) {
             onOpenBook(book.id)
             return
@@ -356,9 +386,27 @@ fun LibraryScreen(
             }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
+            Column {
+                if (ttsState.active) {
+                    TtsPlayerBar(
+                        state = ttsState,
+                        speed = settings.ttsSpeed,
+                        onTogglePlayPause = ttsController::togglePlayPause,
+                        onPrevious = ttsController::previous,
+                        onNext = ttsController::next,
+                        onStop = ttsController::stop,
+                        onSpeedChange = viewModel::setTtsSpeed,
+                        onVoiceChange = { voice ->
+                            if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
+                            else viewModel.setTtsSileroVoice(voice)
+                        },
+                        onEngineChange = viewModel::setTtsEngine,
+                        navigationPadding = false,
+                    )
+                }
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
                 val itemColors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -427,6 +475,7 @@ fun LibraryScreen(
                     label = { Text(stringResource(R.string.bookmarks)) },
                     colors = itemColors,
                 )
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -489,7 +538,10 @@ fun LibraryScreen(
                     books = state.books,
                     colorNames = settings.quoteColorNames,
                     coverFile = viewModel::coverFile,
-                    onOpen = { book, position -> onOpenBookAt(book.id, position) },
+                    onOpen = { book, position ->
+                        stopTtsForOtherBook(book.id)
+                        onOpenBookAt(book.id, position)
+                    },
                     onDelete = viewModel::deleteQuote,
                     onUpdate = viewModel::updateQuote,
                     onExport = viewModel::exportQuotes,
@@ -499,7 +551,10 @@ fun LibraryScreen(
                     bookmarks = state.bookmarks,
                     books = state.books,
                     coverFile = viewModel::coverFile,
-                    onOpen = { book, position -> onOpenBookAt(book.id, position) },
+                    onOpen = { book, position ->
+                        stopTtsForOtherBook(book.id)
+                        onOpenBookAt(book.id, position)
+                    },
                     onDelete = viewModel::deleteBookmark,
                 )
             }
@@ -1029,6 +1084,23 @@ private fun ContinueReadingSection(
     }
 }
 
+/** Долгое нажатие на книгу: лёгкая вибрация и меню действий. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.longPressClickable(
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+): Modifier {
+    val haptics = LocalHapticFeedback.current
+    return combinedClickable(
+        onClick = onClick,
+        onLongClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onLongClick()
+        },
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueBookCard(
@@ -1045,7 +1117,7 @@ private fun ContinueBookCard(
         modifier = Modifier
             .width(236.dp)
             .height(110.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+            .longPressClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
         Row(
             Modifier
@@ -1112,7 +1184,7 @@ private fun GridBookCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onMenu),
+            .longPressClickable(onClick = onClick, onLongClick = onMenu),
     ) {
         Box(
             Modifier
@@ -1378,7 +1450,7 @@ private fun BookSpine(
                     ),
                 )
                 .border(0.8.dp, Color.Black.copy(alpha = 0.18f), spineShape)
-                .combinedClickable(onClick = onClick, onLongClick = onMenu),
+                .longPressClickable(onClick = onClick, onLongClick = onMenu),
         ) {
             // Тонкая полотняная фактура обложки.
             Canvas(Modifier.fillMaxSize()) {
@@ -1678,7 +1750,7 @@ private fun BookRow(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onMenu),
+            .longPressClickable(onClick = onClick, onLongClick = onMenu),
     ) {
         Row(
             Modifier.padding(10.dp),

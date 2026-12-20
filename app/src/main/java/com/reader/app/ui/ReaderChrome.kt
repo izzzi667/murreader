@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,8 +69,13 @@ internal fun ReaderTopBar(
     author: String?,
     onLibrary: () -> Unit,
     onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     TopAppBar(
+        modifier = modifier,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
         title = {
             Column {
                 Text(
@@ -137,7 +145,10 @@ internal fun ReaderBottomBar(
 ) {
     val cornerExtra = (cornerInset * 0.25f).coerceIn(0.dp, 8.dp)
     val horizontalPadding = 12.dp + cornerExtra
-    Surface {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+    ) {
         Column(
             Modifier
                 .navigationBarsPadding()
@@ -269,6 +280,7 @@ internal fun ReaderProgressBar(
     var seeking by remember { mutableStateOf(false) }
     var target by remember(progress) { mutableStateOf(progress.coerceIn(0f, 1f)) }
     val bookmarkColor = MaterialTheme.colorScheme.tertiary
+    val haptics = LocalHapticFeedback.current
 
     if (seeking) {
         Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -304,6 +316,7 @@ internal fun ReaderProgressBar(
                 .height(28.dp)
                 .pointerInput(Unit) {
                     detectTapGestures(onLongPress = { offset ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         target = (offset.x / size.width).coerceIn(0f, 1f)
                         seeking = true
                     })

@@ -301,8 +301,8 @@
     <string name="tts_notification_channel_desc">Управление озвучкой книги в фоне</string>
     <string name="tts_play">Играть</string>
     <string name="tts_pause">Пауза</string>
-    <string name="tts_previous">Предыдущий фрагмент</string>
-    <string name="tts_next">Следующий фрагмент</string>
+    <string name="tts_previous">Предыдущая глава</string>
+    <string name="tts_next">Следующая глава</string>
     <string name="tts_stop_short">Остановить</string>
     <string name="tts_error_no_text">В книге нет текста для озвучки</string>
     <string name="tts_error_config">Укажите адрес сервера Silero в настройках</string>

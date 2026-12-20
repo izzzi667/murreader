@@ -434,6 +434,38 @@ class TtsNavigator(
         return current()
     }
 
+    /** Первый фрагмент следующей непустой главы (переход кнопкой «Вперёд»). */
+    fun nextChapter(): TtsSegment? {
+        if (chapter < 0) return null
+        var ch = chapter + 1
+        while (ch <= book.chapters.lastIndex) {
+            val segs = segments(ch)
+            if (segs.isNotEmpty()) {
+                chapter = ch
+                local = 0
+                return segs[0]
+            }
+            ch++
+        }
+        return null
+    }
+
+    /** Начало предыдущей непустой главы (переход кнопкой «Назад»). */
+    fun previousChapter(): TtsSegment? {
+        if (chapter < 0) return null
+        var ch = chapter - 1
+        while (ch >= 0) {
+            val segs = segments(ch)
+            if (segs.isNotEmpty()) {
+                chapter = ch
+                local = 0
+                return segs[0]
+            }
+            ch--
+        }
+        return null
+    }
+
     fun previous(): TtsSegment? {
         if (chapter < 0) return null
         var ch = chapter

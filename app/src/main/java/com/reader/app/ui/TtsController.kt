@@ -336,15 +336,17 @@ class TtsController(private val context: Context) {
         }
     }
 
+    /** Кнопка «Вперёд»: начало следующей главы. */
     fun next() {
         if (!_state.value.active) return
-        val target = navigator?.next() ?: return
+        val target = navigator?.nextChapter() ?: return
         moveToSegment(target)
     }
 
+    /** Кнопка «Назад»: начало предыдущей главы. */
     fun previous() {
         if (!_state.value.active) return
-        val target = navigator?.previous() ?: return
+        val target = navigator?.previousChapter() ?: return
         moveToSegment(target)
     }
 
