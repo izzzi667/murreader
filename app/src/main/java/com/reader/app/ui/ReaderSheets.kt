@@ -22,18 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Brightness6
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FormatQuote
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -41,7 +29,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -116,11 +103,11 @@ fun SearchSheet(
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
                 placeholder = { Text(stringResource(R.string.search_in_book)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                leadingIcon = { AppIcon(MurIcons.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
                         IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_clear))
+                            AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.search_clear))
                         }
                     }
                 },
@@ -268,15 +255,15 @@ fun NotesSheet(
                                     Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
                                 },
                                 leadingContent = {
-                                    Icon(
-                                        Icons.Filled.Bookmark,
+                                    AppIcon(
+                                        MurIcons.Bookmark,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 },
                                 trailingContent = {
                                     IconButton(onClick = { deletingBookmark = bookmark }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                                        AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
                                     }
                                 },
                                 modifier = Modifier.clickable { onJump(bookmark.position) },
@@ -416,7 +403,7 @@ fun QuoteEditDialog(
                                 .weight(1f)
                                 .padding(start = 10.dp),
                         )
-                        if (selected) Icon(Icons.Filled.Check, contentDescription = null)
+                        if (selected) AppIcon(MurIcons.Check, contentDescription = null)
                     }
                 }
             }
@@ -466,22 +453,22 @@ fun QuoteActionsSheet(
             )
             HorizontalDivider()
             QuoteActionRow(
-                icon = Icons.Filled.Edit,
+                icon = MurIcons.Edit,
                 label = stringResource(R.string.edit),
                 onClick = onEdit,
             )
             QuoteActionRow(
-                icon = Icons.Filled.ContentCopy,
+                icon = MurIcons.ContentCopy,
                 label = stringResource(R.string.copy),
                 onClick = onCopy,
             )
             QuoteActionRow(
-                icon = Icons.Filled.Share,
+                icon = MurIcons.Share,
                 label = stringResource(R.string.share),
                 onClick = onShare,
             )
             QuoteActionRow(
-                icon = Icons.Filled.Delete,
+                icon = MurIcons.Delete,
                 label = stringResource(R.string.delete),
                 onClick = onDelete,
             )
@@ -491,13 +478,13 @@ fun QuoteActionsSheet(
 
 @Composable
 private fun QuoteActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: AppIconSpec,
     label: String,
     onClick: () -> Unit,
 ) {
     ListItem(
         headlineContent = { Text(label) },
-        leadingContent = { Icon(icon, contentDescription = null) },
+        leadingContent = { AppIcon(icon, contentDescription = null) },
         modifier = Modifier.clickable(onClick = onClick),
     )
 }
@@ -603,8 +590,8 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
             Text(stringResource(R.string.fonts_and_text), style = MaterialTheme.typography.titleMedium)
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.Brightness6,
+                AppIcon(
+                    MurIcons.Brightness6,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
@@ -764,8 +751,8 @@ fun SelectionActionBar(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(
-                        Icons.Filled.ContentCopy,
+                    AppIcon(
+                        MurIcons.ContentCopy,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -774,8 +761,8 @@ fun SelectionActionBar(
                 }
                 Box {
                     TextButton(onClick = { paletteOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Icon(
-                            Icons.Filled.FormatQuote,
+                        AppIcon(
+                            MurIcons.FormatQuote,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.primary,
@@ -806,8 +793,8 @@ fun SelectionActionBar(
                     }
                 }
                 TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(
-                        Icons.Filled.Share,
+                    AppIcon(
+                        MurIcons.Share,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.primary,
@@ -816,7 +803,7 @@ fun SelectionActionBar(
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                    AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.close))
                 }
             }
         }

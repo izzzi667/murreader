@@ -5,11 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -170,8 +166,8 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
             },
             trailingIcon = {
                 IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    AppIcon(
+                        if (passwordVisible) MurIcons.VisibilityOff else MurIcons.Visibility,
                         contentDescription = stringResource(
                             if (passwordVisible) R.string.kosync_hide_password else R.string.kosync_show_password,
                         ),

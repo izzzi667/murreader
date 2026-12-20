@@ -11,16 +11,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -124,8 +116,8 @@ fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
         } else {
             catalogs.forEach { catalog ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.Cloud,
+                    AppIcon(
+                        MurIcons.Cloud,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -141,10 +133,10 @@ fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
                         )
                     }
                     IconButton(onClick = { editing = catalog }) {
-                        Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.opds_edit_catalog))
+                        AppIcon(MurIcons.Edit, contentDescription = stringResource(R.string.opds_edit_catalog))
                     }
                     IconButton(onClick = { pendingDelete = catalog }) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                        AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
                     }
                 }
                 HorizontalDivider()
@@ -152,7 +144,7 @@ fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
         }
 
         OutlinedButton(onClick = { adding = true }) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            AppIcon(MurIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.opds_add_catalog))
         }
@@ -268,8 +260,8 @@ internal fun CatalogEditorDialog(
                     },
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            AppIcon(
+                                if (passwordVisible) MurIcons.VisibilityOff else MurIcons.Visibility,
                                 contentDescription = stringResource(
                                     if (passwordVisible) R.string.opds_hide_password else R.string.opds_show_password,
                                 ),

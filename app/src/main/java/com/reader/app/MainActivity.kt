@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,11 +23,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.reader.app.data.AppIconTheme
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.ui.LibraryScreen
+import com.reader.app.ui.LocalCatIcons
 import com.reader.app.ui.OpdsScreen
 import com.reader.app.ui.ReaderScreen
 import com.reader.app.ui.ReaderVolumeKeys
@@ -65,73 +68,77 @@ class MainActivity : ComponentActivity() {
             }
 
             ReaderAppTheme(settings.theme, settings.accent) {
-                val destination = startDestination ?: return@ReaderAppTheme
-                val navController = rememberNavController()
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background),
-                ) {
-                NavHost(
-                    modifier = Modifier.fillMaxSize(),
-                    navController = navController,
-                    startDestination = destination,
-                ) {
-                    composable("library") {
-                       Box(
-                            Modifier
-                                .fillMaxSize()
-                                .windowInsetsPadding(WindowInsets.safeDrawing),
-                        ) {
-                            LibraryScreen(
-                                onOpenBook = { id -> navController.navigate("reader/$id") },
-                                onOpenBookAt = { id, position ->
-                                    navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
-                                },
-                                onOpenOpds = { navController.navigate("opds") },
-                            )
-                        }
-                    }
-                    composable("opds") {
+                CompositionLocalProvider(LocalCatIcons provides (settings.iconTheme == AppIconTheme.Cat)) {
+                    val destination = startDestination
+                    if (destination != null) {
+                        val navController = rememberNavController()
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .windowInsetsPadding(WindowInsets.safeDrawing),
+                                .background(MaterialTheme.colorScheme.background),
                         ) {
-                            OpdsScreen(onBack = { navController.popBackStack() })
+                            NavHost(
+                                modifier = Modifier.fillMaxSize(),
+                                navController = navController,
+                                startDestination = destination,
+                            ) {
+                                composable("library") {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .windowInsetsPadding(WindowInsets.safeDrawing),
+                                    ) {
+                                        LibraryScreen(
+                                            onOpenBook = { id -> navController.navigate("reader/$id") },
+                                            onOpenBookAt = { id, position ->
+                                                navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
+                                            },
+                                            onOpenOpds = { navController.navigate("opds") },
+                                        )
+                                    }
+                                }
+                                composable("opds") {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .windowInsetsPadding(WindowInsets.safeDrawing),
+                                    ) {
+                                        OpdsScreen(onBack = { navController.popBackStack() })
+                                    }
+                                }
+                                composable("reader/{bookId}") { entry ->
+                                    val bookId = entry.arguments?.getString("bookId").orEmpty()
+                                    ReaderScreen(
+                                        bookId = bookId,
+                                        onBack = {
+                                            if (!navController.popBackStack()) {
+                                                navController.navigate("library") {
+                                                    popUpTo(navController.graph.id) { inclusive = true }
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                                // Открытие книги сразу на позиции цитаты из библиотеки.
+                                composable("reader/{bookId}/{chapter}/{paragraph}") { entry ->
+                                    val bookId = entry.arguments?.getString("bookId").orEmpty()
+                                    val chapter = entry.arguments?.getString("chapter")?.toIntOrNull() ?: 0
+                                    val paragraph = entry.arguments?.getString("paragraph")?.toIntOrNull() ?: 0
+                                    ReaderScreen(
+                                        bookId = bookId,
+                                        startPosition = BookPosition(chapter, paragraph),
+                                        onBack = {
+                                            if (!navController.popBackStack()) {
+                                                navController.navigate("library") {
+                                                    popUpTo(navController.graph.id) { inclusive = true }
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
-                    composable("reader/{bookId}") { entry ->
-                        val bookId = entry.arguments?.getString("bookId").orEmpty()
-                        ReaderScreen(
-                            bookId = bookId,
-                            onBack = {
-                                if (!navController.popBackStack()) {
-                                    navController.navigate("library") {
-                                        popUpTo(navController.graph.id) { inclusive = true }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    // Открытие книги сразу на позиции цитаты из библиотеки.
-                    composable("reader/{bookId}/{chapter}/{paragraph}") { entry ->
-                        val bookId = entry.arguments?.getString("bookId").orEmpty()
-                        val chapter = entry.arguments?.getString("chapter")?.toIntOrNull() ?: 0
-                        val paragraph = entry.arguments?.getString("paragraph")?.toIntOrNull() ?: 0
-                        ReaderScreen(
-                            bookId = bookId,
-                            startPosition = BookPosition(chapter, paragraph),
-                            onBack = {
-                                if (!navController.popBackStack()) {
-                                    navController.navigate("library") {
-                                        popUpTo(navController.graph.id) { inclusive = true }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
                 }
             }
         }

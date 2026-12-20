@@ -12,19 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Toc
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -101,8 +90,8 @@ internal fun ReaderTopBar(
         },
         navigationIcon = {
             IconButton(onClick = onLibrary) {
-                Icon(
-                    Icons.Filled.Home,
+                AppIcon(
+                    MurIcons.Home,
                     contentDescription = stringResource(R.string.library),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -110,8 +99,8 @@ internal fun ReaderTopBar(
         },
         actions = {
             IconButton(onClick = onSettings) {
-                Icon(
-                    Icons.Filled.Settings,
+                AppIcon(
+                    MurIcons.Settings,
                     contentDescription = stringResource(R.string.settings),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -201,15 +190,15 @@ internal fun ReaderBottomBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onSearch) {
-                    Icon(
-                        Icons.Filled.Search,
+                    AppIcon(
+                        MurIcons.Search,
                         contentDescription = stringResource(R.string.search),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = onToggleBookmark) {
-                    Icon(
-                        if (bookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                    AppIcon(
+                        if (bookmarked) MurIcons.Bookmark else MurIcons.BookmarkBorder,
                         contentDescription = stringResource(
                             if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
                         ),
@@ -217,29 +206,29 @@ internal fun ReaderBottomBar(
                     )
                 }
                 IconButton(onClick = onNotes) {
-                    Icon(
-                        Icons.Filled.EditNote,
+                    AppIcon(
+                        MurIcons.EditNote,
                         contentDescription = stringResource(R.string.notes),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = onChapters) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Toc,
+                    AppIcon(
+                        MurIcons.Toc,
                         contentDescription = stringResource(R.string.contents),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = onSync) {
-                    Icon(
-                        Icons.Filled.CloudSync,
+                    AppIcon(
+                        MurIcons.CloudSync,
                         contentDescription = stringResource(R.string.kosync),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = onTts) {
-                    Icon(
-                        Icons.Filled.RecordVoiceOver,
+                    AppIcon(
+                        MurIcons.RecordVoiceOver,
                         contentDescription = stringResource(
                             if (ttsActive) R.string.tts_stop else R.string.tts_start,
                         ),

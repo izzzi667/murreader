@@ -43,26 +43,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FormatQuote
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -75,7 +55,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -119,7 +98,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -334,16 +312,16 @@ fun LibraryScreen(
                                     if (!bookSearchOpen) bookQuery = ""
                                 },
                             ) {
-                                Icon(
-                                    if (bookSearchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                AppIcon(
+                                    if (bookSearchOpen) MurIcons.Close else MurIcons.Search,
                                     contentDescription = stringResource(R.string.search),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
                         IconButton(onClick = { showSettings = true }) {
-                            Icon(
-                                Icons.Filled.Settings,
+                            AppIcon(
+                                MurIcons.Settings,
                                 contentDescription = stringResource(R.string.settings),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -358,12 +336,12 @@ fun LibraryScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         placeholder = { Text(stringResource(R.string.library_search_hint)) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        leadingIcon = { AppIcon(MurIcons.Search, contentDescription = null) },
                         trailingIcon = {
                             if (bookQuery.isNotEmpty()) {
                                 IconButton(onClick = { bookQuery = "" }) {
-                                    Icon(
-                                        Icons.Filled.Close,
+                                    AppIcon(
+                                        MurIcons.Close,
                                         contentDescription = stringResource(R.string.search_clear),
                                     )
                                 }
@@ -398,8 +376,8 @@ fun LibraryScreen(
                                 }
                             },
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.MenuBook,
+                            AppIcon(
+                                MurIcons.MenuBook,
                                 contentDescription = null,
                             )
                         }
@@ -421,7 +399,7 @@ fun LibraryScreen(
                                 }
                             },
                         ) {
-                            Icon(Icons.Filled.FormatQuote, contentDescription = null)
+                            AppIcon(MurIcons.FormatQuote, contentDescription = null)
                         }
                     },
                     label = { Text(stringResource(R.string.quotes)) },
@@ -441,7 +419,7 @@ fun LibraryScreen(
                                 }
                             },
                         ) {
-                            Icon(Icons.Filled.Bookmark, contentDescription = null)
+                            AppIcon(MurIcons.Bookmark, contentDescription = null)
                         }
                     },
                     label = { Text(stringResource(R.string.bookmarks)) },
@@ -458,12 +436,12 @@ fun LibraryScreen(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_book))
+                        AppIcon(MurIcons.Add, contentDescription = stringResource(R.string.add_book))
                     }
                     DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.add_local)) },
-                            leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.FolderOpen, contentDescription = null) },
                             onClick = {
                                 addMenu = false
                                 launcher.launch(arrayOf("*/*"))
@@ -471,7 +449,7 @@ fun LibraryScreen(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.add_from_source)) },
-                            leadingIcon = { Icon(Icons.Filled.Cloud, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.Cloud, contentDescription = null) },
                             onClick = {
                                 addMenu = false
                                 onOpenOpds()
@@ -582,7 +560,7 @@ fun LibraryScreen(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 10.dp))
                 BookMenuItem(
-                    icon = if (isRead) Icons.Filled.Close else Icons.Filled.Check,
+                    icon = if (isRead) MurIcons.Close else MurIcons.Check,
                     text = stringResource(
                         if (isRead) R.string.mark_as_unread else R.string.mark_as_read,
                     ),
@@ -592,7 +570,7 @@ fun LibraryScreen(
                     },
                 )
                 BookMenuItem(
-                    icon = Icons.Filled.Share,
+                    icon = MurIcons.Share,
                     text = stringResource(R.string.share),
                     onClick = {
                         actionBook = null
@@ -600,7 +578,7 @@ fun LibraryScreen(
                     },
                 )
                 BookMenuItem(
-                    icon = Icons.Filled.Delete,
+                    icon = MurIcons.Delete,
                     text = stringResource(R.string.delete),
                     onClick = {
                         actionBook = null
@@ -622,7 +600,7 @@ fun LibraryScreen(
 
 @Composable
 private fun BookMenuItem(
-    icon: ImageVector,
+    icon: AppIconSpec,
     text: String,
     onClick: () -> Unit,
 ) {
@@ -633,7 +611,7 @@ private fun BookMenuItem(
             .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
+        AppIcon(
             icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -957,8 +935,8 @@ private fun BooksTopRow(
                 onClick = { sortMenu = true },
                 modifier = Modifier.size(36.dp),
             ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Sort,
+                AppIcon(
+                    MurIcons.Sort,
                     contentDescription = stringResource(R.string.sort),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -973,7 +951,7 @@ private fun BooksTopRow(
                         text = { Text(stringResource(option.labelRes())) },
                         leadingIcon = {
                             if (sort == option) {
-                                Icon(Icons.Filled.Check, contentDescription = null)
+                                AppIcon(MurIcons.Check, contentDescription = null)
                             }
                         },
                         onClick = {
@@ -998,11 +976,11 @@ private fun BooksTopRow(
                         .clickable { onViewModeChange(mode) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = when (mode) {
-                            LibraryViewMode.List -> Icons.AutoMirrored.Filled.ViewList
-                            LibraryViewMode.Grid -> Icons.Filled.GridView
-                            LibraryViewMode.Shelf -> Icons.Filled.ViewWeek
+                    AppIcon(
+                        icon = when (mode) {
+                            LibraryViewMode.List -> MurIcons.ViewList
+                            LibraryViewMode.Grid -> MurIcons.GridView
+                            LibraryViewMode.Shelf -> MurIcons.ViewWeek
                         },
                         contentDescription = stringResource(mode.labelRes()),
                         tint = if (selected) MaterialTheme.colorScheme.primary
@@ -1193,8 +1171,8 @@ private fun GridBookCard(
                 onClick = onMenu,
                 modifier = Modifier.size(28.dp),
             ) {
-                Icon(
-                    Icons.Filled.MoreVert,
+                AppIcon(
+                    MurIcons.MoreVert,
                     contentDescription = stringResource(R.string.more),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -1333,7 +1311,9 @@ private fun BookSpine(
             .size.width.toDp()
     }
     val neededHeight = textWidth + 76.dp
-    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(460.dp)
+    // Высота корешка ограничена, чтобы длинные названия не вытягивали полку:
+    // не влезший заголовок аккуратно обрезается многоточием.
+    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(300.dp)
     val base = SpinePalette[hash % SpinePalette.size]
     val textColor = Color(0xFFFFE7B5)
     val ribbonHeight = if (bookmarkCount > 0) 22.dp else 0.dp
@@ -1768,7 +1748,7 @@ private fun BookRow(
                 }
             }
             IconButton(onClick = onMenu) {
-                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+                AppIcon(MurIcons.MoreVert, contentDescription = stringResource(R.string.more))
             }
         }
     }
@@ -1886,7 +1866,7 @@ private fun QuotesTab(
                         .focusRequester(searchFocus),
                     placeholder = { Text(stringResource(R.string.quote_search_hint)) },
                     leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null)
+                        AppIcon(MurIcons.Search, contentDescription = null)
                     },
                     trailingIcon = {
                         IconButton(
@@ -1895,8 +1875,8 @@ private fun QuotesTab(
                                 searchOpen = false
                             },
                         ) {
-                            Icon(
-                                Icons.Filled.Close,
+                            AppIcon(
+                                MurIcons.Close,
                                 contentDescription = stringResource(R.string.search_clear),
                             )
                         }
@@ -1912,8 +1892,8 @@ private fun QuotesTab(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { searchOpen = true }) {
-                    Icon(
-                        Icons.Filled.Search,
+                    AppIcon(
+                        MurIcons.Search,
                         contentDescription = stringResource(R.string.search),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -1921,8 +1901,8 @@ private fun QuotesTab(
             }
             Box {
                 IconButton(onClick = { sortMenu = true }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Sort,
+                    AppIcon(
+                        MurIcons.Sort,
                         contentDescription = stringResource(R.string.sort),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -1932,7 +1912,7 @@ private fun QuotesTab(
                         DropdownMenuItem(
                             text = { Text(stringResource(option.labelRes)) },
                             leadingIcon = {
-                                if (sort == option) Icon(Icons.Filled.Check, contentDescription = null)
+                                if (sort == option) AppIcon(MurIcons.Check, contentDescription = null)
                             },
                             onClick = {
                                 sort = option
@@ -2137,8 +2117,8 @@ internal fun QuoteCard(
                 var menuOpen by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(
-                            Icons.Filled.MoreVert,
+                        AppIcon(
+                            MurIcons.MoreVert,
                             contentDescription = stringResource(R.string.more),
                         )
                     }
@@ -2149,7 +2129,7 @@ internal fun QuoteCard(
                         if (bookAvailable) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(openLabelRes)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                                leadingIcon = { AppIcon(MurIcons.MenuBook, contentDescription = null) },
                                 onClick = {
                                     menuOpen = false
                                     onOpen()
@@ -2159,7 +2139,7 @@ internal fun QuoteCard(
                         if (onEdit != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.edit)) },
-                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                leadingIcon = { AppIcon(MurIcons.Edit, contentDescription = null) },
                                 onClick = {
                                     menuOpen = false
                                     onEdit()
@@ -2168,7 +2148,7 @@ internal fun QuoteCard(
                         }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.copy)) },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.ContentCopy, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
                                 onCopy()
@@ -2176,7 +2156,7 @@ internal fun QuoteCard(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.share)) },
-                            leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.Share, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
                                 onShare()
@@ -2184,7 +2164,7 @@ internal fun QuoteCard(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.delete)) },
-                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.Delete, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
                                 onDelete()
@@ -2303,7 +2283,7 @@ private fun BookmarksTab(
                         .weight(1f)
                         .focusRequester(searchFocus),
                     placeholder = { Text(stringResource(R.string.bookmark_search_hint)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    leadingIcon = { AppIcon(MurIcons.Search, contentDescription = null) },
                     trailingIcon = {
                         IconButton(
                             onClick = {
@@ -2311,8 +2291,8 @@ private fun BookmarksTab(
                                 searchOpen = false
                             },
                         ) {
-                            Icon(
-                                Icons.Filled.Close,
+                            AppIcon(
+                                MurIcons.Close,
                                 contentDescription = stringResource(R.string.search_clear),
                             )
                         }
@@ -2328,8 +2308,8 @@ private fun BookmarksTab(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { searchOpen = true }) {
-                    Icon(
-                        Icons.Filled.Search,
+                    AppIcon(
+                        MurIcons.Search,
                         contentDescription = stringResource(R.string.search),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -2337,8 +2317,8 @@ private fun BookmarksTab(
             }
             Box {
                 IconButton(onClick = { sortMenu = true }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Sort,
+                    AppIcon(
+                        MurIcons.Sort,
                         contentDescription = stringResource(R.string.sort),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -2348,7 +2328,7 @@ private fun BookmarksTab(
                         DropdownMenuItem(
                             text = { Text(stringResource(option.labelRes)) },
                             leadingIcon = {
-                                if (sort == option) Icon(Icons.Filled.Check, contentDescription = null)
+                                if (sort == option) AppIcon(MurIcons.Check, contentDescription = null)
                             },
                             onClick = {
                                 sort = option
@@ -2456,8 +2436,8 @@ private fun BookmarkCard(
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.Filled.Bookmark,
+                AppIcon(
+                    MurIcons.Bookmark,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -2487,8 +2467,8 @@ private fun BookmarkCard(
             var menuOpen by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        Icons.Filled.MoreVert,
+                    AppIcon(
+                        MurIcons.MoreVert,
                         contentDescription = stringResource(R.string.more),
                     )
                 }
@@ -2499,7 +2479,7 @@ private fun BookmarkCard(
                     if (bookAvailable) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.quote_open_book)) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.MenuBook, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
                                 onOpen()
@@ -2508,7 +2488,7 @@ private fun BookmarkCard(
                     }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.copy)) },
-                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                        leadingIcon = { AppIcon(MurIcons.ContentCopy, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onCopy()
@@ -2516,7 +2496,7 @@ private fun BookmarkCard(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.delete)) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        leadingIcon = { AppIcon(MurIcons.Delete, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onDelete()
@@ -2568,8 +2548,8 @@ private fun GroupHeader(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.MenuBook,
+                AppIcon(
+                    MurIcons.MenuBook,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

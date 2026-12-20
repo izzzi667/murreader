@@ -45,14 +45,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -409,6 +406,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     LaunchedEffect(
         settings.ttsEngine,
         settings.ttsSpeed,
+        settings.ttsPitch,
         settings.ttsSileroVoice,
         settings.ttsSystemVoice,
         settings.ttsServerUrl,
@@ -1927,11 +1925,14 @@ private fun PagedReader(
 
     // После пересчёта страниц возвращаемся к тому же тексту, а не к тому же номеру страницы.
     // Сама разбивка идёт в фоне: на большой книге она занимает заметное время.
-    // Кнопки громкости листают страницы, пока не открыта ни одна шторка.
+    // Кнопки громкости листают страницы, если это включено в настройках, пока не
+    // открыта ни одна шторка. Во время озвучки они всегда управляют громкостью:
+    // текст сам идёт за синтезируемым местом.
     val sheetOpen = showSettings || showChapters || showNotes || showSearch ||
         showFonts || shownNote != null || pendingBookmark != null
-    DisposableEffect(sheetOpen) {
-        if (!sheetOpen) {
+    val volumePaging = settings.volumeKeysTurnPages && !ttsState.active
+    DisposableEffect(sheetOpen, volumePaging) {
+        if (!sheetOpen && volumePaging) {
             ReaderVolumeKeys.handler = { event ->
                 when {
                     event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
@@ -2453,8 +2454,8 @@ private fun PagedReader(
                         }
                         // Ленточка на полях: на этой странице есть закладка.
                         if (page in bookmarkPages) {
-                            Icon(
-                                Icons.Filled.Bookmark,
+                            AppIcon(
+                                MurIcons.Bookmark,
                                 contentDescription = stringResource(R.string.bookmarks),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier

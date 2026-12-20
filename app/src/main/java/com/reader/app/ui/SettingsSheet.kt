@@ -27,16 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
@@ -71,6 +65,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.reader.app.R
 import com.reader.app.data.AccentColor
+import com.reader.app.data.AppIconTheme
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -102,6 +97,7 @@ interface SettingsActions {
     fun setLineHeight(value: Float) { settingsScope.launch { settingsStore.updateLineHeight(value) } }
     fun setTheme(theme: ReaderTheme) { settingsScope.launch { settingsStore.updateTheme(theme) } }
     fun setAccent(accent: AccentColor) { settingsScope.launch { settingsStore.updateAccent(accent) } }
+    fun setIconTheme(theme: AppIconTheme) { settingsScope.launch { settingsStore.updateIconTheme(theme) } }
     fun setMode(mode: ReadingMode) { settingsScope.launch { settingsStore.updateMode(mode) } }
     fun setPageTurn(turn: PageTurn) { settingsScope.launch { settingsStore.updatePageTurn(turn) } }
     fun setTexture(texture: PaperTexture) { settingsScope.launch { settingsStore.updateTexture(texture) } }
@@ -129,6 +125,9 @@ interface SettingsActions {
     fun setKeepScreenOn(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateKeepScreenOn(enabled) }
     }
+    fun setVolumeKeysTurnPages(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateVolumeKeysTurnPages(enabled) }
+    }
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
     }
@@ -137,6 +136,7 @@ interface SettingsActions {
     }
     fun setTtsEngine(engine: TtsEngine) { settingsScope.launch { settingsStore.updateTtsEngine(engine) } }
     fun setTtsSpeed(speed: Float) { settingsScope.launch { settingsStore.updateTtsSpeed(speed) } }
+    fun setTtsPitch(pitch: Float) { settingsScope.launch { settingsStore.updateTtsPitch(pitch) } }
     fun setTtsSileroVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSileroVoice(voice) } }
     fun setTtsSystemVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSystemVoice(voice) } }
     fun setTtsServerUrl(url: String) { settingsScope.launch { settingsStore.updateTtsServerUrl(url) } }
@@ -193,7 +193,7 @@ fun SettingsSheet(
                             title = { Text(stringResource(R.string.settings)) },
                             navigationIcon = {
                                 IconButton(onClick = onDismiss) {
-                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                                    AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.close))
                                 }
                             },
                         )
@@ -446,6 +446,19 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
         Switch(checked = settings.hyphenation, onCheckedChange = actions::setHyphenation)
     }
 
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.volume_keys_turn_pages), Modifier.weight(1f))
+        Switch(
+            checked = settings.volumeKeysTurnPages,
+            onCheckedChange = actions::setVolumeKeysTurnPages,
+        )
+    }
+    Text(
+        stringResource(R.string.volume_keys_turn_pages_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
     HorizontalDivider()
     Text("Поля страницы", style = MaterialTheme.typography.titleMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -517,8 +530,8 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {
-                    Icon(
-                        Icons.Filled.Check,
+                    AppIcon(
+                        MurIcons.Check,
                         contentDescription = accent.label(),
                         tint = Color.White,
                         modifier = Modifier.size(18.dp),
@@ -529,6 +542,32 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
     }
     Text(
         "«По теме» оставляет цвет, задуманный для каждой темы.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Text(stringResource(R.string.icon_theme), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppIconTheme.entries.forEach { iconTheme ->
+            FilterChip(
+                selected = settings.iconTheme == iconTheme,
+                onClick = { actions.setIconTheme(iconTheme) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (iconTheme == AppIconTheme.Cat) {
+                                R.string.icon_theme_cat
+                            } else {
+                                R.string.icon_theme_standard
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.icon_theme_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -663,6 +702,25 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
             style = MaterialTheme.typography.labelLarge,
         )
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.tts_pitch), Modifier.weight(1f))
+        Slider(
+            value = settings.ttsPitch,
+            onValueChange = actions::setTtsPitch,
+            valueRange = 0.5f..2f,
+            modifier = Modifier.weight(1.4f),
+        )
+        Text(
+            stringResource(R.string.tts_pitch_value, settings.ttsPitch),
+            Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+    Text(
+        stringResource(R.string.tts_pitch_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     if (settings.ttsEngine == TtsEngine.Silero) {
         HorizontalDivider()
@@ -775,8 +833,8 @@ private fun NotesTab(
                     .padding(start = 8.dp),
             )
             IconButton(onClick = { onEditColor(color) }) {
-                Icon(
-                    Icons.Filled.Edit,
+                AppIcon(
+                    MurIcons.Edit,
                     contentDescription = stringResource(R.string.quote_color_name),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -892,8 +950,8 @@ private fun AboutTab() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Icon(
-                        Icons.Filled.Description,
+                    AppIcon(
+                        MurIcons.Description,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

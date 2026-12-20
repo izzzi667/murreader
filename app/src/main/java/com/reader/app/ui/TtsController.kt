@@ -277,7 +277,9 @@ class TtsController(private val context: Context) {
             old.ttsSileroVoice != newSettings.ttsSileroVoice ||
             old.ttsSpeed != newSettings.ttsSpeed
         val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
-            old.ttsSpeed != newSettings.ttsSpeed
+            old.ttsSpeed != newSettings.ttsSpeed ||
+            old.ttsPitch != newSettings.ttsPitch
+        val pitchChanged = old.ttsPitch != newSettings.ttsPitch
         val seg = current ?: run {
             _state.update {
                 it.copy(
@@ -312,6 +314,12 @@ class TtsController(private val context: Context) {
                     }
                     fetchSileroVoices(sileroConfig().server)
                     playSileroCurrent()
+                } else if (pitchChanged) {
+                    // Тон — параметр воспроизведения: уже готовый MP3 не синтезируем заново.
+                    val player = mediaPlayer
+                    if (desiredPlaying && mediaPrepared && player != null) {
+                        runCatching { applyMediaSpeed(player) }
+                    }
                 }
             }
             TtsEngine.System -> {
@@ -466,7 +474,8 @@ class TtsController(private val context: Context) {
 
     private fun applyMediaSpeed(player: MediaPlayer) {
         val speed = sileroConfig().speed
-        player.playbackParams = player.playbackParams.setSpeed(speed)
+        val pitch = settings.ttsPitch.coerceIn(0.5f, 2f)
+        player.playbackParams = player.playbackParams.setSpeed(speed).setPitch(pitch)
     }
 
     private fun onSileroSegmentFinished() {
@@ -738,6 +747,7 @@ class TtsController(private val context: Context) {
     private fun applySystemVoiceAndRate() {
         val tts = systemTts ?: return
         runCatching { tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f)) }
+        runCatching { tts.setPitch(settings.ttsPitch.coerceIn(0.5f, 2f)) }
         val wanted = settings.ttsSystemVoice
         if (wanted.isNotBlank()) {
             val voice = systemVoiceObjects[wanted]

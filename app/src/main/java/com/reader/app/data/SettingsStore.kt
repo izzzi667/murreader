@@ -25,6 +25,9 @@ enum class ProgressDisplay { Percent, Pages }
 /** Движок синтеза речи: системный Android TTS или сервер Silero API. */
 enum class TtsEngine { System, Silero }
 
+/** Тема значков интерфейса: мультяшные коты или обычные иконки Material. */
+enum class AppIconTheme { Standard, Cat }
+
 /** Акцентный цвет интерфейса поверх выбранной темы. */
 enum class AccentColor { Default, Amber, Rose, Sage, Sky, Lilac }
 
@@ -37,6 +40,8 @@ data class ReaderSettings(
     val theme: ReaderTheme = ReaderTheme.System,
     /** Акцентный цвет элементов поверх темы. */
     val accent: AccentColor = AccentColor.Default,
+    /** Тема значков интерфейса. */
+    val iconTheme: AppIconTheme = AppIconTheme.Cat,
     val mode: ReadingMode = ReadingMode.Scroll,
     val pageTurn: PageTurn = PageTurn.Slide,
     val texture: PaperTexture = PaperTexture.None,
@@ -68,6 +73,8 @@ data class ReaderSettings(
     val screenBrightness: Float = -1f,
     /** Не гасить экран, пока открыта читалка. */
     val keepScreenOn: Boolean = false,
+    /** Кнопки громкости листают страницы в постраничном режиме. */
+    val volumeKeysTurnPages: Boolean = true,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
@@ -76,6 +83,8 @@ data class ReaderSettings(
     val ttsEngine: TtsEngine = TtsEngine.System,
     /** Скорость речи: 1.0 — обычная. */
     val ttsSpeed: Float = 1f,
+    /** Тон голоса: 1.0 — обычный, меньше — ниже, больше — выше. */
+    val ttsPitch: Float = 1f,
     /** Голос Silero API. */
     val ttsSileroVoice: String = "baya",
     /** Имя выбранного системного голоса; пусто — голос по умолчанию. */
@@ -97,6 +106,7 @@ class SettingsStore(private val context: Context) {
             lineHeight = p[KEY_LINE_HEIGHT] ?: 1.5f,
             theme = p[KEY_THEME].toEnum(ReaderTheme.System),
             accent = p[KEY_ACCENT].toEnum(AccentColor.Default),
+            iconTheme = p[KEY_ICON_THEME].toEnum(AppIconTheme.Cat),
             mode = p[KEY_MODE].toEnum(ReadingMode.Scroll),
             pageTurn = p[KEY_PAGE_TURN].toEnum(PageTurn.Slide),
             texture = p[KEY_TEXTURE].toEnum(PaperTexture.None),
@@ -120,12 +130,14 @@ class SettingsStore(private val context: Context) {
             progressDisplay = p[KEY_PROGRESS_DISPLAY].toEnum(ProgressDisplay.Percent),
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
+            volumeKeysTurnPages = p[KEY_VOLUME_KEYS_TURN_PAGES] ?: true,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
             }.toMap(),
             ttsEngine = p[KEY_TTS_ENGINE].toEnum(TtsEngine.System),
             ttsSpeed = (p[KEY_TTS_SPEED] ?: 1f).coerceIn(0.5f, 2f),
+            ttsPitch = (p[KEY_TTS_PITCH] ?: 1f).coerceIn(0.5f, 2f),
             ttsSileroVoice = p[KEY_TTS_SILERO_VOICE]?.takeIf { it.isNotBlank() } ?: "baya",
             ttsSystemVoice = p[KEY_TTS_SYSTEM_VOICE].orEmpty(),
             ttsServerUrl = p[KEY_TTS_SERVER_URL]?.takeIf { it.isNotBlank() } ?: "http://192.168.10.36:8010",
@@ -146,6 +158,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateAccent(accent: AccentColor) {
         context.readerDataStore.edit { it[KEY_ACCENT] = accent.name }
+    }
+
+    suspend fun updateIconTheme(theme: AppIconTheme) {
+        context.readerDataStore.edit { it[KEY_ICON_THEME] = theme.name }
     }
 
     suspend fun updateMode(mode: ReadingMode) {
@@ -243,12 +259,20 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_KEEP_SCREEN_ON] = enabled }
     }
 
+    suspend fun updateVolumeKeysTurnPages(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_VOLUME_KEYS_TURN_PAGES] = enabled }
+    }
+
     suspend fun updateTtsEngine(engine: TtsEngine) {
         context.readerDataStore.edit { it[KEY_TTS_ENGINE] = engine.name }
     }
 
     suspend fun updateTtsSpeed(speed: Float) {
         context.readerDataStore.edit { it[KEY_TTS_SPEED] = speed.coerceIn(0.5f, 2f) }
+    }
+
+    suspend fun updateTtsPitch(pitch: Float) {
+        context.readerDataStore.edit { it[KEY_TTS_PITCH] = pitch.coerceIn(0.5f, 2f) }
     }
 
     suspend fun updateTtsSileroVoice(voice: String) {
@@ -398,6 +422,7 @@ class SettingsStore(private val context: Context) {
         val KEY_LINE_HEIGHT = floatPreferencesKey("line_height")
         val KEY_THEME = stringPreferencesKey("theme")
         val KEY_ACCENT = stringPreferencesKey("accent")
+        val KEY_ICON_THEME = stringPreferencesKey("app_icon_theme")
         val KEY_MODE = stringPreferencesKey("reading_mode")
         val KEY_PAGE_TURN = stringPreferencesKey("page_turn")
         val KEY_TEXTURE = stringPreferencesKey("texture")
@@ -421,9 +446,11 @@ class SettingsStore(private val context: Context) {
         val KEY_PROGRESS_DISPLAY = stringPreferencesKey("progress_display")
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val KEY_VOLUME_KEYS_TURN_PAGES = booleanPreferencesKey("volume_keys_turn_pages")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
+        val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         val KEY_TTS_SILERO_VOICE = stringPreferencesKey("tts_silero_voice")
         val KEY_TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
         val KEY_TTS_SERVER_URL = stringPreferencesKey("tts_server_url")

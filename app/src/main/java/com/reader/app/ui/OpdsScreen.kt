@@ -28,22 +28,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -136,8 +125,8 @@ fun OpdsScreen(
                     IconButton(
                         onClick = { if (state.catalog != null) viewModel.back() else onBack() },
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                        AppIcon(
+                            MurIcons.ArrowBack,
                             contentDescription = stringResource(
                                 if (state.catalog != null) R.string.opds_back else R.string.close,
                             ),
@@ -148,18 +137,18 @@ fun OpdsScreen(
                     if (state.catalog != null) {
                         if (state.feed?.searchUrl != null) {
                             IconButton(onClick = { searchOpen = !searchOpen }) {
-                                Icon(
-                                    if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                                AppIcon(
+                                    if (searchOpen) MurIcons.Close else MurIcons.Search,
                                     contentDescription = stringResource(R.string.search),
                                 )
                             }
                         }
                         IconButton(onClick = viewModel::refresh, enabled = !state.loading) {
-                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.opds_refresh))
+                            AppIcon(MurIcons.Refresh, contentDescription = stringResource(R.string.opds_refresh))
                         }
                     } else {
                         IconButton(onClick = { showAddCatalog = true }) {
-                            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.opds_add_catalog))
+                            AppIcon(MurIcons.Add, contentDescription = stringResource(R.string.opds_add_catalog))
                         }
                     }
                 },
@@ -189,7 +178,7 @@ fun OpdsScreen(
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .focusRequester(searchFocus),
                             placeholder = { Text(stringResource(R.string.opds_search_hint)) },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            leadingIcon = { AppIcon(MurIcons.Search, contentDescription = null) },
                             trailingIcon = {
                                 IconButton(
                                     onClick = {
@@ -197,7 +186,7 @@ fun OpdsScreen(
                                         searchOpen = false
                                     },
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_clear))
+                                    AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.search_clear))
                                 }
                             },
                             singleLine = true,
@@ -252,7 +241,7 @@ private fun CatalogPicker(catalogs: List<OpdsCatalog>, onOpen: (OpdsCatalog) -> 
             )
             Spacer(Modifier.height(16.dp))
             Button(onClick = onAdd) {
-                Icon(Icons.Filled.Add, contentDescription = null)
+                AppIcon(MurIcons.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.opds_add_catalog))
             }
@@ -273,9 +262,9 @@ private fun CatalogPicker(catalogs: List<OpdsCatalog>, onOpen: (OpdsCatalog) -> 
                     )
                 },
                 leadingContent = {
-                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    AppIcon(MurIcons.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 },
-                trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+                trailingContent = { AppIcon(MurIcons.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { onOpen(catalog) },
             )
             HorizontalDivider()
@@ -363,9 +352,9 @@ private fun EntryRow(entry: OpdsEntry, state: OpdsUiState, viewModel: OpdsViewMo
                 }
             },
             leadingContent = {
-                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                AppIcon(MurIcons.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             },
-            trailingContent = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
+            trailingContent = { AppIcon(MurIcons.ChevronRight, contentDescription = null) },
             modifier = Modifier.clickable { viewModel.openEntry(entry) },
         )
 
@@ -448,7 +437,7 @@ private fun DownloadButton(
     ) {
         when {
             downloading -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            downloaded -> Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            downloaded -> AppIcon(MurIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
             else -> Text(acquisition.formatLabel(), style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -487,8 +476,8 @@ private fun OpdsCover(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Icon(
-                Icons.AutoMirrored.Filled.MenuBook,
+            AppIcon(
+                MurIcons.MenuBook,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )

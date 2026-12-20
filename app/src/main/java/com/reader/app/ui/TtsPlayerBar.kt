@@ -11,17 +11,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -91,8 +83,8 @@ internal fun TtsPlayerBar(
                 .padding(horizontal = 10.dp + cornerExtra, vertical = 4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.RecordVoiceOver,
+                AppIcon(
+                    MurIcons.RecordVoiceOver,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
@@ -144,8 +136,8 @@ internal fun TtsPlayerBar(
                     }
                 }
                 IconButton(onClick = onStop) {
-                    Icon(
-                        Icons.Filled.Stop,
+                    AppIcon(
+                        MurIcons.Stop,
                         contentDescription = stringResource(R.string.tts_stop_short),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -157,8 +149,8 @@ internal fun TtsPlayerBar(
                 horizontalArrangement = Arrangement.Start,
             ) {
                 IconButton(onClick = onPrevious) {
-                    Icon(
-                        Icons.Filled.SkipPrevious,
+                    AppIcon(
+                        MurIcons.SkipPrevious,
                         contentDescription = stringResource(R.string.tts_previous),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -170,8 +162,8 @@ internal fun TtsPlayerBar(
                             strokeWidth = 2.dp,
                         )
                     } else {
-                        Icon(
-                            if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        AppIcon(
+                            if (state.playing) MurIcons.Pause else MurIcons.PlayArrow,
                             contentDescription = stringResource(
                                 if (state.playing) R.string.tts_pause else R.string.tts_play,
                             ),
@@ -180,8 +172,8 @@ internal fun TtsPlayerBar(
                     }
                 }
                 IconButton(onClick = onNext) {
-                    Icon(
-                        Icons.Filled.SkipNext,
+                    AppIcon(
+                        MurIcons.SkipNext,
                         contentDescription = stringResource(R.string.tts_next),
                         tint = MaterialTheme.colorScheme.primary,
                     )
