@@ -253,6 +253,9 @@
     <string name="tts_pitch">Тон голоса</string>
     <string name="tts_pitch_value">%1$.2f×</string>
     <string name="tts_pitch_hint">Меняет высоту голоса, не меняя скорость и синтез: работает для системного TTS и Silero.</string>
+    <string name="tts_dictionary">Словарь произношения</string>
+    <string name="tts_dictionary_placeholder">Витте=Виттэ</string>
+    <string name="tts_dictionary_hint">По одному правилу в строке: «слово=как произносить», регистр не важен. Например: Витте=Виттэ. Ударение для Silero — знаком + перед гласной: замок=з+амок или Витте=В+иттэ; можно ставить знак ударения над буквой. Пустая правая часть удаляет слово из озвучки.</string>
     <string name="tts_server">Адрес сервера Silero</string>
     <string name="tts_server_check">Проверить сервер</string>
     <string name="tts_server_ok">Сервер доступен, голосов: %1$d</string>
@@ -283,4 +286,51 @@
     <!-- Кнопки громкости -->
     <string name="volume_keys_turn_pages">Кнопки громкости листают страницы</string>
     <string name="volume_keys_turn_pages_hint">В постраничном режиме. Во время озвучки кнопки громкости всегда управляют звуком, а страницы идут вслед за синтезированным местом.</string>
+    <!-- Перевод выделенного фрагмента -->
+    <string name="translate">Перевести</string>
+    <string name="translate_title">Перевод</string>
+    <string name="translate_to">Переводить на</string>
+    <string name="translate_loading">Переводим…</string>
+    <string name="translate_retry">Повторить</string>
+    <string name="translate_copied">Скопировано</string>
+    <string name="translate_detected">Исходный язык: %1$s</string>
+    <string name="translate_settings">Перевод</string>
+    <string name="translate_settings_hint">Перевод выделенного фрагмента книги. В читалке выделите текст и нажмите «Перевести».</string>
+    <string name="translate_engine_label">Сервис перевода</string>
+    <string name="translate_engine_google">Google</string>
+    <string name="translate_engine_deepl">DeepL</string>
+    <string name="translate_engine_yandex">Яндекс</string>
+    <string name="translate_engine_libre">LibreTranslate</string>
+    <string name="translate_engine_google_hint">Google Translate, без ключа API. Язык оригинала определяется автоматически.</string>
+    <string name="translate_engine_deepl_hint">Нужен ключ DeepL API. Бесплатный тариф (ключ заканчивается на :fx) — до 500 000 знаков в месяц.</string>
+    <string name="translate_engine_yandex_hint">Yandex Translate API v2: нужны API-ключ и folder id каталога Yandex Cloud.</string>
+    <string name="translate_engine_libre_hint">Адрес своего сервера LibreTranslate (http:// или https://) и ключ API, если сервер его требует.</string>
+    <string name="translate_deepl_key">Ключ DeepL API</string>
+    <string name="translate_yandex_key">API-ключ Yandex</string>
+    <string name="translate_yandex_folder">Folder ID каталога</string>
+    <string name="translate_libre_url">Адрес сервера LibreTranslate</string>
+    <string name="translate_libre_key">Ключ API LibreTranslate</string>
+    <string name="translate_show_key">Показать ключ</string>
+    <string name="translate_hide_key">Скрыть ключ</string>
+    <string name="translate_error_config">Проверьте настройки перевода в разделе «Сервисы»</string>
+    <string name="translate_error_network">Не удалось связаться с сервисом перевода</string>
+    <string name="translate_error_auth">Сервис перевода отклонил ключ API</string>
+    <string name="translate_error_rate">Превышен лимит запросов к сервису перевода</string>
+    <string name="translate_error_bad">Сервис перевода вернул непонятный ответ</string>
+    <string name="translate_error_server">Сервис перевода ответил ошибкой (HTTP %1$d)</string>
+    <string name="translate_error_server_detail">Сервис перевода ответил ошибкой (HTTP %1$d): %2$s</string>
+    <string name="translate_error_unknown">Не удалось перевести текст</string>
+    <string name="language_russian">Русский</string>
+    <string name="language_english">Английский</string>
+    <string name="language_german">Немецкий</string>
+    <string name="language_french">Французский</string>
+    <string name="language_spanish">Испанский</string>
+    <string name="language_italian">Итальянский</string>
+    <string name="language_portuguese">Португальский</string>
+    <string name="language_polish">Польский</string>
+    <string name="language_ukrainian">Украинский</string>
+    <string name="language_turkish">Турецкий</string>
+    <string name="language_chinese">Китайский</string>
+    <string name="language_japanese">Японский</string>
+    <string name="language_korean">Корейский</string>
 </resources>

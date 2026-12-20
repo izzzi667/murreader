@@ -115,6 +115,33 @@ class SileroTtsClient {
 /** Фрагмент абзаца для синтеза: смещение [start] и текст без краевых пробелов. */
 data class SpeechChunk(val start: Int, val text: String)
 
+/** Сокращения, после точки которых предложение не заканчивается. */
+private val SPEECH_ABBREVIATIONS = setOf(
+    "т", "е", "к", "д", "п", "н", "г", "гг", "в", "вв", "с", "стр", "кн", "гл",
+    "ч", "т", "им", "проф", "акад", "доц", "ул", "д", "кв", "руб", "коп",
+    "тыс", "млн", "млрд", "трлн", "рис", "табл", "разд", "напр", "см", "ср",
+    "ок", "др", "пр",
+)
+
+/**
+ * Точка после сокращения («т. е.», «г. Москва»), инициала («Л. Н.») или
+ * перед строчной буквой не режет фразу на отдельные фрагменты озвучки.
+ */
+private fun isSentenceDot(text: String, rangeStart: Int, dotIndex: Int, runEnd: Int): Boolean {
+    var tokenStart = dotIndex
+    while (tokenStart > rangeStart && text[tokenStart - 1].isLetter()) tokenStart--
+    val token = text.substring(tokenStart, dotIndex).lowercase()
+    if (token.length == 1 && text.substring(tokenStart, dotIndex).firstOrNull()?.isLetter() == true) {
+        return false
+    }
+    if (token in SPEECH_ABBREVIATIONS) return false
+    var next = runEnd
+    while (next < text.length && text[next].isWhitespace()) next++
+    val nextChar = text.getOrNull(next)
+    if (nextChar != null && nextChar.isLetter() && nextChar.isLowerCase()) return false
+    return true
+}
+
 /**
  * Режет абзац на небольшие фрагменты для озвучки на лету: по предложениям,
  * а слишком длинные предложения — по пробелам/знакам препинания.
@@ -129,11 +156,16 @@ fun splitSpeechChunks(text: String, maxChars: Int = 300): List<SpeechChunk> {
         val c = text[i]
         if (c == '\n' || c == '\r') {
             if (i > start) sentences += start until i
-            start = i + 1
-        } else if (c in ".!?…;:") {
+            start = if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i + 2 else i + 1
+        } else if (c in ".!?…") {
             var end = i + 1
-            while (end < text.length && text[end] in ".!?…;:\"»”’)]") end++
-            if (end >= text.length || text[end].isWhitespace()) {
+            while (end < text.length && text[end] in ".!?…\"»”’)]") end++
+            val boundary = end >= text.length || text[end].isWhitespace()
+            if (boundary && c == '.' && !isSentenceDot(text, start, i, end)) {
+                i = end
+                continue
+            }
+            if (boundary) {
                 sentences += start until end
                 start = end
                 i = end

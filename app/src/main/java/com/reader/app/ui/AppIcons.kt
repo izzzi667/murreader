@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -100,6 +101,7 @@ object MurIcons {
     val ViewList = AppIconSpec(Icons.AutoMirrored.Filled.ViewList, R.drawable.ic_cat_view_list)
     val Toc = AppIconSpec(Icons.AutoMirrored.Filled.Toc, R.drawable.ic_cat_toc)
     val ArrowBack = AppIconSpec(Icons.AutoMirrored.Filled.ArrowBack, R.drawable.ic_cat_arrow_back)
+    val Translate = AppIconSpec(Icons.Filled.Translate, R.drawable.ic_cat_translate)
 }
 
 @Composable

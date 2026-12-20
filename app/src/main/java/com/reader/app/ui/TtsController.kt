@@ -12,9 +12,13 @@ import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.SileroTtsException
+import com.reader.app.data.SPEECH_TEXT_VERSION
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNavigator
 import com.reader.app.data.TtsSegment
+import com.reader.app.data.applySpeechDictionary
+import com.reader.app.data.prepareSpeechText
+import com.reader.app.data.stripSpeechStressMarks
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -80,12 +84,18 @@ class TtsController(private val context: Context) {
     private val prefetches = mutableMapOf<String, Deferred<File?>>()
     private var voicesJob: Job? = null
 
-    private data class SileroConfig(val server: String, val voice: String, val speed: Float)
+    private data class SileroConfig(
+        val server: String,
+        val voice: String,
+        val speed: Float,
+        val pronunciation: String = "",
+    )
 
     private fun sileroConfig(source: ReaderSettings = settings) = SileroConfig(
         server = source.ttsServerUrl.trim().trimEnd('/'),
         voice = source.ttsSileroVoice.ifBlank { "baya" },
         speed = source.ttsSpeed.coerceIn(0.5f, 2f),
+        pronunciation = source.ttsPronunciation,
     )
 
     // ---------- Системный TTS ----------
@@ -275,10 +285,12 @@ class TtsController(private val context: Context) {
         val engineChanged = old.ttsEngine != newSettings.ttsEngine
         val sileroChanged = old.ttsServerUrl != newSettings.ttsServerUrl ||
             old.ttsSileroVoice != newSettings.ttsSileroVoice ||
-            old.ttsSpeed != newSettings.ttsSpeed
+            old.ttsSpeed != newSettings.ttsSpeed ||
+            old.ttsPronunciation != newSettings.ttsPronunciation
         val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
             old.ttsSpeed != newSettings.ttsSpeed ||
-            old.ttsPitch != newSettings.ttsPitch
+            old.ttsPitch != newSettings.ttsPitch ||
+            old.ttsPronunciation != newSettings.ttsPronunciation
         val pitchChanged = old.ttsPitch != newSettings.ttsPitch
         val seg = current ?: run {
             _state.update {
@@ -562,7 +574,7 @@ class TtsController(private val context: Context) {
     ): File = withContext(Dispatchers.IO) {
         val bytes = client.synthesize(
             baseUrl = config.server,
-            text = segment.text,
+            text = prepareSpeechText(segment.text, config.pronunciation),
             voice = config.voice,
             speed = config.speed,
         )
@@ -579,9 +591,11 @@ class TtsController(private val context: Context) {
     }
 
     private fun cacheKey(segment: TtsSegment, config: SileroConfig): String {
+        val speech = prepareSpeechText(segment.text, config.pronunciation)
         val raw = listOf(
+            "speech-v$SPEECH_TEXT_VERSION",
             config.server, config.voice, config.speed,
-            segment.chapterIndex, segment.paragraphIndex, segment.startOffset, segment.text,
+            segment.chapterIndex, segment.paragraphIndex, segment.startOffset, speech,
         ).joinToString("|")
         return MessageDigest.getInstance("MD5")
             .digest(raw.toByteArray(Charsets.UTF_8))
@@ -769,7 +783,16 @@ class TtsController(private val context: Context) {
         currentUtteranceId = id
         systemUtteranceStart = fromOffset
         systemResumeOffset = fromOffset
-        val spoken = seg.text.substring(fromOffset)
+        val rawSpoken = seg.text.substring(fromOffset)
+        val spoken = if (settings.ttsPronunciation.isBlank()) {
+            rawSpoken
+        } else {
+            stripSpeechStressMarks(applySpeechDictionary(rawSpoken, settings.ttsPronunciation))
+        }
+        if (spoken.isBlank()) {
+            onSystemSegmentFinished()
+            return
+        }
         val result = runCatching {
             tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         }.getOrDefault(TextToSpeech.ERROR)

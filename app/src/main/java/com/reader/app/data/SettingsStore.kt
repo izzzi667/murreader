@@ -85,12 +85,28 @@ data class ReaderSettings(
     val ttsSpeed: Float = 1f,
     /** Тон голоса: 1.0 — обычный, меньше — ниже, больше — выше. */
     val ttsPitch: Float = 1f,
+    /** Пользовательский словарь TTS: строки «слово=как произносить». */
+    val ttsPronunciation: String = "",
     /** Голос Silero API. */
     val ttsSileroVoice: String = "baya",
     /** Имя выбранного системного голоса; пусто — голос по умолчанию. */
     val ttsSystemVoice: String = "",
     /** Адрес сервера Silero API. */
     val ttsServerUrl: String = "http://192.168.10.36:8010",
+    /** Сервис перевода выделенного фрагмента. */
+    val translationEngine: TranslationEngine = TranslationEngine.Google,
+    /** Язык, на который переводится выделенный текст. */
+    val translationTarget: TranslationLanguage = TranslationLanguage.Russian,
+    /** Ключ DeepL API (бесплатный тариф заканчивается на «:fx»). */
+    val deeplApiKey: String = "",
+    /** API-ключ Yandex Translate. */
+    val yandexApiKey: String = "",
+    /** Идентификатор каталога Yandex Cloud для Translate. */
+    val yandexFolderId: String = "",
+    /** Адрес своего сервера LibreTranslate. */
+    val libreTranslateUrl: String = "",
+    /** Ключ API LibreTranslate, если сервер его требует. */
+    val libreTranslateApiKey: String = "",
 )
 
 data class ReadingProgress(
@@ -138,9 +154,17 @@ class SettingsStore(private val context: Context) {
             ttsEngine = p[KEY_TTS_ENGINE].toEnum(TtsEngine.System),
             ttsSpeed = (p[KEY_TTS_SPEED] ?: 1f).coerceIn(0.5f, 2f),
             ttsPitch = (p[KEY_TTS_PITCH] ?: 1f).coerceIn(0.5f, 2f),
+            ttsPronunciation = p[KEY_TTS_PRONUNCIATION].orEmpty(),
             ttsSileroVoice = p[KEY_TTS_SILERO_VOICE]?.takeIf { it.isNotBlank() } ?: "baya",
             ttsSystemVoice = p[KEY_TTS_SYSTEM_VOICE].orEmpty(),
             ttsServerUrl = p[KEY_TTS_SERVER_URL]?.takeIf { it.isNotBlank() } ?: "http://192.168.10.36:8010",
+            translationEngine = p[KEY_TRANSLATION_ENGINE].toEnum(TranslationEngine.Google),
+            translationTarget = p[KEY_TRANSLATION_TARGET].toEnum(TranslationLanguage.Russian),
+            deeplApiKey = p[KEY_DEEPL_API_KEY].orEmpty(),
+            yandexApiKey = p[KEY_YANDEX_API_KEY].orEmpty(),
+            yandexFolderId = p[KEY_YANDEX_FOLDER_ID].orEmpty(),
+            libreTranslateUrl = p[KEY_LIBRE_TRANSLATE_URL].orEmpty(),
+            libreTranslateApiKey = p[KEY_LIBRE_TRANSLATE_API_KEY].orEmpty(),
         )
     }
 
@@ -275,6 +299,10 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_TTS_PITCH] = pitch.coerceIn(0.5f, 2f) }
     }
 
+    suspend fun updateTtsPronunciation(rules: String) {
+        context.readerDataStore.edit { it[KEY_TTS_PRONUNCIATION] = rules }
+    }
+
     suspend fun updateTtsSileroVoice(voice: String) {
         context.readerDataStore.edit { prefs ->
             val value = voice.trim()
@@ -293,6 +321,34 @@ class SettingsStore(private val context: Context) {
             val value = url.trim()
             if (value.isEmpty()) prefs.remove(KEY_TTS_SERVER_URL) else prefs[KEY_TTS_SERVER_URL] = value
         }
+    }
+
+    suspend fun updateTranslationEngine(engine: TranslationEngine) {
+        context.readerDataStore.edit { it[KEY_TRANSLATION_ENGINE] = engine.name }
+    }
+
+    suspend fun updateTranslationTarget(target: TranslationLanguage) {
+        context.readerDataStore.edit { it[KEY_TRANSLATION_TARGET] = target.name }
+    }
+
+    suspend fun updateDeeplApiKey(key: String) {
+        context.readerDataStore.edit { it[KEY_DEEPL_API_KEY] = key.trim() }
+    }
+
+    suspend fun updateYandexApiKey(key: String) {
+        context.readerDataStore.edit { it[KEY_YANDEX_API_KEY] = key.trim() }
+    }
+
+    suspend fun updateYandexFolderId(folderId: String) {
+        context.readerDataStore.edit { it[KEY_YANDEX_FOLDER_ID] = folderId.trim() }
+    }
+
+    suspend fun updateLibreTranslateUrl(url: String) {
+        context.readerDataStore.edit { it[KEY_LIBRE_TRANSLATE_URL] = url.trim() }
+    }
+
+    suspend fun updateLibreTranslateApiKey(key: String) {
+        context.readerDataStore.edit { it[KEY_LIBRE_TRANSLATE_API_KEY] = key.trim() }
     }
 
     suspend fun updateNoteDisplay(value: NoteDisplay) {
@@ -451,9 +507,17 @@ class SettingsStore(private val context: Context) {
         val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
         val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val KEY_TTS_PRONUNCIATION = stringPreferencesKey("tts_pronunciation")
         val KEY_TTS_SILERO_VOICE = stringPreferencesKey("tts_silero_voice")
         val KEY_TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
         val KEY_TTS_SERVER_URL = stringPreferencesKey("tts_server_url")
+        val KEY_TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
+        val KEY_TRANSLATION_TARGET = stringPreferencesKey("translation_target")
+        val KEY_DEEPL_API_KEY = stringPreferencesKey("deepl_api_key")
+        val KEY_YANDEX_API_KEY = stringPreferencesKey("yandex_api_key")
+        val KEY_YANDEX_FOLDER_ID = stringPreferencesKey("yandex_folder_id")
+        val KEY_LIBRE_TRANSLATE_URL = stringPreferencesKey("libre_translate_url")
+        val KEY_LIBRE_TRANSLATE_API_KEY = stringPreferencesKey("libre_translate_api_key")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         const val PERCENT_PREFIX = "percent_"
     }

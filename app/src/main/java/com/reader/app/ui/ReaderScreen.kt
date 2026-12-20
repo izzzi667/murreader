@@ -399,6 +399,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
     var showSync by remember { mutableStateOf(false) }
+    var translationRequest by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val cornerInset = rememberRoundedCornerInsets().bottomHorizontal
     val ttsController = remember(bookId) { TtsController(app) }
@@ -407,6 +408,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
         settings.ttsEngine,
         settings.ttsSpeed,
         settings.ttsPitch,
+        settings.ttsPronunciation,
         settings.ttsSileroVoice,
         settings.ttsSystemVoice,
         settings.ttsServerUrl,
@@ -479,6 +481,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         ttsController,
                         onBack,
                         onSync = { showSync = true },
+                        onTranslate = { translationRequest = it },
                         cornerInset = cornerInset,
                     )
                 } else {
@@ -492,6 +495,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         ttsController,
                         onBack,
                         onSync = { showSync = true },
+                        onTranslate = { translationRequest = it },
                         cornerInset = cornerInset,
                     )
                 }
@@ -515,6 +519,14 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         showSync = false
                         viewModel.dismissSyncMessage()
                     },
+                )
+            }
+            translationRequest?.let { selected ->
+                TranslationSheet(
+                    text = selected,
+                    settings = settings,
+                    onTargetChange = viewModel::setTranslationTarget,
+                    onDismiss = { translationRequest = null },
                 )
             }
         }
@@ -627,6 +639,7 @@ private fun ScrolledReader(
     ttsController: TtsController,
     onBack: () -> Unit,
     onSync: () -> Unit,
+    onTranslate: (String) -> Unit,
     cornerInset: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
@@ -1217,6 +1230,10 @@ private fun ScrolledReader(
                     selection?.let { viewModel.addQuote(it.start, it.end, colors) }
                     clearSelection()
                 },
+                onTranslate = {
+                    clearSelection()
+                    onTranslate(selectedText)
+                },
                 onShare = {
                     shareText(context, selectedText)
                     clearSelection()
@@ -1253,6 +1270,10 @@ private fun ScrolledReader(
     shownNote?.let { note ->
         NoteSheet(
             text = note,
+            onTranslate = { selected ->
+                shownNote = null
+                onTranslate(selected)
+            },
             onQuote = { quote, colors -> currentPosition?.let { viewModel.addQuote(it, quote, colors) } },
             onDismiss = { shownNote = null },
             colorNames = settings.quoteColorNames,
@@ -1322,6 +1343,7 @@ private fun ScrolledReader(
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },
         onDeletingQuoteChange = { deletingQuote = it },
+        onTranslate = onTranslate,
     )
 }
 
@@ -1597,6 +1619,7 @@ private fun QuoteMenuHost(
     onQuoteMenuChange: (Quote?) -> Unit,
     onEditingQuoteChange: (Quote?) -> Unit,
     onDeletingQuoteChange: (Quote?) -> Unit,
+    onTranslate: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -1607,6 +1630,10 @@ private fun QuoteMenuHost(
             onEdit = {
                 onQuoteMenuChange(null)
                 onEditingQuoteChange(quote)
+            },
+            onTranslate = {
+                onQuoteMenuChange(null)
+                onTranslate(quote.text)
             },
             onCopy = {
                 clipboard.setText(AnnotatedString(quote.text))
@@ -1672,6 +1699,7 @@ private fun PagedReader(
     ttsController: TtsController,
     onBack: () -> Unit,
     onSync: () -> Unit,
+    onTranslate: (String) -> Unit,
     cornerInset: Dp = 0.dp,
 ) {
     val screenDensity = LocalDensity.current
@@ -2513,6 +2541,10 @@ private fun PagedReader(
                     selection?.let { viewModel.addQuote(it.start, it.end, colors) }
                     clearSelection()
                 },
+                onTranslate = {
+                    clearSelection()
+                    onTranslate(selectedText)
+                },
                 onShare = {
                     shareText(context, selectedText)
                     clearSelection()
@@ -2594,6 +2626,10 @@ private fun PagedReader(
     shownNote?.let { note ->
         NoteSheet(
             text = note,
+            onTranslate = { selected ->
+                shownNote = null
+                onTranslate(selected)
+            },
             onQuote = { quote, colors ->
                 pages.getOrNull(pagerState.currentPage)?.let { page ->
                     viewModel.addQuote(page.position(layouts), quote, colors)
@@ -2622,6 +2658,7 @@ private fun PagedReader(
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },
         onDeletingQuoteChange = { deletingQuote = it },
+        onTranslate = onTranslate,
     )
 }
 

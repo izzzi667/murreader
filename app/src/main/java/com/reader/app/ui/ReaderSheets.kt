@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -429,6 +430,7 @@ fun QuoteActionsSheet(
     quote: Quote,
     colorNames: Map<QuoteColor, String>,
     onEdit: () -> Unit,
+    onTranslate: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
@@ -456,6 +458,11 @@ fun QuoteActionsSheet(
                 icon = MurIcons.Edit,
                 label = stringResource(R.string.edit),
                 onClick = onEdit,
+            )
+            QuoteActionRow(
+                icon = MurIcons.Translate,
+                label = stringResource(R.string.translate),
+                onClick = onTranslate,
             )
             QuoteActionRow(
                 icon = MurIcons.ContentCopy,
@@ -513,6 +520,7 @@ private fun chapterLabel(titles: List<String?>, chapterIndex: Int): String =
 @Composable
 fun NoteSheet(
     text: String,
+    onTranslate: (String) -> Unit,
     onQuote: ((String, List<QuoteColor>) -> Unit)? = null,
     onDismiss: () -> Unit,
     colorNames: Map<QuoteColor, String> = emptyMap(),
@@ -549,6 +557,10 @@ fun NoteSheet(
                     },
                     onQuote = { colors ->
                         onQuote?.invoke(selectedText, colors)
+                        selection = null
+                    },
+                    onTranslate = {
+                        onTranslate(selectedText)
                         selection = null
                     },
                     onShare = {
@@ -729,6 +741,7 @@ fun SelectionActionBar(
     text: String,
     onCopy: () -> Unit,
     onQuote: (List<QuoteColor>) -> Unit,
+    onTranslate: () -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -741,34 +754,32 @@ fun SelectionActionBar(
         shadowElevation = 8.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 4.dp)) {
             Text(
                 text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    AppIcon(
-                        MurIcons.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SelectionBarAction(
+                    icon = MurIcons.ContentCopy,
+                    label = stringResource(R.string.copy),
+                    modifier = Modifier.weight(1f),
+                    onClick = onCopy,
+                )
+                Box(Modifier.weight(1f)) {
+                    SelectionBarAction(
+                        icon = MurIcons.FormatQuote,
+                        label = stringResource(R.string.quote),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { paletteOpen = true },
                     )
-                    Text(stringResource(R.string.copy), Modifier.padding(start = 6.dp), maxLines = 1)
-                }
-                Box {
-                    TextButton(onClick = { paletteOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        AppIcon(
-                            MurIcons.FormatQuote,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(stringResource(R.string.quote), Modifier.padding(start = 6.dp), maxLines = 1)
-                    }
                     // Цвета-метки выбираются при сохранении: их может быть несколько.
                     DropdownMenu(expanded = paletteOpen, onDismissRequest = { paletteOpen = false }) {
                         QuoteColor.entries.forEach { color ->
@@ -792,21 +803,53 @@ fun SelectionActionBar(
                         }
                     }
                 }
-                TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    AppIcon(
-                        MurIcons.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(stringResource(R.string.share), Modifier.padding(start = 6.dp), maxLines = 1)
-                }
-                Spacer(Modifier.weight(1f))
+                SelectionBarAction(
+                    icon = MurIcons.Translate,
+                    label = stringResource(R.string.translate),
+                    modifier = Modifier.weight(1f),
+                    onClick = onTranslate,
+                )
+                SelectionBarAction(
+                    icon = MurIcons.Share,
+                    label = stringResource(R.string.share),
+                    modifier = Modifier.weight(1f),
+                    onClick = onShare,
+                )
                 IconButton(onClick = onDismiss) {
                     AppIcon(MurIcons.Close, contentDescription = stringResource(R.string.close))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionBarAction(
+    icon: AppIconSpec,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        AppIcon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

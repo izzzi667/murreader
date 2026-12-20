@@ -80,6 +80,8 @@ import com.reader.app.data.ReadingMode
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.data.SileroTtsClient
+import com.reader.app.data.TranslationEngine
+import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.TtsEngine
 import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
@@ -137,9 +139,33 @@ interface SettingsActions {
     fun setTtsEngine(engine: TtsEngine) { settingsScope.launch { settingsStore.updateTtsEngine(engine) } }
     fun setTtsSpeed(speed: Float) { settingsScope.launch { settingsStore.updateTtsSpeed(speed) } }
     fun setTtsPitch(pitch: Float) { settingsScope.launch { settingsStore.updateTtsPitch(pitch) } }
+    fun setTtsPronunciation(rules: String) {
+        settingsScope.launch { settingsStore.updateTtsPronunciation(rules) }
+    }
     fun setTtsSileroVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSileroVoice(voice) } }
     fun setTtsSystemVoice(voice: String) { settingsScope.launch { settingsStore.updateTtsSystemVoice(voice) } }
     fun setTtsServerUrl(url: String) { settingsScope.launch { settingsStore.updateTtsServerUrl(url) } }
+    fun setTranslationEngine(engine: TranslationEngine) {
+        settingsScope.launch { settingsStore.updateTranslationEngine(engine) }
+    }
+    fun setTranslationTarget(target: TranslationLanguage) {
+        settingsScope.launch { settingsStore.updateTranslationTarget(target) }
+    }
+    fun setDeeplApiKey(key: String) {
+        settingsScope.launch { settingsStore.updateDeeplApiKey(key) }
+    }
+    fun setYandexApiKey(key: String) {
+        settingsScope.launch { settingsStore.updateYandexApiKey(key) }
+    }
+    fun setYandexFolderId(folderId: String) {
+        settingsScope.launch { settingsStore.updateYandexFolderId(folderId) }
+    }
+    fun setLibreTranslateUrl(url: String) {
+        settingsScope.launch { settingsStore.updateLibreTranslateUrl(url) }
+    }
+    fun setLibreTranslateApiKey(key: String) {
+        settingsScope.launch { settingsStore.updateLibreTranslateApiKey(key) }
+    }
 
     suspend fun exportBackup(uri: Uri): String
     suspend fun importBackup(uri: Uri): String
@@ -248,6 +274,8 @@ fun SettingsSheet(
                         OpdsCatalogsTab()
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         KosyncSettingsTab()
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        TranslationSettingsSection(settings, actions)
                     }
 
                     4 -> SettingsTabScroll(contentModifier) {
@@ -662,8 +690,12 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     var checking by remember { mutableStateOf(false) }
     var checkStatus by remember { mutableStateOf<String?>(null) }
     var sileroVoices by remember { mutableStateOf(SileroTtsClient.DEFAULT_VOICES) }
+    var pronunciation by rememberSaveable { mutableStateOf(settings.ttsPronunciation) }
 
     LaunchedEffect(serverUrl) { actions.setTtsServerUrl(serverUrl) }
+    LaunchedEffect(pronunciation) {
+        if (pronunciation != settings.ttsPronunciation) actions.setTtsPronunciation(pronunciation)
+    }
 
     Text(stringResource(R.string.tts_engine), style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -718,6 +750,21 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     }
     Text(
         stringResource(R.string.tts_pitch_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    OutlinedTextField(
+        value = pronunciation,
+        onValueChange = { pronunciation = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.tts_dictionary)) },
+        placeholder = { Text(stringResource(R.string.tts_dictionary_placeholder)) },
+        minLines = 3,
+        maxLines = 6,
+    )
+    Text(
+        stringResource(R.string.tts_dictionary_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
