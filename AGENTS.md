@@ -269,6 +269,11 @@ files/cache/pages/    кэш разбивки на страницы (верси�
 - Документация и комментарии — по-русски там, где это объясняет суть.
 - При изменении структуры `ParsedBook`/разметки поднимать версии кэшей
   (`TEXT_CACHE_VERSION`, `PAGE_CACHE_VERSION`).
+- Release-подпись: ключ и пароли не коммитятся. Локально — `keystore.properties` / env
+  `MURREADER_RELEASE_*` (`keystore.properties.example`); в GitHub Actions — секреты
+  `MURREADER_RELEASE_STORE_BASE64` (base64 PKCS12) и `MURREADER_RELEASE_STORE_PASSWORD`
+  (алиас `murreader`). Релизные APK из CI должны подписываться одним и тем же ключом,
+  иначе Android не установит обновление поверх старой версии.
 
 ## Известные ограничения и технический долг
 
