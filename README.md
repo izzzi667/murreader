@@ -3,22 +3,29 @@
 Уютная читалка для Android с кошачьим характером: свои книги (EPUB, FB2, FB2.ZIP, TXT,
 HTML, MOBI/AZW3), заметки, цитаты, закладки, синхронизация прогресса и озвучка.
 
-Скриншоты ниже сделаны в тёмной теме «Какао» с темой иконок **«Обычные»** (без кошачьих
-значков), чтобы показать интерфейс в спокойном классическом виде.
-
 ## Скриншоты
 
-| Библиотека | Чтение |
+| Библиотека | Книжная полка |
 | --- | --- |
-| ![Библиотека](docs/screenshots/library.png) | ![Чтение](docs/screenshots/reader.png) |
+| ![Библиотека](docs/screenshots/library.png) | ![Книжная полка](docs/screenshots/shelf.png) |
 
-| Перевод выделенного текста | Цитаты и заметки |
+| Чтение | Перевод выделенного текста |
 | --- | --- |
-| ![Перевод](docs/screenshots/translation.png) | ![Цитаты](docs/screenshots/quotes.png) |
+| ![Чтение](docs/screenshots/reader.png) | ![Перевод](docs/screenshots/translation.png) |
 
-| Настройки |
-| --- |
-| ![Настройки](docs/screenshots/settings.png) |
+| Цитаты и заметки | Настройки |
+| --- | --- |
+| ![Цитаты](docs/screenshots/quotes.png) | ![Настройки](docs/screenshots/settings.png) |
+
+### Другие темы
+
+| Светлая тема | Сепия |
+| --- | --- |
+| ![Светлая тема](docs/screenshots/library-light.png) | ![Сепия](docs/screenshots/reader-sepia.png) |
+
+| OLED | Ночь |
+| --- | --- |
+| ![OLED](docs/screenshots/library-oled.png) | ![Ночь](docs/screenshots/reader-night.png) |
 
 ## Возможности
 
