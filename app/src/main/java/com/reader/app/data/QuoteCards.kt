@@ -29,6 +29,7 @@ data class QuoteCard(
     val id: String,
     val text: String,
     val author: String = "",
+    val book: String = "",
     val backgroundId: String = DEFAULT_BACKGROUND_ID,
     val quoteFont: QuoteCardFont = QuoteCardFont.Serif,
     val quoteX: Float = 0.5f,

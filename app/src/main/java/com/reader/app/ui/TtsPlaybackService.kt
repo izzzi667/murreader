@@ -45,6 +45,11 @@ object TtsPlayback {
         val app = context.applicationContext
         ContextCompat.startForegroundService(app, Intent(app, TtsPlaybackService::class.java))
     }
+
+    /** Отмечает активность пользователя (например, касание экрана) для таймера сна. */
+    fun notifyActivity() {
+        controllerRef?.noteActivity()
+    }
 }
 
 /**
@@ -104,10 +109,14 @@ class TtsPlaybackService : Service() {
             )
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
+                    tts.noteActivity()
                     if (!tts.state.value.playing) tts.resume()
                 }
 
-                override fun onPause() = tts.pause()
+                override fun onPause() {
+                    tts.noteActivity()
+                    tts.pause()
+                }
                 override fun onSkipToNext() = tts.next()
                 override fun onSkipToPrevious() = tts.previous()
                 override fun onStop() = tts.stop()
@@ -155,6 +164,7 @@ class TtsPlaybackService : Service() {
     }
 
     private fun handleAction(action: String?) {
+        controller.noteActivity()
         when (action) {
             ACTION_TOGGLE -> controller.togglePlayPause()
             ACTION_PLAY -> if (!controller.state.value.playing) controller.resume()

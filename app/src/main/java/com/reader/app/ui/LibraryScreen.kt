@@ -436,6 +436,7 @@ fun LibraryScreen(
                             else viewModel.setTtsSileroVoice(voice)
                         },
                         onEngineChange = viewModel::setTtsEngine,
+                        onSleepTimerChange = ttsController::setSleepTimer,
                         navigationPadding = false,
                     )
                 }
@@ -2523,6 +2524,7 @@ private fun QuotesTab(
                                 QuoteCardEditorController.open(
                                     text = quote.text,
                                     author = byId[bookId]?.author.orEmpty(),
+                                    book = quote.bookTitle.ifBlank { book?.title.orEmpty() },
                                 )
                             },
                             onDelete = { pendingDelete = bookId to quote },

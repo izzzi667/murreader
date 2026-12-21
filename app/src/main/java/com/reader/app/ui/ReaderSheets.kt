@@ -212,6 +212,7 @@ fun NotesSheet(
     colorNames: Map<QuoteColor, String> = emptyMap(),
     onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
     bookAuthor: String = "",
+    bookTitle: String = "",
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -290,7 +291,7 @@ fun NotesSheet(
                                 onShare = { shareText(context, quote.text) },
                                 onEdit = { editingQuote = quote },
                                 onCardEditor = {
-                                    QuoteCardEditorController.open(quote.text, bookAuthor)
+                                    QuoteCardEditorController.open(quote.text, bookAuthor, bookTitle)
                                 },
                                 onDelete = { deletingQuote = quote },
                                 openLabelRes = R.string.go_to,

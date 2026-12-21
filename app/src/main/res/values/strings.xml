@@ -325,6 +325,9 @@
     <string name="tts_previous">Предыдущая глава</string>
     <string name="tts_next">Следующая глава</string>
     <string name="tts_stop_short">Остановить</string>
+    <string name="tts_sleep_timer">Таймер</string>
+    <string name="tts_sleep_timer_off">Без таймера</string>
+    <string name="tts_sleep_timer_minutes">%1$d мин</string>
     <string name="tts_error_no_text">В книге нет текста для озвучки</string>
     <string name="tts_error_config">Укажите адрес сервера Silero в настройках</string>
     <string name="tts_error_auth">Сервер Silero отклонил ключ API</string>
@@ -413,7 +416,7 @@
     <string name="quote_card_save_failed">Не удалось сохранить фотоцитату</string>
     <string name="quote_card_tab_background">Фон</string>
     <string name="quote_card_tab_quote">Цитата</string>
-    <string name="quote_card_tab_author">Автор</string>
+    <string name="quote_card_tab_signature">Подпись</string>
     <string name="quote_card_font">Шрифт</string>
     <string name="quote_card_color">Цвет</string>
     <string name="quote_card_size">Размер</string>
@@ -426,10 +429,12 @@
     <string name="quote_card_crop_done">Готово</string>
     <string name="quote_card_background_load_failed">Не удалось загрузить изображение</string>
     <string name="quote_card_too_long">Цитата слишком длинная — конец будет обрезан на карточке</string>
-    <string name="quote_card_drag_hint">Цитату и автора можно перетаскивать пальцем прямо на карточке</string>
+    <string name="quote_card_drag_hint">Цитату и подпись можно перетаскивать пальцем прямо на карточке</string>
     <string name="quote_card_reset_position">Сбросить положение</string>
     <string name="quote_card_author">Автор</string>
     <string name="quote_card_author_hint">Например, Лев Толстой</string>
+    <string name="quote_card_book">Книга</string>
+    <string name="quote_card_book_hint">Например, Война и мир</string>
     <string name="quote_card_font_serif">С засечками</string>
     <string name="quote_card_font_sans">Без засечек</string>
     <string name="quote_card_font_handwritten">Рукописный</string>

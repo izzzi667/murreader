@@ -512,12 +512,23 @@ object QuoteCardRenderer {
         return place(layout, TextKind.Quote, card.quoteX, card.quoteY, truncated)
     }
 
+    /** Подпись карточки: автор и/или книга, например «— Лев Толстой, «Война и мир»». */
+    internal fun signatureText(authorRaw: String, bookRaw: String): String {
+        val author = normalizeDisplayText(authorRaw).removePrefix("—").trim()
+        val book = normalizeDisplayText(bookRaw).removePrefix("—").trim().trim('«', '»').trim()
+        return when {
+            author.isNotEmpty() && book.isNotEmpty() -> "— $author, «$book»"
+            author.isNotEmpty() -> "— $author"
+            book.isNotEmpty() -> "— «$book»"
+            else -> ""
+        }
+    }
+
     private fun placeAuthor(card: QuoteCard): PlacedText? {
-        val author = normalizeDisplayText(card.author)
-        if (author.isEmpty()) return null
         val s = LOGICAL_SIZE
         val maxWidth = s * 0.82f
-        val display = if (author.startsWith("—")) author else "— $author"
+        val display = signatureText(card.author, card.book)
+        if (display.isEmpty()) return null
         var fontPx = 42f * card.authorSize.coerceIn(0.6f, 1.6f)
         val minPx = 22f
         val align = alignmentFor(card.authorX)

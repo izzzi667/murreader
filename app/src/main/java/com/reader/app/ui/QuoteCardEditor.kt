@@ -127,6 +127,7 @@ internal object QuoteCardEditorController {
     data class Request(
         val text: String,
         val author: String,
+        val book: String = "",
         val card: QuoteCard? = null,
         val stamp: Long = System.nanoTime(),
     )
@@ -134,8 +135,8 @@ internal object QuoteCardEditorController {
     private val _request = MutableStateFlow<Request?>(null)
     val request: StateFlow<Request?> = _request.asStateFlow()
 
-    fun open(text: String, author: String, card: QuoteCard? = null) {
-        _request.value = Request(text, author, card)
+    fun open(text: String, author: String, book: String = "", card: QuoteCard? = null) {
+        _request.value = Request(text, author, book, card)
     }
 
     fun close() {
@@ -271,6 +272,7 @@ private fun QuoteCardEditorOverlay(
 
     var text by remember(key) { mutableStateOf(sourceCard?.text ?: request.text) }
     var author by remember(key) { mutableStateOf(sourceCard?.author ?: request.author) }
+    var book by remember(key) { mutableStateOf(sourceCard?.book ?: request.book) }
     var backgroundId by remember(key) {
         mutableStateOf(sourceCard?.backgroundId ?: QuoteCard.DEFAULT_BACKGROUND_ID)
     }
@@ -297,6 +299,7 @@ private fun QuoteCardEditorOverlay(
         id = sourceCard?.id ?: "preview",
         text = text,
         author = author,
+        book = book,
         backgroundId = backgroundId,
         quoteFont = quoteFont,
         quoteX = quoteX,
@@ -424,6 +427,7 @@ private fun QuoteCardEditorOverlay(
                 id = sourceCard?.id ?: UUID.randomUUID().toString(),
                 text = trimmedText,
                 author = author.trim(),
+                book = book.trim(),
                 createdAt = sourceCard?.createdAt ?: System.currentTimeMillis(),
             )
             val ok = runCatching {
@@ -602,7 +606,7 @@ private fun QuoteCardEditorOverlay(
                     Tab(
                         selected = tab == 2,
                         onClick = { tab = 2 },
-                        text = { Text(stringResource(R.string.quote_card_tab_author)) },
+                        text = { Text(stringResource(R.string.quote_card_tab_signature)) },
                     )
                 }
                 when (tab) {
@@ -632,9 +636,11 @@ private fun QuoteCardEditorOverlay(
                         },
                     )
 
-                    else -> AuthorControls(
+                    else -> SignatureControls(
                         author = author,
                         onAuthorChange = { author = it },
+                        book = book,
+                        onBookChange = { book = it },
                         font = authorFont,
                         onFontChange = { authorFont = it },
                         color = authorColor,
@@ -1066,9 +1072,11 @@ private fun QuoteControls(
 }
 
 @Composable
-private fun AuthorControls(
+private fun SignatureControls(
     author: String,
     onAuthorChange: (String) -> Unit,
+    book: String,
+    onBookChange: (String) -> Unit,
     font: QuoteCardFont,
     onFontChange: (QuoteCardFont) -> Unit,
     color: Int,
@@ -1083,6 +1091,14 @@ private fun AuthorControls(
             onValueChange = onAuthorChange,
             label = { Text(stringResource(R.string.quote_card_author)) },
             placeholder = { Text(stringResource(R.string.quote_card_author_hint)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = book,
+            onValueChange = onBookChange,
+            label = { Text(stringResource(R.string.quote_card_book)) },
+            placeholder = { Text(stringResource(R.string.quote_card_book_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
@@ -1276,13 +1292,17 @@ internal fun FavoriteQuoteCards(
         val matched = cards.filter { card ->
             needle.isEmpty() ||
                 card.text.contains(needle, ignoreCase = true) ||
-                card.author.contains(needle, ignoreCase = true)
+                card.author.contains(needle, ignoreCase = true) ||
+                card.book.contains(needle, ignoreCase = true)
         }
         when (sort) {
             QuoteCardsSort.Date -> matched.sortedByDescending { it.createdAt }
             QuoteCardsSort.Author -> matched.sortedWith(
-                compareBy<QuoteCard> { it.author.trim().lowercase().ifBlank { "\uFFFF" } }
-                    .thenByDescending { it.createdAt },
+                compareBy<QuoteCard> {
+                    it.author.trim().lowercase().ifBlank {
+                        it.book.trim().lowercase().ifBlank { "\uFFFF" }
+                    }
+                }.thenByDescending { it.createdAt },
             )
         }
     }
@@ -1405,12 +1425,13 @@ internal fun FavoriteQuoteCards(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
-                        if (card.author.isNotBlank()) {
+                        val caption = QuoteCardRenderer.signatureText(card.author, card.book)
+                        if (caption.isNotEmpty()) {
                             Text(
-                                "— ${card.author}",
+                                caption,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
@@ -1430,7 +1451,7 @@ internal fun FavoriteQuoteCards(
             onShare = { shareQuoteCard(context, imageFile(card)) },
             onEdit = {
                 selectedCard = null
-                QuoteCardEditorController.open(card.text, card.author, card)
+                QuoteCardEditorController.open(card.text, card.author, card.book, card)
             },
             onDelete = {
                 selectedCard = null
@@ -1495,9 +1516,10 @@ private fun QuoteCardDetailDialog(
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (card.author.isNotBlank()) {
+                val caption = QuoteCardRenderer.signatureText(card.author, card.book)
+                if (caption.isNotEmpty()) {
                     Text(
-                        "— ${card.author}",
+                        caption,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

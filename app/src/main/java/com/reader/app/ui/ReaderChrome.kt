@@ -1,6 +1,7 @@
 package com.reader.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -390,6 +391,7 @@ internal fun ReaderFullscreenOverlay(
         modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.86f))
             .height(FullscreenOverlayHeight)
             .padding(horizontal = 12.dp + cornerExtra, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

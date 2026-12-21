@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -36,6 +38,7 @@ import com.reader.app.ui.OpdsScreen
 import com.reader.app.ui.QuoteCardEditorHost
 import com.reader.app.ui.ReaderScreen
 import com.reader.app.ui.ReaderVolumeKeys
+import com.reader.app.ui.TtsPlayback
 import com.reader.app.ui.theme.ReaderAppTheme
 import kotlinx.coroutines.flow.first
 
@@ -46,6 +49,7 @@ class MainActivity : ComponentActivity() {
      * постраничный режим на время, пока открыт экран чтения и нет шторок.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) TtsPlayback.notifyActivity()
         if (ReaderVolumeKeys.handler?.invoke(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
@@ -87,7 +91,15 @@ class MainActivity : ComponentActivity() {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                            TtsPlayback.notifyActivity()
+                                        }
+                                    }
+                                },
                         ) {
                             NavHost(
                                 modifier = Modifier.fillMaxSize(),

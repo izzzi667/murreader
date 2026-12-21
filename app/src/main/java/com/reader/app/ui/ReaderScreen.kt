@@ -253,13 +253,33 @@ internal fun String.substringClamped(from: Int, to: Int): String {
     return substring(start, end)
 }
 
-/** Короткое превью для закладки: без переводов строк и лишних пробелов. */
+/** Короткое превью: без переводов строк и лишних пробелов. */
 private fun previewText(text: String, limit: Int = 140): String =
     text.lineSequence()
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .joinToString(" ")
         .take(limit)
+
+/** Имя закладки по умолчанию: глава, а если её нет — короткий фрагмент текста. */
+private fun bookmarkDefaultName(
+    chapterTitle: String?,
+    text: String,
+    limit: Int = 60,
+): String {
+    val title = chapterTitle?.trim().orEmpty()
+    if (title.isNotEmpty()) return title
+    val normalized = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(" ")
+    if (normalized.isEmpty()) return ""
+    return if (normalized.length <= limit) {
+        normalized
+    } else {
+        normalized.take(limit).trimEnd() + "…"
+    }
+}
 
 /** Двухпальцевый щипок меняет размер шрифта после завершения жеста. */
 @Composable
@@ -1198,83 +1218,108 @@ private fun ScrolledReader(
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
             )
         }
+        val ttsBarVisible = ttsState.active && ttsState.bookId == bookId
+        val showBottomBar = chromeVisible && items.isNotEmpty()
+        val showFullscreenOverlay = !chromeVisible &&
+            (settings.fullscreenProgress || settings.fullscreenClock)
+        val bottomHandlesInsets = showBottomBar || showFullscreenOverlay
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) },
         ) {
-                    if (ttsState.active && ttsState.bookId == bookId) {
-                        TtsPlayerBar(
-                            state = ttsState,
-                            speed = settings.ttsSpeed,
-                            onTogglePlayPause = ttsController::togglePlayPause,
-                            onPrevious = ttsController::previous,
-                            onNext = ttsController::next,
-                            onStop = ttsController::stop,
-                            onSpeedChange = viewModel::setTtsSpeed,
-                            onVoiceChange = { voice ->
-                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
-                                else viewModel.setTtsSileroVoice(voice)
-                            },
-                            onEngineChange = viewModel::setTtsEngine,
-                            cornerInset = cornerInset,
-                            navigationPadding = !(chromeVisible && items.isNotEmpty()),
-                        )
-                    }
-                    if (chromeVisible && items.isNotEmpty()) {
-                        ReaderBottomBar(
-                            progress = fraction,
-                            ticks = ticks,
-                            clock = clock,
-                            percent = percentText,
-                            showClock = settings.showClock,
-                            showPercent = settings.showStatus,
-                            showProgress = settings.showProgress,
-                            bookmarked = currentBookmarked,
-                            bookmarkTicks = bookmarkTicks,
-                            onSeek = ::seek,
-                            onSearch = { showSearch = true },
-                            onToggleBookmark = {
-                                val existing = visibleBookmark
-                                if (existing != null) {
-                                    viewModel.deleteBookmark(existing.id)
-                                } else {
-                                    currentPosition?.let { position ->
-                                        val preview = currentItem?.let { it.image?.alt ?: previewText(it.text) }.orEmpty()
-                                        pendingBookmark = position to preview
-                                    }
-                                }
-                            },
-                            onNotes = { showNotes = true },
-                            onChapters = { showChapters = true },
-                            onSync = onSync,
-                            onFonts = { showFonts = true },
-                            onTts = {
-                                if (ttsState.active) {
-                                    ttsController.stop()
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    ttsController.start(
-                                        parsed = parsed,
-                                        position = currentPosition,
-                                        newSettings = settings,
-                                        bookId = bookId,
-                                        bookFile = assets?.file,
-                                        bookFormat = assets?.format,
+            if (ttsBarVisible) {
+                TtsPlayerBar(
+                    state = ttsState,
+                    speed = settings.ttsSpeed,
+                    onTogglePlayPause = ttsController::togglePlayPause,
+                    onPrevious = ttsController::previous,
+                    onNext = ttsController::next,
+                    onStop = ttsController::stop,
+                    onSpeedChange = viewModel::setTtsSpeed,
+                    onVoiceChange = { voice ->
+                        if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
+                        else viewModel.setTtsSileroVoice(voice)
+                    },
+                    onEngineChange = viewModel::setTtsEngine,
+                    onSleepTimerChange = ttsController::setSleepTimer,
+                    cornerInset = cornerInset,
+                    navigationPadding = !bottomHandlesInsets,
+                )
+            }
+            if (showBottomBar) {
+                ReaderBottomBar(
+                    progress = fraction,
+                    ticks = ticks,
+                    clock = clock,
+                    percent = percentText,
+                    showClock = settings.showClock,
+                    showPercent = settings.showStatus,
+                    showProgress = settings.showProgress,
+                    bookmarked = currentBookmarked,
+                    bookmarkTicks = bookmarkTicks,
+                    onSeek = ::seek,
+                    onSearch = { showSearch = true },
+                    onToggleBookmark = {
+                        val existing = visibleBookmark
+                        if (existing != null) {
+                            viewModel.deleteBookmark(existing.id)
+                        } else {
+                            currentPosition?.let { position ->
+                                val preview = currentItem?.let { item ->
+                                    val chapterTitle = parsed.chapters
+                                        .getOrNull(item.chapterIndex)?.title
+                                    bookmarkDefaultName(
+                                        chapterTitle,
+                                        item.image?.alt ?: item.text,
                                     )
-                                    TtsPlayback.start(context)
-                                }
-                            },
-                            ttsActive = ttsState.active && ttsState.bookId == bookId,
-                            cornerInset = cornerInset,
-                        )
-                    }
+                                }.orEmpty()
+                                pendingBookmark = position to preview
+                            }
+                        }
+                    },
+                    onNotes = { showNotes = true },
+                    onChapters = { showChapters = true },
+                    onSync = onSync,
+                    onFonts = { showFonts = true },
+                    onTts = {
+                        if (ttsState.active) {
+                            ttsController.stop()
+                        } else {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            ttsController.start(
+                                parsed = parsed,
+                                position = currentPosition,
+                                newSettings = settings,
+                                bookId = bookId,
+                                bookFile = assets?.file,
+                                bookFormat = assets?.format,
+                            )
+                            TtsPlayback.start(context)
+                        }
+                    },
+                    ttsActive = ttsBarVisible,
+                    cornerInset = cornerInset,
+                )
+            } else if (showFullscreenOverlay) {
+                ReaderFullscreenOverlay(
+                    progress = fraction,
+                    ticks = ticks,
+                    clock = clock.takeIf { settings.fullscreenClock },
+                    percent = percentText.takeIf { settings.fullscreenProgress },
+                    showProgress = settings.fullscreenProgress,
+                    onSeek = ::seek,
+                    bookmarkTicks = bookmarkTicks,
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerInset = cornerInset,
+                )
+            }
         }
 
         SelectionOverlay(
@@ -1318,19 +1363,6 @@ private fun ScrolledReader(
             )
         }
 
-        if (!chromeVisible) {
-            ReaderFullscreenOverlay(
-                progress = fraction,
-                ticks = ticks,
-                clock = clock.takeIf { settings.fullscreenClock },
-                percent = percentText.takeIf { settings.fullscreenProgress },
-                showProgress = settings.fullscreenProgress,
-                onSeek = ::seek,
-                bookmarkTicks = bookmarkTicks,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                cornerInset = cornerInset,
-            )
-        }
     }
 
     if (showFonts) {
@@ -1390,6 +1422,7 @@ private fun ScrolledReader(
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
             bookAuthor = parsed.author.orEmpty(),
+            bookTitle = title,
         )
     }
     if (showSearch) {
@@ -1410,6 +1443,7 @@ private fun ScrolledReader(
         deletingQuote = deletingQuote,
         colorNames = settings.quoteColorNames,
         bookAuthor = parsed.author.orEmpty(),
+        bookTitle = title,
         viewModel = viewModel,
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },
@@ -1689,6 +1723,7 @@ private fun QuoteMenuHost(
     deletingQuote: Quote?,
     colorNames: Map<QuoteColor, String>,
     bookAuthor: String = "",
+    bookTitle: String = "",
     viewModel: ReaderViewModel,
     onQuoteMenuChange: (Quote?) -> Unit,
     onEditingQuoteChange: (Quote?) -> Unit,
@@ -1715,7 +1750,7 @@ private fun QuoteMenuHost(
             },
             onCardEditor = {
                 onQuoteMenuChange(null)
-                QuoteCardEditorController.open(quote.text, bookAuthor)
+                QuoteCardEditorController.open(quote.text, bookAuthor, bookTitle)
             },
             onShare = {
                 shareText(context, quote.text)
@@ -2477,86 +2512,109 @@ private fun PagedReader(
                     .pointerInput(Unit) { detectTapGestures(onTap = {}) },
             )
         }
+        val ttsBarVisible = ttsState.active && ttsState.bookId == bookId
+        val showBottomBar = chromeVisible && pages.isNotEmpty()
+        val showFullscreenOverlay = !chromeVisible &&
+            (settings.fullscreenProgress || settings.fullscreenClock)
+        val bottomHandlesInsets = showBottomBar || showFullscreenOverlay
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .pointerInput(Unit) { detectTapGestures(onTap = {}) },
         ) {
-                    if (ttsState.active && ttsState.bookId == bookId) {
-                        TtsPlayerBar(
-                            state = ttsState,
-                            speed = settings.ttsSpeed,
-                            onTogglePlayPause = ttsController::togglePlayPause,
-                            onPrevious = ttsController::previous,
-                            onNext = ttsController::next,
-                            onStop = ttsController::stop,
-                            onSpeedChange = viewModel::setTtsSpeed,
-                            onVoiceChange = { voice ->
-                                if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
-                                else viewModel.setTtsSileroVoice(voice)
-                            },
-                            onEngineChange = viewModel::setTtsEngine,
-                            cornerInset = cornerInset,
-                            navigationPadding = !(chromeVisible && pages.isNotEmpty()),
-                        )
-                    }
-                    if (chromeVisible && pages.isNotEmpty()) {
-                        ReaderBottomBar(
-                            progress = percent,
-                            ticks = ticks,
-                            clock = clock,
-                            percent = percentText,
-                            showClock = settings.showClock,
-                            showPercent = settings.showStatus,
-                            showProgress = settings.showProgress,
-                            bookmarked = currentBookmarked,
-                            bookmarkTicks = bookmarkTicks,
-                            progressLoading = paginating,
-                            onSeek = ::seek,
-                            onSearch = { showSearch = true },
-                            onToggleBookmark = {
-                                val existing = currentPageBookmark
-                                if (existing != null) {
-                                    viewModel.deleteBookmark(existing.id)
-                                } else {
-                                    currentPosition?.let { position ->
-                                        val preview = currentPage?.let { page ->
-                                            page.image?.alt ?: previewText(page.content.text)
-                                        }.orEmpty()
-                                        pendingBookmark = position to preview
-                                    }
-                                }
-                            },
-                            onNotes = { showNotes = true },
-                            onChapters = { showChapters = true },
-                            onSync = onSync,
-                            onFonts = { showFonts = true },
-                            onTts = {
-                                if (ttsState.active) {
-                                    ttsController.stop()
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                                        PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    ttsController.start(
-                                        parsed = parsed,
-                                        position = currentPosition,
-                                        newSettings = settings,
-                                        bookId = bookId,
-                                        bookFile = assets?.file,
-                                        bookFormat = assets?.format,
+            if (ttsBarVisible) {
+                TtsPlayerBar(
+                    state = ttsState,
+                    speed = settings.ttsSpeed,
+                    onTogglePlayPause = ttsController::togglePlayPause,
+                    onPrevious = ttsController::previous,
+                    onNext = ttsController::next,
+                    onStop = ttsController::stop,
+                    onSpeedChange = viewModel::setTtsSpeed,
+                    onVoiceChange = { voice ->
+                        if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
+                        else viewModel.setTtsSileroVoice(voice)
+                    },
+                    onEngineChange = viewModel::setTtsEngine,
+                    onSleepTimerChange = ttsController::setSleepTimer,
+                    cornerInset = cornerInset,
+                    navigationPadding = !bottomHandlesInsets,
+                )
+            }
+            if (showBottomBar) {
+                ReaderBottomBar(
+                    progress = percent,
+                    ticks = ticks,
+                    clock = clock,
+                    percent = percentText,
+                    showClock = settings.showClock,
+                    showPercent = settings.showStatus,
+                    showProgress = settings.showProgress,
+                    bookmarked = currentBookmarked,
+                    bookmarkTicks = bookmarkTicks,
+                    progressLoading = paginating,
+                    onSeek = ::seek,
+                    onSearch = { showSearch = true },
+                    onToggleBookmark = {
+                        val existing = currentPageBookmark
+                        if (existing != null) {
+                            viewModel.deleteBookmark(existing.id)
+                        } else {
+                            currentPosition?.let { position ->
+                                val preview = currentPage?.let { page ->
+                                    val chapterTitle = parsed.chapters
+                                        .getOrNull(page.chapterIndex)?.title
+                                    bookmarkDefaultName(
+                                        chapterTitle,
+                                        page.image?.alt ?: page.content.text,
                                     )
-                                    TtsPlayback.start(context)
-                                }
-                            },
-                            ttsActive = ttsState.active && ttsState.bookId == bookId,
-                            cornerInset = cornerInset,
-                        )
-                    }
+                                }.orEmpty()
+                                pendingBookmark = position to preview
+                            }
+                        }
+                    },
+                    onNotes = { showNotes = true },
+                    onChapters = { showChapters = true },
+                    onSync = onSync,
+                    onFonts = { showFonts = true },
+                    onTts = {
+                        if (ttsState.active) {
+                            ttsController.stop()
+                        } else {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            ttsController.start(
+                                parsed = parsed,
+                                position = currentPosition,
+                                newSettings = settings,
+                                bookId = bookId,
+                                bookFile = assets?.file,
+                                bookFormat = assets?.format,
+                            )
+                            TtsPlayback.start(context)
+                        }
+                    },
+                    ttsActive = ttsBarVisible,
+                    cornerInset = cornerInset,
+                )
+            } else if (showFullscreenOverlay) {
+                ReaderFullscreenOverlay(
+                    progress = percent,
+                    ticks = ticks,
+                    clock = clock.takeIf { settings.fullscreenClock },
+                    percent = percentText.takeIf { settings.fullscreenProgress },
+                    showProgress = settings.fullscreenProgress,
+                    onSeek = ::seek,
+                    bookmarkTicks = bookmarkTicks,
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerInset = cornerInset,
+                )
+            }
         }
 
         SelectionOverlay(
@@ -2600,19 +2658,6 @@ private fun PagedReader(
             )
         }
 
-        if (!chromeVisible) {
-            ReaderFullscreenOverlay(
-                progress = percent,
-                ticks = ticks,
-                clock = clock.takeIf { settings.fullscreenClock },
-                percent = percentText.takeIf { settings.fullscreenProgress },
-                showProgress = settings.fullscreenProgress,
-                onSeek = ::seek,
-                bookmarkTicks = bookmarkTicks,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                cornerInset = cornerInset,
-            )
-        }
     }
 
     if (showSettings) {
@@ -2650,6 +2695,7 @@ private fun PagedReader(
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
             bookAuthor = parsed.author.orEmpty(),
+            bookTitle = title,
         )
     }
     if (showSearch) {
@@ -2699,6 +2745,7 @@ private fun PagedReader(
         deletingQuote = deletingQuote,
         colorNames = settings.quoteColorNames,
         bookAuthor = parsed.author.orEmpty(),
+        bookTitle = title,
         viewModel = viewModel,
         onQuoteMenuChange = { quoteMenu = it },
         onEditingQuoteChange = { editingQuote = it },

@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.reader.app.R
@@ -64,6 +65,10 @@ data class TtsUiState(
     val voice: String = "",
     val voices: List<TtsVoiceOption> = emptyList(),
     val error: String? = null,
+    /** Таймер сна: выбранная длительность в минутах (0 — выключен). */
+    val sleepTimerMinutes: Int = 0,
+    /** Момент срабатывания таймера сна (SystemClock.elapsedRealtime(), 0 — выключен). */
+    val sleepTimerDeadlineMs: Long = 0L,
 )
 
 /**
@@ -93,6 +98,12 @@ class TtsController(private val context: Context) {
     private var noteTexts: Map<String, String> = emptyMap()
     private var noteLoadJob: Job? = null
     private var startToken = 0
+
+    // ---------- Таймер сна ----------
+
+    private var sleepTimerJob: Job? = null
+    private var sleepTimerDurationMs = 0L
+    private var sleepTimerDeadlineMs = 0L
 
     // ---------- Silero ----------
 
@@ -230,6 +241,7 @@ class TtsController(private val context: Context) {
         desiredPlaying = false
         playToken++
         startToken++
+        if (clearState) resetSleepTimer()
         noteLoadJob?.cancel()
         noteLoadJob = null
         sileroJob?.cancel()
@@ -261,6 +273,8 @@ class TtsController(private val context: Context) {
                     engine = settings.ttsEngine,
                     speed = settings.ttsSpeed,
                     voice = configuredVoice(settings),
+                    sleepTimerMinutes = 0,
+                    sleepTimerDeadlineMs = 0L,
                 )
             }
         }
@@ -274,10 +288,67 @@ class TtsController(private val context: Context) {
 
     // ---------- Управление плеером ----------
 
+    /**
+     * Таймер сна: если до истечения [minutes] минут не было активности
+     * пользователя, воспроизведение останавливается. 0 — выключить таймер.
+     */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (minutes <= 0 || !_state.value.active) {
+            sleepTimerDurationMs = 0L
+            sleepTimerDeadlineMs = 0L
+            _state.update { it.copy(sleepTimerMinutes = 0, sleepTimerDeadlineMs = 0L) }
+            return
+        }
+        val durationMs = minutes * 60_000L
+        sleepTimerDurationMs = durationMs
+        sleepTimerDeadlineMs = SystemClock.elapsedRealtime() + durationMs
+        _state.update {
+            it.copy(sleepTimerMinutes = minutes, sleepTimerDeadlineMs = sleepTimerDeadlineMs)
+        }
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                val remaining = sleepTimerDeadlineMs - SystemClock.elapsedRealtime()
+                if (remaining <= 0L) {
+                    sleepTimerDurationMs = 0L
+                    sleepTimerDeadlineMs = 0L
+                    sleepTimerJob = null
+                    _state.update { it.copy(sleepTimerMinutes = 0, sleepTimerDeadlineMs = 0L) }
+                    if (desiredPlaying || _state.value.loading) pause()
+                    break
+                }
+                delay(remaining)
+            }
+        }
+    }
+
+    /** Любое действие пользователя отодвигает срабатывание таймера сна. */
+    fun noteActivity() {
+        if (sleepTimerDurationMs <= 0L || !_state.value.active) return
+        val deadline = SystemClock.elapsedRealtime() + sleepTimerDurationMs
+        sleepTimerDeadlineMs = deadline
+        // Касания и прокрутка приходят часто: обновляем состояние не чаще раза в секунду,
+        // чтобы не перерисовывать экран на каждое движение пальца.
+        val shown = _state.value.sleepTimerDeadlineMs
+        if (kotlin.math.abs(deadline - shown) >= 1_000L) {
+            _state.update { it.copy(sleepTimerDeadlineMs = deadline) }
+        }
+    }
+
+    private fun resetSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerDurationMs = 0L
+        sleepTimerDeadlineMs = 0L
+    }
+
     fun togglePlayPause() {
         if (!_state.value.active) return
+        noteActivity()
         if (desiredPlaying) pause() else resume()
     }
+
 
     fun pause() {
         if (!_state.value.active || !desiredPlaying) return
@@ -338,6 +409,7 @@ class TtsController(private val context: Context) {
     /** Кнопка «Вперёд»: начало следующей главы. */
     fun next() {
         if (!_state.value.active) return
+        noteActivity()
         val target = navigator?.nextChapter() ?: return
         moveToSegment(target)
     }
@@ -345,6 +417,7 @@ class TtsController(private val context: Context) {
     /** Кнопка «Назад»: начало предыдущей главы. */
     fun previous() {
         if (!_state.value.active) return
+        noteActivity()
         val target = navigator?.previousChapter() ?: return
         moveToSegment(target)
     }
