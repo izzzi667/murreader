@@ -30,6 +30,7 @@ import com.reader.app.data.AppIconTheme
 import com.reader.app.data.AppOrientation
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
 import com.reader.app.ui.LibraryScreen
@@ -52,6 +53,16 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) TtsPlayback.notifyActivity()
         if (ReaderVolumeKeys.handler?.invoke(event) == true) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ReadingStatsRepository.get(applicationContext).onAppForeground()
+    }
+
+    override fun onStop() {
+        ReadingStatsRepository.get(applicationContext).onAppBackground()
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

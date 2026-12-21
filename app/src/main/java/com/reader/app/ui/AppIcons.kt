@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
@@ -121,6 +122,7 @@ object MurIcons {
     val Photo = AppIconSpec(Icons.Filled.Image)
     val Crop = AppIconSpec(Icons.Filled.Crop)
     val Timer = AppIconSpec(Icons.Filled.Timer)
+    val Progress = AppIconSpec(Icons.Filled.Star)
 }
 
 @Composable

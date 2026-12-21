@@ -21,10 +21,12 @@ import com.reader.app.data.KosyncRepository
 import com.reader.app.data.KosyncSettings
 import com.reader.app.data.KOSYNC_PERCENT_TOLERANCE
 import com.reader.app.data.LibraryRepository
+import com.reader.app.data.ProgressFeature
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.kosyncProgressDiffers
 import com.reader.app.data.kosyncRemoteIsNewer
@@ -106,6 +108,7 @@ class ReaderViewModel(
     private val annotationsStore = AnnotationsStore(application)
     private val backupManager = BackupManager(application)
     private val kosync = KosyncRepository.get(application)
+    private val statsRepository = ReadingStatsRepository.get(application)
 
     /** Кэш разбивки на страницы: одно и то же открытие книги больше не пересчитывается. */
     internal val pageCache = PageCache(File(application.filesDir, "cache/pages"))
@@ -305,6 +308,7 @@ class ReaderViewModel(
                         bookTitle = _state.value.book?.title.orEmpty(),
                     ),
                 )
+                statsRepository.recordFeature(ProgressFeature.Bookmark)
             }
         }
     }
@@ -344,6 +348,7 @@ class ReaderViewModel(
                     bookTitle = _state.value.book?.title.orEmpty(),
                 ),
             )
+            statsRepository.recordFeature(ProgressFeature.Quote)
         }
     }
 
@@ -368,6 +373,7 @@ class ReaderViewModel(
                     bookTitle = _state.value.book?.title.orEmpty(),
                 ),
             )
+            statsRepository.recordFeature(ProgressFeature.Quote)
         }
     }
 
@@ -420,6 +426,8 @@ class ReaderViewModel(
     fun savePosition(position: BookPosition, percent: Float) {
         lastPosition = position
         lastPercent = percent
+        statsRepository.touchReading()
+        statsRepository.recordProgress(_state.value.book, percent)
         viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
         enqueueAutomaticPush(position, percent)
     }
@@ -427,6 +435,8 @@ class ReaderViewModel(
     fun savePagePosition(position: BookPosition, percent: Float) {
         lastPosition = position
         lastPercent = percent
+        statsRepository.touchReading()
+        statsRepository.recordProgress(_state.value.book, percent)
         viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
         enqueueAutomaticPush(position, percent)
     }
@@ -443,7 +453,15 @@ class ReaderViewModel(
     /** Запоминает позицию сразу, не дожидаясь отложенной записи в DataStore. */
     fun trackPosition(position: BookPosition, percent: Float? = null) {
         lastPosition = position
-        if (percent != null) lastPercent = percent.coerceIn(0f, 1f)
+        if (percent != null) {
+            lastPercent = percent.coerceIn(0f, 1f)
+            statsRepository.recordProgress(_state.value.book, lastPercent)
+        }
+        statsRepository.touchReading()
+    }
+
+    override fun resetProgressStats() {
+        statsRepository.resetAll()
     }
 
     // ---------- Синхронизация KOSync ----------

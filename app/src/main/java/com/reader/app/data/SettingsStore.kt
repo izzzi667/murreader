@@ -73,6 +73,10 @@ data class ReaderSettings(
     val librarySort: LibrarySort = LibrarySort.Added,
     /** Проигрывать анимацию раскрытия книги при открытии. */
     val libraryOpenAnimation: Boolean = true,
+    /** Показывать блок «Прогресс» на главной странице (по умолчанию выключен). */
+    val progressBlockEnabled: Boolean = false,
+    /** Цель чтения в минутах в день; 0 — без цели. */
+    val dailyGoalMinutes: Int = 0,
     /** Ориентация экрана: автоматически, портрет или альбомная. */
     val orientation: AppOrientation = AppOrientation.Auto,
     /** В альбомной ориентации показывать две колонки текста (постраничный режим). */
@@ -161,6 +165,8 @@ class SettingsStore(private val context: Context) {
             libraryViewMode = p[KEY_LIBRARY_VIEW_MODE].toEnum(LibraryViewMode.Grid),
             librarySort = p[KEY_LIBRARY_SORT].toEnum(LibrarySort.Added),
             libraryOpenAnimation = p[KEY_LIBRARY_OPEN_ANIMATION] ?: true,
+            progressBlockEnabled = p[KEY_PROGRESS_BLOCK_ENABLED] ?: false,
+            dailyGoalMinutes = (p[KEY_DAILY_GOAL_MINUTES] ?: 0).coerceIn(0, 600),
             orientation = p[KEY_ORIENTATION].toEnum(AppOrientation.Auto),
             twoColumnLandscape = p[KEY_TWO_COLUMN_LANDSCAPE] ?: false,
             progressDisplay = p[KEY_PROGRESS_DISPLAY].toEnum(ProgressDisplay.Percent),
@@ -290,6 +296,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateLibraryOpenAnimation(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_LIBRARY_OPEN_ANIMATION] = enabled }
+    }
+
+    suspend fun updateProgressBlockEnabled(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_PROGRESS_BLOCK_ENABLED] = enabled }
+    }
+
+    suspend fun updateDailyGoalMinutes(minutes: Int) {
+        context.readerDataStore.edit { it[KEY_DAILY_GOAL_MINUTES] = minutes.coerceIn(0, 600) }
     }
 
     suspend fun updateOrientation(orientation: AppOrientation) {
@@ -550,6 +564,8 @@ class SettingsStore(private val context: Context) {
         val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
         val KEY_LIBRARY_OPEN_ANIMATION = booleanPreferencesKey("library_open_animation")
+        val KEY_PROGRESS_BLOCK_ENABLED = booleanPreferencesKey("progress_block_enabled")
+        val KEY_DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val KEY_ORIENTATION = stringPreferencesKey("app_orientation")
         val KEY_TWO_COLUMN_LANDSCAPE = booleanPreferencesKey("two_columns_landscape")
         val KEY_PROGRESS_DISPLAY = stringPreferencesKey("progress_display")

@@ -13,6 +13,7 @@ import com.reader.app.data.BookFormat
 import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.BookPosition
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.SileroTtsException
 import com.reader.app.data.SPEECH_TEXT_VERSION
@@ -37,6 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -104,6 +107,19 @@ class TtsController(private val context: Context) {
     private var sleepTimerJob: Job? = null
     private var sleepTimerDurationMs = 0L
     private var sleepTimerDeadlineMs = 0L
+
+    init {
+        // Учёт времени озвучки для прогресса: считается только реальное воспроизведение.
+        val stats = ReadingStatsRepository.get(context)
+        scope.launch {
+            state
+                .map { if (it.active && it.playing) it.bookId else null }
+                .distinctUntilChanged()
+                .collect { playingBookId ->
+                    stats.setListening(playingBookId != null, playingBookId.orEmpty())
+                }
+        }
+    }
 
     // ---------- Silero ----------
 

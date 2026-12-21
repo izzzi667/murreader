@@ -16,13 +16,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** Резервная копия: все ключи хранилища с типизированными значениями. */
+/** Резервная копия: все ключи хранилища с типизированными значениями и локальная статистика. */
 @Serializable
 data class ReaderBackup(
-    val version: Int = 1,
+    val version: Int = 2,
     val createdAt: Long = 0L,
     /** Имя ключа → значение с префиксом типа (см. [BackupCodec]). */
     val preferences: Map<String, String> = emptyMap(),
+    /** Статистика активности и достижения (файл stats/activity.json). */
+    val progress: ProgressData? = null,
 )
 
 /**
@@ -64,10 +66,12 @@ class BackupManager(private val context: Context) {
     suspend fun export(): String {
         val preferences = context.readerDataStore.data.first().asMap()
             .filterKeys { it.name !in SENSITIVE_KEYS }
+        val progress = ReadingStatsRepository.get(context).snapshot()
         return json.encodeToString(
             ReaderBackup(
                 createdAt = System.currentTimeMillis(),
                 preferences = preferences.entries.associate { (key, value) -> key.name to BackupCodec.encode(value) },
+                progress = progress,
             ),
         )
     }
@@ -93,7 +97,10 @@ class BackupManager(private val context: Context) {
                 }
             }
         }
-        return values.size
+        backup.progress?.let { progress ->
+            ReadingStatsRepository.get(context).replaceData(progress)
+        }
+        return values.size + if (backup.progress != null) 1 else 0
     }
 
     /** Сохраняет копию в файл, выбранный пользователем через SAF. */

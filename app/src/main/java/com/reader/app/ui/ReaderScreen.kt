@@ -120,6 +120,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
@@ -128,6 +131,8 @@ import com.reader.app.data.BookPosition
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.ProgressDisplay
+import com.reader.app.data.ProgressFeature
+import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
@@ -464,6 +469,35 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
         settings.ttsCustomCertificate,
     ) {
         ttsController.onSettingsChanged(settings)
+    }
+
+    // Учёт времени чтения: сессия живёт, пока экран читалки активен (STARTED..STOPPED).
+    val statsRepository = remember { ReadingStatsRepository.get(app) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val trackedBook = state.book
+    DisposableEffect(trackedBook?.id, lifecycleOwner) {
+        val book = trackedBook
+        if (book == null) {
+            onDispose {}
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> statsRepository.beginReading(book)
+                    Lifecycle.Event.ON_RESUME -> statsRepository.resumeReading(book.id)
+                    Lifecycle.Event.ON_PAUSE -> statsRepository.pauseReading(book.id)
+                    Lifecycle.Event.ON_STOP -> statsRepository.endReading(book.id)
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                statsRepository.beginReading(book)
+            }
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                statsRepository.endReading(book.id)
+            }
+        }
     }
 
     // Яркость и режим «не гасить экран» действуют только на экране чтения.
@@ -1138,7 +1172,11 @@ private fun ScrolledReader(
                                     },
                                     onTap = { _, _, note ->
                                         when {
-                                            note != null -> scope.openNote(note, assets, noteNotFound) { shownNote = it }
+                                            note != null -> {
+                                                ReadingStatsRepository.get(context)
+                                                    .recordFeature(ProgressFeature.Footnote)
+                                                scope.openNote(note, assets, noteNotFound) { shownNote = it }
+                                            }
                                             selection != null -> clearSelection()
                                             else -> chromeVisible = !chromeVisible
                                         }
@@ -2458,6 +2496,8 @@ private fun PagedReader(
                                         },
                                         onOpenNote = { note, page ->
                                             shownNotePage = page
+                                            ReadingStatsRepository.get(context)
+                                                .recordFeature(ProgressFeature.Footnote)
                                             scope.openNote(note, assets, noteNotFound) { shownNote = it }
                                         },
                                         onClearSelection = ::clearSelection,

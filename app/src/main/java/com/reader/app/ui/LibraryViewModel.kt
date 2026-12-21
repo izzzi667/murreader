@@ -19,7 +19,10 @@ import com.reader.app.data.QuoteCardsStore
 import com.reader.app.data.QuoteExport
 import com.reader.app.data.QuoteExportFormat
 import com.reader.app.data.QuoteColor
+import com.reader.app.data.ProgressData
+import com.reader.app.data.ProgressFeature
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.CoverExtractor
@@ -59,6 +62,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val annotationsStore = AnnotationsStore(application)
     private val quoteCardsStore = QuoteCardsStore(application)
     private val backupManager = BackupManager(application)
+    private val statsRepository = ReadingStatsRepository.get(application)
     private val textCache = BookTextCache(File(application.filesDir, "cache/text"))
     private val pageCache = PageCache(File(application.filesDir, "cache/pages"))
     private val _state = MutableStateFlow(LibraryUiState())
@@ -67,6 +71,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Настройки нужны для названий цветов цитат. */
     val settings: StateFlow<ReaderSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
+
+    /** Локальная статистика чтения, озвучки и достижений. */
+    val progressData: StateFlow<ProgressData> = statsRepository.data
+
+    /** Новые достижения, ожидающие показа уведомлением. */
+    val progressUnlocks: StateFlow<List<String>> = statsRepository.recentUnlocks
 
     /** Книги, для которых обложку уже пытались извлечь (чтобы не повторять на каждый refresh). */
     private val coverChecked = mutableSetOf<String>()
@@ -253,12 +263,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _state.update { state ->
             state.copy(books = state.books.map { if (it.id == book.id) updated else it })
         }
+        if (liked) statsRepository.recordFeature(ProgressFeature.Like)
         viewModelScope.launch { repository.updateBook(updated) }
     }
 
     fun toggleBookLiked(book: Book) = setBookLiked(book, !book.liked)
 
     fun setLibraryViewMode(mode: LibraryViewMode) {
+        if (mode == LibraryViewMode.Shelf) statsRepository.recordFeature(ProgressFeature.Shelf)
         viewModelScope.launch { settingsStore.updateLibraryViewMode(mode) }
     }
 
@@ -269,9 +281,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun bookFile(book: Book): File = repository.booksFile(book)
 
     fun setBookRead(book: Book, read: Boolean) {
+        if (read) statsRepository.recordBookFinished(book)
         viewModelScope.launch {
             if (read) settingsStore.markBookRead(book.id) else settingsStore.markBookUnread(book.id)
         }
+    }
+
+    fun consumeProgressUnlock(id: String) {
+        statsRepository.consumeUnlock(id)
+    }
+
+    override fun resetProgressStats() {
+        statsRepository.resetAll()
     }
 
     override suspend fun exportBackup(uri: Uri): String = runCatching {

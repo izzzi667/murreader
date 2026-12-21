@@ -443,6 +443,8 @@ private fun QuoteCardEditorOverlay(
             }.isSuccess
             busy = false
             if (ok) {
+                com.reader.app.data.ReadingStatsRepository.get(context)
+                    .recordFeature(com.reader.app.data.ProgressFeature.PhotoQuote)
                 if (share) shareQuoteCard(context, store.imageFile(card))
                 Toast.makeText(
                     context,

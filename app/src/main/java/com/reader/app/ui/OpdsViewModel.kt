@@ -11,6 +11,8 @@ import com.reader.app.data.OpdsEntry
 import com.reader.app.data.OpdsFeed
 import com.reader.app.data.OpdsHttpException
 import com.reader.app.data.OpdsRepository
+import com.reader.app.data.ProgressFeature
+import com.reader.app.data.ReadingStatsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +52,7 @@ data class OpdsUiState(
 class OpdsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = OpdsRepository(application)
+    private val statsRepository = ReadingStatsRepository.get(application)
     private val _state = MutableStateFlow(OpdsUiState())
     val state: StateFlow<OpdsUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
@@ -244,6 +247,7 @@ class OpdsViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Обложка догружается отдельно и не задерживает сообщение об успешном импорте.
             if (book != null) {
+                statsRepository.recordFeature(ProgressFeature.Opds)
                 launch { repository.saveCatalogCover(catalog, entry, book) }
             }
         }

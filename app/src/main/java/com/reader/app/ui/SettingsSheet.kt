@@ -2,6 +2,7 @@ package com.reader.app.ui
 
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -146,6 +147,15 @@ interface SettingsActions {
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
     }
+    fun setProgressBlockEnabled(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateProgressBlockEnabled(enabled) }
+    }
+    fun setDailyGoalMinutes(minutes: Int) {
+        settingsScope.launch { settingsStore.updateDailyGoalMinutes(minutes) }
+    }
+
+    /** Сбрасывает локальную статистику и достижения. */
+    fun resetProgressStats()
     fun setOrientation(orientation: AppOrientation) {
         settingsScope.launch { settingsStore.updateOrientation(orientation) }
     }
@@ -227,6 +237,7 @@ fun SettingsSheet(
         R.string.settings_tab_reader,
         R.string.settings_tab_screen,
         R.string.settings_library,
+        R.string.settings_tab_progress,
         R.string.settings_tab_tts,
         R.string.settings_tab_notes,
         R.string.settings_tab_sources,
@@ -281,10 +292,14 @@ fun SettingsSheet(
                     }
 
                     3 -> SettingsTabScroll(contentModifier) {
-                        TtsSettingsTab(settings, actions)
+                        ProgressTab(settings, actions)
                     }
 
                     4 -> SettingsTabScroll(contentModifier) {
+                        TtsSettingsTab(settings, actions)
+                    }
+
+                    5 -> SettingsTabScroll(contentModifier) {
                         NotesTab(
                             settings = settings,
                             actions = actions,
@@ -295,7 +310,7 @@ fun SettingsSheet(
                         )
                     }
 
-                    5 -> SettingsTabScroll(contentModifier) {
+                    6 -> SettingsTabScroll(contentModifier) {
                         OpdsCatalogsTab()
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         KosyncSettingsTab()
@@ -303,7 +318,7 @@ fun SettingsSheet(
                         TranslationSettingsSection(settings, actions)
                     }
 
-                    6 -> SettingsTabScroll(contentModifier) {
+                    7 -> SettingsTabScroll(contentModifier) {
                         BackupTab(
                             backupMessage = backupMessage,
                             onExport = { exportLauncher.launch("murreader-backup.json") },
@@ -768,6 +783,78 @@ private fun LibraryTab(settings: ReaderSettings, actions: SettingsActions) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProgressTab(settings: ReaderSettings, actions: SettingsActions) {
+    val context = LocalContext.current
+    var confirmReset by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.progress_title), style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.progress_show_block), Modifier.weight(1f))
+        Switch(
+            checked = settings.progressBlockEnabled,
+            onCheckedChange = actions::setProgressBlockEnabled,
+        )
+    }
+    Text(
+        stringResource(R.string.progress_show_block_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        stringResource(R.string.progress_local_only),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    HorizontalDivider()
+    Text(stringResource(R.string.progress_goal_title), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0, 10, 15, 20, 30, 45, 60, 90, 120).forEach { minutes ->
+            FilterChip(
+                selected = settings.dailyGoalMinutes == minutes,
+                onClick = { actions.setDailyGoalMinutes(minutes) },
+                label = {
+                    Text(
+                        if (minutes == 0) {
+                            stringResource(R.string.progress_goal_off)
+                        } else {
+                            stringResource(R.string.progress_goal_minutes, minutes)
+                        },
+                    )
+                },
+            )
+        }
+    }
+    HorizontalDivider()
+    TextButton(onClick = { confirmReset = true }) {
+        Text(
+            stringResource(R.string.progress_reset),
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.progress_reset)) },
+            text = { Text(stringResource(R.string.progress_reset_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    actions.resetProgressStats()
+                    Toast.makeText(context, R.string.progress_reset_done, Toast.LENGTH_SHORT).show()
+                }) {
+                    Text(stringResource(R.string.progress_reset), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

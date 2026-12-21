@@ -153,7 +153,10 @@ fun TranslationSheet(
         state = TranslationSheetState.Loading
         copied = false
         state = try {
-            TranslationSheetState.Done(client.translate(text, config))
+            val result = client.translate(text, config)
+            com.reader.app.data.ReadingStatsRepository.get(context)
+                .recordFeature(com.reader.app.data.ProgressFeature.Translation)
+            TranslationSheetState.Done(result)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

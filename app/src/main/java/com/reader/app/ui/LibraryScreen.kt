@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,10 +126,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
+import com.reader.app.data.AchievementState
 import com.reader.app.data.Book
 import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.Bookmark
+import com.reader.app.data.Gamification
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.ProgressDisplay
@@ -265,6 +269,8 @@ fun LibraryScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val progressData by viewModel.progressData.collectAsStateWithLifecycle()
+    val pendingUnlocks by viewModel.progressUnlocks.collectAsStateWithLifecycle()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.import(uris)
     }
@@ -298,6 +304,13 @@ fun LibraryScreen(
     var authorQuery by rememberSaveable { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
+    var selectedAchievement by remember { mutableStateOf<AchievementState?>(null) }
+    var shareRequest by remember { mutableStateOf<ProgressShareRequest?>(null) }
+
+    // Если раздел «Прогресс» выключили в настройках, не оставляем пользователя на пустой вкладке.
+    LaunchedEffect(settings.progressBlockEnabled) {
+        if (!settings.progressBlockEnabled && tab == 4) tab = 0
+    }
     val quoteCount = state.quotes.values.sumOf { it.size }
     val bookmarkCount = state.bookmarks.values.sumOf { it.size }
     val bookmarkCounts = remember(state.bookmarks) { state.bookmarks.mapValues { it.value.size } }
@@ -354,13 +367,28 @@ fun LibraryScreen(
         viewModel.consumeMessage()
     }
 
+    // Новые достижения показываем по одному в снекбаре и убираем из очереди.
+    LaunchedEffect(pendingUnlocks) {
+        val id = pendingUnlocks.firstOrNull() ?: return@LaunchedEffect
+        val def = Gamification.achievementById(id)
+        if (def != null) {
+            val title = context.getString(def.titleRes)
+            snackbarHostState.showSnackbar(
+                context.getString(R.string.progress_unlock_message, title),
+            )
+        }
+        viewModel.consumeProgressUnlock(id)
+    }
+
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
                     title = {
                         Text(
-                            stringResource(R.string.library_title),
+                            stringResource(
+                                if (tab == 4) R.string.progress_title else R.string.library_title,
+                            ),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -534,6 +562,20 @@ fun LibraryScreen(
                         label = { Text(stringResource(R.string.bookmarks)) },
                         colors = itemColors,
                     )
+                    if (settings.progressBlockEnabled) {
+                        NavigationBarItem(
+                            selected = tab == 4,
+                            onClick = {
+                                selectedAuthor = null
+                                tab = 4
+                            },
+                            icon = {
+                                AppIcon(MurIcons.Progress, contentDescription = null)
+                            },
+                            label = { Text(stringResource(R.string.progress_title)) },
+                            colors = itemColors,
+                        )
+                    }
                 }
             }
         },
@@ -632,7 +674,7 @@ fun LibraryScreen(
                     onDeleteCard = viewModel::deleteQuoteCard,
                 )
 
-                else -> BookmarksTab(
+                3 -> BookmarksTab(
                     bookmarks = state.bookmarks,
                     books = state.books,
                     coverFile = viewModel::coverFile,
@@ -641,6 +683,13 @@ fun LibraryScreen(
                         onOpenBookAt(book.id, position)
                     },
                     onDelete = viewModel::deleteBookmark,
+                )
+
+                else -> ProgressScreen(
+                    data = progressData,
+                    goalMinutes = settings.dailyGoalMinutes,
+                    onShareHeatmap = { shareRequest = ProgressShareRequest.Heatmap },
+                    onAchievementClick = { selectedAchievement = it },
                 )
             }
 
@@ -747,6 +796,25 @@ fun LibraryScreen(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
+        )
+    }
+
+    selectedAchievement?.let { achievement ->
+        AchievementDialog(
+            state = achievement,
+            onDismiss = { selectedAchievement = null },
+            onShare = {
+                shareRequest = ProgressShareRequest.Achievement(achievement.def.id)
+                selectedAchievement = null
+            },
+        )
+    }
+
+    shareRequest?.let { request ->
+        ProgressShareDialog(
+            request = request,
+            data = progressData,
+            onDismiss = { shareRequest = null },
         )
     }
 }
