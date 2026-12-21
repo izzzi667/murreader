@@ -4,13 +4,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Формат файла для выгрузки цитат. */
-enum class QuoteExportFormat(val extension: String, val mimeType: String) {
+/** Формат файла для выгрузки цитат и закладок. */
+enum class NotesExportFormat(val extension: String, val mimeType: String) {
     Txt("txt", "text/plain"),
     Csv("csv", "text/csv"),
 }
 
-/** Одна строка выгрузки: цитата с данными книги и меток. */
+/** Одна строка выгрузки: цитата с данными книги, меток и комментария. */
 data class QuoteExportItem(
     val bookTitle: String,
     val author: String?,
@@ -19,13 +19,14 @@ data class QuoteExportItem(
     val chapter: Int,
     val paragraph: Int,
     val createdAt: Long,
+    val comment: String,
 )
 
 /** Формирует текст выгрузки всех цитат (TXT или CSV) без привязки к Android. */
 object QuoteExport {
 
     fun render(
-        format: QuoteExportFormat,
+        format: NotesExportFormat,
         quotes: Map<String, List<Quote>>,
         books: List<Book>,
         colorNames: Map<QuoteColor, String>,
@@ -33,8 +34,8 @@ object QuoteExport {
     ): String {
         val items = collect(quotes, books, colorNames, deletedBookLabel)
         return when (format) {
-            QuoteExportFormat.Txt -> renderTxt(items)
-            QuoteExportFormat.Csv -> renderCsv(items)
+            NotesExportFormat.Txt -> renderTxt(items)
+            NotesExportFormat.Csv -> renderCsv(items)
         }
     }
 
@@ -59,6 +60,7 @@ object QuoteExport {
                     chapter = quote.position.chapterIndex + 1,
                     paragraph = quote.position.paragraphIndex + 1,
                     createdAt = quote.createdAt,
+                    comment = quote.comment.trim(),
                 )
             }
         }.sortedWith(
@@ -91,6 +93,9 @@ object QuoteExport {
             }.joinToString(" · ")
             appendLine("[${index + 1}] $details")
             appendLine(item.text)
+            if (item.comment.isNotEmpty()) {
+                appendLine("Комментарий: ${item.comment}")
+            }
             appendLine()
         }
     }
@@ -98,13 +103,14 @@ object QuoteExport {
     private fun renderCsv(items: List<QuoteExportItem>): String = buildString {
         // BOM помогает Excel правильно открыть русский UTF-8 CSV.
         append('\uFEFF')
-        appendLine(csvRow("Книга", "Автор", "Цитата", "Цвета", "Глава", "Абзац", "Дата"))
+        appendLine(csvRow("Книга", "Автор", "Цитата", "Комментарий", "Цвета", "Глава", "Абзац", "Дата"))
         items.forEach { item ->
             appendLine(
                 csvRow(
                     item.bookTitle,
                     item.author.orEmpty(),
                     item.text,
+                    item.comment,
                     item.colors.joinToString(", "),
                     item.chapter.toString(),
                     item.paragraph.toString(),

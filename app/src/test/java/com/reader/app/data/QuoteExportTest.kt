@@ -33,6 +33,7 @@ class QuoteExportTest {
                 createdAt = 1_797_746_854_000L,
                 colors = listOf(QuoteColor.Blue, QuoteColor.Yellow),
                 bookTitle = "Война и мир",
+                comment = "Важная мысль о войне",
             ),
         ),
         "b2" to listOf(
@@ -68,7 +69,7 @@ class QuoteExportTest {
     @Test
     fun `txt export includes quotes from all books`() {
         val text = QuoteExport.render(
-            QuoteExportFormat.Txt,
+            NotesExportFormat.Txt,
             quotes,
             books,
             colorNames,
@@ -83,12 +84,13 @@ class QuoteExportTest {
         assertTrue(text.contains("Глава 8, абзац 15"))
         assertTrue(text.contains("Голубой, Жёлтый"))
         assertTrue(text.contains("Первая строка,\nвторая строка"))
+        assertTrue(text.contains("Комментарий: Важная мысль о войне"))
     }
 
     @Test
     fun `csv export escapes fields and starts with BOM`() {
         val csv = QuoteExport.render(
-            QuoteExportFormat.Csv,
+            NotesExportFormat.Csv,
             quotes,
             books,
             colorNames,
@@ -96,10 +98,14 @@ class QuoteExportTest {
         )
         assertTrue(csv.startsWith("\uFEFF"))
         val lines = csv.removePrefix("\uFEFF").trimEnd().lines()
-        assertEquals("\"Книга\",\"Автор\",\"Цитата\",\"Цвета\",\"Глава\",\"Абзац\",\"Дата\"", lines.first())
+        assertEquals(
+            "\"Книга\",\"Автор\",\"Цитата\",\"Комментарий\",\"Цвета\",\"Глава\",\"Абзац\",\"Дата\"",
+            lines.first(),
+        )
         val warLine = lines.first { it.contains("Война и мир") }
         assertTrue(warLine.contains("\"Толстой Л.Н.\""))
         assertTrue(warLine.contains("\"Война — это «неприятность», как сказал князь Андрей.\""))
+        assertTrue(warLine.contains("\"Важная мысль о войне\""))
         assertTrue(warLine.contains("\"Голубой, Жёлтый\""))
         val multiLineIndex = lines.indexOfFirst { it.contains("\"Первая строка,") }
         assertTrue(multiLineIndex >= 0)

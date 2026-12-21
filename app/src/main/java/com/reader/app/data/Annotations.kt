@@ -27,6 +27,8 @@ data class Bookmark(
     val createdAt: Long = 0L,
     /** Название книги на момент сохранения: переживает удаление книги. */
     val bookTitle: String = "",
+    /** Комментарий пользователя к закладке. */
+    val comment: String = "",
 )
 
 /** Цвет цитаты: хранится именем, показывается оттенком в списке заметок. */
@@ -54,6 +56,8 @@ data class Quote(
     /** Конец цитаты в другой позиции для цитат на несколько абзацев или страниц. */
     val endPosition: BookPosition? = null,
     val bookTitle: String = "",
+    /** Комментарий пользователя к цитате. */
+    val comment: String = "",
 ) {
     /** Все цвета с учётом записей, сохранённых до появления списка цветов. */
     val displayColors: List<QuoteColor> get() = colors.ifEmpty { listOf(color) }
@@ -122,6 +126,16 @@ class AnnotationsStore(private val context: Context) {
         context.readerDataStore.edit { prefs ->
             val key = bookmarksKey(bookId)
             prefs[key] = json.encodeToString(prefs[key].decodeList<Bookmark>().filterNot { it.id == bookmarkId })
+        }
+    }
+
+    /** Полностью обновляет закладку с тем же id (название, комментарий, позиция). */
+    suspend fun updateBookmark(bookId: String, bookmark: Bookmark) {
+        context.readerDataStore.edit { prefs ->
+            val key = bookmarksKey(bookId)
+            prefs[key] = json.encodeToString(
+                prefs[key].decodeList<Bookmark>().map { if (it.id == bookmark.id) bookmark else it },
+            )
         }
     }
 

@@ -296,7 +296,7 @@ class ReaderViewModel(
      * Готовит закладку, если в книге на этой позиции ещё нет такой же.
      * Повторное добавление не удаляет существующую закладку.
      */
-    fun addBookmark(position: BookPosition, preview: String) {
+    fun addBookmark(position: BookPosition, preview: String, comment: String = "") {
         viewModelScope.launch {
             if (bookmarks.value.any { it.position == position }) return@launch
             annotationsStore.addBookmark(
@@ -307,9 +307,20 @@ class ReaderViewModel(
                     preview = preview,
                     createdAt = System.currentTimeMillis(),
                     bookTitle = _state.value.book?.title.orEmpty(),
+                    comment = comment.trim(),
                 ),
             )
             statsRepository.recordFeature(ProgressFeature.Bookmark)
+        }
+    }
+
+    fun updateBookmark(id: String, preview: String, comment: String) {
+        val existing = bookmarks.value.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch {
+            annotationsStore.updateBookmark(
+                bookId,
+                existing.copy(preview = preview.trim(), comment = comment.trim()),
+            )
         }
     }
 
@@ -385,8 +396,8 @@ class ReaderViewModel(
         viewModelScope.launch { annotationsStore.setQuoteColors(bookId, id, colors) }
     }
 
-    /** Меняет текст и цвета существующей цитаты, сохраняя её позицию в книге. */
-    fun updateQuote(id: String, text: String, colors: List<QuoteColor>) {
+    /** Меняет текст, цвета и комментарий цитаты, сохраняя её позицию в книге. */
+    fun updateQuote(id: String, text: String, colors: List<QuoteColor>, comment: String = "") {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         val existing = quotes.value.firstOrNull { it.id == id } ?: return
@@ -398,6 +409,7 @@ class ReaderViewModel(
                     text = trimmed,
                     colors = picked,
                     color = picked.first(),
+                    comment = comment.trim(),
                 ),
             )
         }

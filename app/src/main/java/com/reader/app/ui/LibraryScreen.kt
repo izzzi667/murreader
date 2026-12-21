@@ -140,7 +140,7 @@ import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteCard
 import com.reader.app.data.QuoteColor
-import com.reader.app.data.QuoteExportFormat
+import com.reader.app.data.NotesExportFormat
 import com.reader.app.data.TtsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -686,6 +686,8 @@ fun LibraryScreen(
                         onOpenBookAt(book.id, position)
                     },
                     onDelete = viewModel::deleteBookmark,
+                    onUpdate = viewModel::updateBookmark,
+                    onExport = viewModel::exportBookmarks,
                 )
 
                 else -> ProgressScreen(
@@ -1809,6 +1811,10 @@ private fun BookSpine(
     val base = SpinePalette[hash % SpinePalette.size]
     val textColor = Color(0xFFFFE7B5)
     val ribbonHeight = if (bookmarkCount > 0) 22.dp else 0.dp
+    // Над корешком всегда оставляем место под ленты и сердечко «Понравилась»:
+    // иначе без закладок сердечко перекрывалось самим корешком.
+    val heartHeight = if (book.liked) 22.dp else 0.dp
+    val topExtra = maxOf(ribbonHeight, heartHeight)
     val spineShape = RoundedCornerShape(
         topStart = 6.dp,
         topEnd = 6.dp,
@@ -1819,25 +1825,9 @@ private fun BookSpine(
     Box(
         Modifier
             .width(width)
-            .height(height + ribbonHeight),
+            .height(height + topExtra),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (book.liked) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .size(22.dp)
-                    .clickable(onClick = onToggleLiked),
-                contentAlignment = Alignment.Center,
-            ) {
-                AppIcon(
-                    MurIcons.Favorite,
-                    contentDescription = stringResource(R.string.unlike_book),
-                    tint = LikedHeartColor,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-        }
         if (bookmarkCount > 0) {
             val shown = minOf(bookmarkCount, 3)
             val ribbonGap = 2.dp
@@ -2075,6 +2065,22 @@ private fun BookSpine(
                     .requiredWidth((height - 60.dp).coerceAtLeast(40.dp)),
             )
         }
+        if (book.liked) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .size(22.dp)
+                    .clickable(onClick = onToggleLiked),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    MurIcons.Favorite,
+                    contentDescription = stringResource(R.string.unlike_book),
+                    tint = LikedHeartColor,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
     }
 }
 
@@ -2295,8 +2301,8 @@ private fun QuotesTab(
     coverFile: (Book) -> File?,
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
-    onUpdate: (String, String, String, List<QuoteColor>) -> Unit,
-    onExport: (Uri, QuoteExportFormat, Map<QuoteColor, String>, String) -> Unit,
+    onUpdate: (String, String, String, List<QuoteColor>, String) -> Unit,
+    onExport: (Uri, NotesExportFormat, Map<QuoteColor, String>, String) -> Unit,
     cardFile: (QuoteCard) -> File,
     onDeleteCard: (QuoteCard) -> Unit,
 ) {
@@ -2323,14 +2329,14 @@ private fun QuotesTab(
         QuoteColor.Pink to stringResource(R.string.quote_color_pink),
     ) + colorNames
     val exportTxt = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(QuoteExportFormat.Txt.mimeType),
+        ActivityResultContracts.CreateDocument(NotesExportFormat.Txt.mimeType),
     ) { uri ->
-        if (uri != null) onExport(uri, QuoteExportFormat.Txt, colorLabels, deletedBookLabel)
+        if (uri != null) onExport(uri, NotesExportFormat.Txt, colorLabels, deletedBookLabel)
     }
     val exportCsv = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(QuoteExportFormat.Csv.mimeType),
+        ActivityResultContracts.CreateDocument(NotesExportFormat.Csv.mimeType),
     ) { uri ->
-        if (uri != null) onExport(uri, QuoteExportFormat.Csv, colorLabels, deletedBookLabel)
+        if (uri != null) onExport(uri, NotesExportFormat.Csv, colorLabels, deletedBookLabel)
     }
 
     LaunchedEffect(searchOpen) {
@@ -2352,7 +2358,9 @@ private fun QuotesTab(
             .mapNotNull { (bookId, list) ->
                 val book = byId[bookId]
                 val matched = list.filter { quote ->
-                    val matchesQuery = needle.isEmpty() || quote.text.contains(needle, ignoreCase = true)
+                    val matchesQuery = needle.isEmpty() ||
+                        quote.text.contains(needle, ignoreCase = true) ||
+                        quote.comment.contains(needle, ignoreCase = true)
                     val matchesColor = colorFilter == null || colorFilter in quote.displayColors
                     matchesQuery && matchesColor
                 }
@@ -2631,8 +2639,8 @@ private fun QuotesTab(
         QuoteEditDialog(
             quote = quote,
             colorNames = colorNames,
-            onSave = { text, colors ->
-                onUpdate(bookId, quote.id, text, colors)
+            onSave = { text, colors, comment ->
+                onUpdate(bookId, quote.id, text, colors, comment)
                 editingQuote = null
             },
             onDismiss = { editingQuote = null },
@@ -2682,6 +2690,21 @@ internal fun QuoteCard(
                     maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (quote.comment.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.comment),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        quote.comment,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     quote.displayColors.forEach { color ->
@@ -2831,16 +2854,30 @@ private fun BookmarksTab(
     coverFile: (Book) -> File?,
     onOpen: (Book, BookPosition) -> Unit,
     onDelete: (String, String) -> Unit,
+    onUpdate: (String, String, String, String) -> Unit,
+    onExport: (Uri, NotesExportFormat, String) -> Unit,
 ) {
     val byId = remember(books) { books.associateBy { it.id } }
     val clipboard = LocalClipboardManager.current
     var pendingDelete by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
+    var editingBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(BookmarksSort.Date) }
     var sortMenu by remember { mutableStateOf(false) }
+    var exportMenu by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     val deletedBookLabel = stringResource(R.string.deleted_book)
+    val exportTxt = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(NotesExportFormat.Txt.mimeType),
+    ) { uri ->
+        if (uri != null) onExport(uri, NotesExportFormat.Txt, deletedBookLabel)
+    }
+    val exportCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(NotesExportFormat.Csv.mimeType),
+    ) { uri ->
+        if (uri != null) onExport(uri, NotesExportFormat.Csv, deletedBookLabel)
+    }
 
     LaunchedEffect(searchOpen) {
         if (searchOpen) searchFocus.requestFocus()
@@ -2854,7 +2891,10 @@ private fun BookmarksTab(
                 val matched = if (needle.isEmpty()) {
                     list
                 } else {
-                    list.filter { it.preview.contains(needle, ignoreCase = true) }
+                    list.filter {
+                        it.preview.contains(needle, ignoreCase = true) ||
+                            it.comment.contains(needle, ignoreCase = true)
+                    }
                 }
                 if (matched.isEmpty()) return@mapNotNull null
                 val ordered = when (sort) {
@@ -2939,6 +2979,33 @@ private fun BookmarksTab(
                 }
             }
             Box {
+                IconButton(onClick = { exportMenu = true }) {
+                    AppIcon(
+                        MurIcons.Download,
+                        contentDescription = stringResource(R.string.bookmark_export),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bookmark_export_txt)) },
+                        leadingIcon = { AppIcon(MurIcons.Description, contentDescription = null) },
+                        onClick = {
+                            exportMenu = false
+                            exportTxt.launch("murreader-bookmarks.txt")
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bookmark_export_csv)) },
+                        leadingIcon = { AppIcon(MurIcons.Description, contentDescription = null) },
+                        onClick = {
+                            exportMenu = false
+                            exportCsv.launch("murreader-bookmarks.csv")
+                        },
+                    )
+                }
+            }
+            Box {
                 IconButton(onClick = { sortMenu = true }) {
                     AppIcon(
                         MurIcons.Sort,
@@ -2996,6 +3063,7 @@ private fun BookmarksTab(
                                     AnnotatedString(bookmark.preview.ifBlank { bookmark.bookTitle }),
                                 )
                             },
+                            onEdit = { editingBookmark = bookId to bookmark },
                             onDelete = { pendingDelete = bookId to bookmark },
                         )
                     }
@@ -3028,6 +3096,19 @@ private fun BookmarksTab(
             },
         )
     }
+
+    editingBookmark?.let { (bookId, bookmark) ->
+        BookmarkEditDialog(
+            title = stringResource(R.string.edit_bookmark),
+            defaultName = bookmark.preview,
+            initialComment = bookmark.comment,
+            onConfirm = { name, comment ->
+                onUpdate(bookId, bookmark.id, name, comment)
+                editingBookmark = null
+            },
+            onDismiss = { editingBookmark = null },
+        )
+    }
 }
 
 @Composable
@@ -3036,6 +3117,7 @@ private fun BookmarkCard(
     bookAvailable: Boolean,
     onOpen: () -> Unit,
     onCopy: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     Surface(
@@ -3074,6 +3156,21 @@ private fun BookmarkCard(
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (bookmark.comment.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.comment),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        bookmark.comment,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 val position = stringResource(
                     R.string.quote_position,
@@ -3106,6 +3203,16 @@ private fun BookmarkCard(
                             onClick = {
                                 menuOpen = false
                                 onOpen()
+                            },
+                        )
+                    }
+                    if (onEdit != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.edit_bookmark)) },
+                            leadingIcon = { AppIcon(MurIcons.Edit, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
                             },
                         )
                     }

@@ -10,14 +10,15 @@ import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
 import com.reader.app.data.Bookmark
 import com.reader.app.data.BookTextCache
+import com.reader.app.data.BookmarkExport
 import com.reader.app.data.LibraryRepository
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
+import com.reader.app.data.NotesExportFormat
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteCard
 import com.reader.app.data.QuoteCardsStore
 import com.reader.app.data.QuoteExport
-import com.reader.app.data.QuoteExportFormat
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ProgressData
 import com.reader.app.data.ProgressFeature
@@ -214,32 +215,80 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Выгружает все цитаты в выбранный пользователем файл (TXT или CSV). */
     fun exportQuotes(
         uri: Uri,
-        format: QuoteExportFormat,
+        format: NotesExportFormat,
         colorNames: Map<QuoteColor, String>,
         deletedBookLabel: String,
     ) {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val message = runCatching {
-                val text = QuoteExport.render(
-                    format = format,
-                    quotes = _state.value.quotes,
-                    books = _state.value.books,
-                    colorNames = colorNames,
-                    deletedBookLabel = deletedBookLabel,
-                )
-                withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(text.toByteArray(Charsets.UTF_8))
-                    } ?: error("Не удалось открыть файл")
-                }
-                app.getString(R.string.quote_export_saved)
-            }.getOrElse { app.getString(R.string.quote_export_failed) }
+            val message = writeExport(
+                render = {
+                    QuoteExport.render(
+                        format = format,
+                        quotes = _state.value.quotes,
+                        books = _state.value.books,
+                        colorNames = colorNames,
+                        deletedBookLabel = deletedBookLabel,
+                    )
+                },
+                uri = uri,
+                successRes = R.string.quote_export_saved,
+                failedRes = R.string.quote_export_failed,
+            )
             _state.update { it.copy(message = message) }
         }
     }
 
-    fun updateQuote(bookId: String, quoteId: String, text: String, colors: List<QuoteColor>) {
+    /** Выгружает все закладки в выбранный пользователем файл (TXT или CSV). */
+    fun exportBookmarks(
+        uri: Uri,
+        format: NotesExportFormat,
+        deletedBookLabel: String,
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val message = writeExport(
+                render = {
+                    BookmarkExport.render(
+                        format = format,
+                        bookmarks = _state.value.bookmarks,
+                        books = _state.value.books,
+                        deletedBookLabel = deletedBookLabel,
+                    )
+                },
+                uri = uri,
+                successRes = R.string.bookmark_export_saved,
+                failedRes = R.string.bookmark_export_failed,
+            )
+            _state.update { it.copy(message = message) }
+        }
+    }
+
+    private suspend fun writeExport(
+        render: () -> String,
+        uri: Uri,
+        successRes: Int,
+        failedRes: Int,
+    ): String {
+        val app = getApplication<Application>()
+        return runCatching {
+            val text = render()
+            withContext(Dispatchers.IO) {
+                app.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("Не удалось открыть файл")
+            }
+            app.getString(successRes)
+        }.getOrElse { app.getString(failedRes) }
+    }
+
+    fun updateQuote(
+        bookId: String,
+        quoteId: String,
+        text: String,
+        colors: List<QuoteColor>,
+        comment: String = "",
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         val existing = _state.value.quotes[bookId]?.firstOrNull { it.id == quoteId } ?: return
@@ -247,7 +296,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             annotationsStore.updateQuote(
                 bookId,
-                existing.copy(text = trimmed, colors = picked, color = picked.first()),
+                existing.copy(
+                    text = trimmed,
+                    colors = picked,
+                    color = picked.first(),
+                    comment = comment.trim(),
+                ),
+            )
+        }
+    }
+
+    fun updateBookmark(bookId: String, bookmarkId: String, preview: String, comment: String) {
+        val existing = _state.value.bookmarks[bookId]?.firstOrNull { it.id == bookmarkId } ?: return
+        viewModelScope.launch {
+            annotationsStore.updateBookmark(
+                bookId,
+                existing.copy(preview = preview.trim(), comment = comment.trim()),
             )
         }
     }

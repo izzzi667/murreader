@@ -95,6 +95,11 @@
     <string name="quote_export_csv">Экспортировать в CSV</string>
     <string name="quote_export_saved">Цитаты сохранены</string>
     <string name="quote_export_failed">Не удалось сохранить цитаты</string>
+    <string name="bookmark_export">Экспорт закладок</string>
+    <string name="bookmark_export_txt">Экспортировать в TXT</string>
+    <string name="bookmark_export_csv">Экспортировать в CSV</string>
+    <string name="bookmark_export_saved">Закладки сохранены</string>
+    <string name="bookmark_export_failed">Не удалось сохранить закладки</string>
     <string name="backup_export">Сохранить копию</string>
     <string name="backup_import">Восстановить</string>
     <string name="backup_import_confirm">Восстановить данные из копии? Совпадающие записи будут заменены.</string>
@@ -151,7 +156,10 @@
     <string name="note">Примечание</string>
     <string name="note_not_found">Примечание не найдено</string>
     <string name="new_bookmark">Новая закладка</string>
+    <string name="edit_bookmark">Редактировать закладку</string>
     <string name="bookmark_name">Название</string>
+    <string name="comment">Комментарий</string>
+    <string name="comment_hint">Добавьте свой комментарий…</string>
     <string name="save">Сохранить</string>
 
     <!-- Сноски -->

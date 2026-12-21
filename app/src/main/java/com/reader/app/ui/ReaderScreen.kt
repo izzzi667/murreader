@@ -1417,10 +1417,11 @@ private fun ScrolledReader(
         )
     }
     pendingBookmark?.let { (position, defaultName) ->
-        BookmarkNameDialog(
+        BookmarkEditDialog(
+            title = stringResource(R.string.new_bookmark),
             defaultName = defaultName,
-            onConfirm = { name ->
-                viewModel.addBookmark(position, name)
+            onConfirm = { name, comment ->
+                viewModel.addBookmark(position, name, comment)
                 pendingBookmark = null
             },
             onDismiss = { pendingBookmark = null },
@@ -1457,6 +1458,9 @@ private fun ScrolledReader(
                 showBookmarks = false
                 addBookmarkAtCurrentPosition()
             },
+            onUpdateBookmark = { bookmark ->
+                viewModel.updateBookmark(bookmark.id, bookmark.preview, bookmark.comment)
+            },
         )
     }
     if (showQuotes) {
@@ -1469,7 +1473,9 @@ private fun ScrolledReader(
             onDeleteQuote = viewModel::deleteQuote,
             onDismiss = { showQuotes = false },
             colorNames = settings.quoteColorNames,
-            onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
+            onUpdateQuote = { id, text, colors, comment ->
+                viewModel.updateQuote(id, text, colors, comment)
+            },
             bookAuthor = parsed.author.orEmpty(),
             bookTitle = title,
         )
@@ -1817,8 +1823,8 @@ private fun QuoteMenuHost(
         QuoteEditDialog(
             quote = quote,
             colorNames = colorNames,
-            onSave = { text, colors ->
-                viewModel.updateQuote(quote.id, text, colors)
+            onSave = { text, colors, comment ->
+                viewModel.updateQuote(quote.id, text, colors, comment)
                 onEditingQuoteChange(null)
             },
             onDismiss = { onEditingQuoteChange(null) },
@@ -2781,6 +2787,9 @@ private fun PagedReader(
                 showBookmarks = false
                 addBookmarkAtCurrentPosition()
             },
+            onUpdateBookmark = { bookmark ->
+                viewModel.updateBookmark(bookmark.id, bookmark.preview, bookmark.comment)
+            },
         )
     }
     if (showQuotes) {
@@ -2793,7 +2802,9 @@ private fun PagedReader(
             onDeleteQuote = viewModel::deleteQuote,
             onDismiss = { showQuotes = false },
             colorNames = settings.quoteColorNames,
-            onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
+            onUpdateQuote = { id, text, colors, comment ->
+                viewModel.updateQuote(id, text, colors, comment)
+            },
             bookAuthor = parsed.author.orEmpty(),
             bookTitle = title,
         )
@@ -2830,10 +2841,11 @@ private fun PagedReader(
         )
     }
     pendingBookmark?.let { (position, defaultName) ->
-        BookmarkNameDialog(
+        BookmarkEditDialog(
+            title = stringResource(R.string.new_bookmark),
             defaultName = defaultName,
-            onConfirm = { name ->
-                viewModel.addBookmark(position, name)
+            onConfirm = { name, comment ->
+                viewModel.addBookmark(position, name, comment)
                 pendingBookmark = null
             },
             onDismiss = { pendingBookmark = null },

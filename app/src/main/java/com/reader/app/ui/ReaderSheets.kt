@@ -204,9 +204,11 @@ fun BookmarksSheet(
     onDeleteBookmark: (String) -> Unit,
     onDismiss: () -> Unit,
     onAddBookmark: (() -> Unit)? = null,
+    onUpdateBookmark: ((Bookmark) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var deletingBookmark by remember { mutableStateOf<Bookmark?>(null) }
+    var editingBookmark by remember { mutableStateOf<Bookmark?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -249,7 +251,18 @@ fun BookmarksSheet(
                                 )
                             },
                             supportingContent = {
-                                Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
+                                Column {
+                                    Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
+                                    if (bookmark.comment.isNotBlank()) {
+                                        Text(
+                                            bookmark.comment,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             },
                             leadingContent = {
                                 AppIcon(
@@ -259,8 +272,18 @@ fun BookmarksSheet(
                                 )
                             },
                             trailingContent = {
-                                IconButton(onClick = { deletingBookmark = bookmark }) {
-                                    AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
+                                Row {
+                                    if (onUpdateBookmark != null) {
+                                        IconButton(onClick = { editingBookmark = bookmark }) {
+                                            AppIcon(
+                                                MurIcons.Edit,
+                                                contentDescription = stringResource(R.string.edit_bookmark),
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { deletingBookmark = bookmark }) {
+                                        AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
+                                    }
                                 }
                             },
                             modifier = Modifier.clickable { onJump(bookmark.position) },
@@ -296,6 +319,21 @@ fun BookmarksSheet(
             },
         )
     }
+
+    editingBookmark?.let { bookmark ->
+        BookmarkEditDialog(
+            title = stringResource(R.string.edit_bookmark),
+            defaultName = bookmark.preview,
+            initialComment = bookmark.comment,
+            onConfirm = { name, comment ->
+                onUpdateBookmark?.invoke(
+                    bookmark.copy(preview = name, comment = comment.trim()),
+                )
+                editingBookmark = null
+            },
+            onDismiss = { editingBookmark = null },
+        )
+    }
 }
 
 // ---------- Цитаты ----------
@@ -308,7 +346,7 @@ fun QuotesSheet(
     onDeleteQuote: (String) -> Unit,
     onDismiss: () -> Unit,
     colorNames: Map<QuoteColor, String> = emptyMap(),
-    onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
+    onUpdateQuote: (String, String, List<QuoteColor>, String) -> Unit = { _, _, _, _ -> },
     bookAuthor: String = "",
     bookTitle: String = "",
 ) {
@@ -361,8 +399,8 @@ fun QuotesSheet(
         QuoteEditDialog(
             quote = quote,
             colorNames = colorNames,
-            onSave = { text, colors ->
-                onUpdateQuote(quote.id, text, colors)
+            onSave = { text, colors, comment ->
+                onUpdateQuote(quote.id, text, colors, comment)
                 editingQuote = null
             },
             onDismiss = { editingQuote = null },
@@ -402,16 +440,17 @@ private fun NotesHeader(text: String) {
 
 // ---------- Меню и редактирование цитаты ----------
 
-/** Диалог изменения текста и цветов-меток существующей цитаты. */
+/** Диалог изменения текста, цветов-меток и комментария существующей цитаты. */
 @Composable
 fun QuoteEditDialog(
     quote: Quote,
     colorNames: Map<QuoteColor, String>,
-    onSave: (String, List<QuoteColor>) -> Unit,
+    onSave: (String, List<QuoteColor>, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var text by remember(quote.id) { mutableStateOf(quote.text) }
     var pickedColors by remember(quote.id) { mutableStateOf(quote.displayColors) }
+    var comment by remember(quote.id) { mutableStateOf(quote.comment) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.edit_quote)) },
@@ -424,6 +463,16 @@ fun QuoteEditDialog(
                     label = { Text(stringResource(R.string.quote_text)) },
                     minLines = 2,
                     maxLines = 5,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.comment)) },
+                    placeholder = { Text(stringResource(R.string.comment_hint)) },
+                    minLines = 1,
+                    maxLines = 4,
                 )
                 Spacer(Modifier.height(12.dp))
                 QuoteColor.entries.forEach { color ->
@@ -453,7 +502,11 @@ fun QuoteEditDialog(
             TextButton(
                 enabled = text.isNotBlank(),
                 onClick = {
-                    onSave(text.trim(), pickedColors.ifEmpty { listOf(QuoteColor.Default) })
+                    onSave(
+                        text.trim(),
+                        pickedColors.ifEmpty { listOf(QuoteColor.Default) },
+                        comment.trim(),
+                    )
                 },
             ) { Text(stringResource(R.string.save)) }
         },
@@ -753,24 +806,46 @@ private fun systemBrightness(context: Context): Float = runCatching {
     (raw / 255f).coerceIn(0.05f, 1f)
 }.getOrDefault(0.5f)
 
-// ---------- Имя закладки ----------
+// ---------- Название и комментарий закладки ----------
 
 @Composable
-fun BookmarkNameDialog(defaultName: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(defaultName) }
+fun BookmarkEditDialog(
+    title: String,
+    defaultName: String,
+    initialComment: String = "",
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(defaultName, initialComment) { mutableStateOf(defaultName) }
+    var comment by remember(defaultName, initialComment) { mutableStateOf(initialComment) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.new_bookmark)) },
+        title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                label = { Text(stringResource(R.string.bookmark_name)) },
-            )
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.bookmark_name)) },
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.comment)) },
+                    placeholder = { Text(stringResource(R.string.comment_hint)) },
+                    minLines = 1,
+                    maxLines = 4,
+                )
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name.trim().ifBlank { defaultName }) }) {
+            TextButton(
+                onClick = { onConfirm(name.trim().ifBlank { defaultName }, comment.trim()) },
+            ) {
                 Text(stringResource(R.string.save))
             }
         },
