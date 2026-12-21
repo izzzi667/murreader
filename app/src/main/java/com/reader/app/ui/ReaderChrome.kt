@@ -17,7 +17,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -131,8 +130,8 @@ internal fun ReaderBottomBar(
     bookmarked: Boolean,
     onSeek: (Float) -> Unit,
     onSearch: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onNotes: () -> Unit,
+    onBookmarks: () -> Unit,
+    onQuotes: () -> Unit,
     onChapters: () -> Unit,
     onSync: () -> Unit,
     onFonts: () -> Unit,
@@ -208,19 +207,17 @@ internal fun ReaderBottomBar(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
-                IconButton(onClick = onToggleBookmark) {
+                IconButton(onClick = onBookmarks) {
                     AppIcon(
                         if (bookmarked) MurIcons.Bookmark else MurIcons.BookmarkBorder,
-                        contentDescription = stringResource(
-                            if (bookmarked) R.string.remove_bookmark else R.string.add_bookmark,
-                        ),
+                        contentDescription = stringResource(R.string.bookmarks),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
-                IconButton(onClick = onNotes) {
+                IconButton(onClick = onQuotes) {
                     AppIcon(
-                        MurIcons.EditNote,
-                        contentDescription = stringResource(R.string.notes),
+                        MurIcons.FormatQuote,
+                        contentDescription = stringResource(R.string.quotes),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -295,7 +292,7 @@ internal fun ReaderProgressBar(
                 )
                 Text(formatPercent(target), style = MaterialTheme.typography.labelMedium)
             }
-            Slider(value = target, onValueChange = { target = it }, valueRange = 0f..1f)
+            MurSlider(value = target, onValueChange = { target = it }, valueRange = 0f..1f)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { seeking = false }) { Text(stringResource(R.string.cancel)) }
                 Spacer(Modifier.weight(1f))

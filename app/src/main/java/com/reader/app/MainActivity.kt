@@ -8,10 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -118,38 +115,26 @@ class MainActivity : ComponentActivity() {
                                 startDestination = destination,
                             ) {
                                 composable("library") {
-                                    Box(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .windowInsetsPadding(WindowInsets.safeDrawing),
-                                    ) {
-                                        LibraryScreen(
-                                            onOpenBook = { id -> navController.navigate("reader/$id") },
-                                            onOpenBookAt = { id, position ->
-                                                navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
-                                            },
-                                            onOpenOpds = { navController.navigate("opds") },
-                                        )
-                                    }
+                                    LibraryScreen(
+                                        onOpenBook = { id -> navController.navigate("reader/$id") },
+                                        onOpenBookAt = { id, position ->
+                                            navController.navigate("reader/$id/${position.chapterIndex}/${position.paragraphIndex}")
+                                        },
+                                        onOpenOpds = { navController.navigate("opds") },
+                                    )
                                 }
                                 composable("opds") {
-                                    Box(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .windowInsetsPadding(WindowInsets.safeDrawing),
-                                    ) {
-                                        OpdsScreen(
-                                            onBack = { navController.popBackStack() },
-                                            onHome = {
-                                                if (!navController.popBackStack("library", inclusive = false)) {
-                                                    navController.navigate("library") {
-                                                        popUpTo(navController.graph.id) { inclusive = true }
-                                                    }
+                                    OpdsScreen(
+                                        onBack = { navController.popBackStack() },
+                                        onHome = {
+                                            if (!navController.popBackStack("library", inclusive = false)) {
+                                                navController.navigate("library") {
+                                                    popUpTo(navController.graph.id) { inclusive = true }
                                                 }
-                                            },
-                                            onOpenBook = { id -> navController.navigate("reader/$id") },
-                                        )
-                                    }
+                                            }
+                                        },
+                                        onOpenBook = { id -> navController.navigate("reader/$id") },
+                                    )
                                 }
                                 composable("reader/{bookId}") { entry ->
                                     val bookId = entry.arguments?.getString("bookId").orEmpty()

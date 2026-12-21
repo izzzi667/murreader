@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
@@ -69,6 +71,7 @@ class TtsPlaybackService : Service() {
     private var hasAudioFocus = false
     private var resumeOnFocusGain = false
     private var foregroundStarted = false
+    private var noisyReceiverRegistered = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
@@ -94,6 +97,15 @@ class TtsPlaybackService : Service() {
         }
     }
 
+    /** Наушники отключили: не продолжаем говорить вслух на динамике. */
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            resumeOnFocusGain = false
+            pauseIfPlaying()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val tts = TtsPlayback.controller(this)
@@ -101,6 +113,17 @@ class TtsPlaybackService : Service() {
         notificationManager = getSystemService(NotificationManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
         createNotificationChannel()
+
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(noisyReceiver, noisyFilter)
+            }
+            noisyReceiverRegistered = true
+        }
 
         mediaSession = MediaSession(this, "MurReaderTts").apply {
             setFlags(
@@ -150,6 +173,10 @@ class TtsPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(noisyReceiver) }
+            noisyReceiverRegistered = false
+        }
         releaseLocks()
         abandonAudioFocus()
         mediaSession?.isActive = false
@@ -192,10 +219,10 @@ class TtsPlaybackService : Service() {
             wakeNeeded = activePlayback,
             wifiNeeded = activePlayback && state.engine == TtsEngine.Silero,
         )
-        if (state.engine == TtsEngine.Silero) {
+        if (state.engine == TtsEngine.Silero && activePlayback) {
             ensureAudioFocus()
         } else {
-            // Системный TTS сам управляет аудиофокусом.
+            // В паузе фокус не держим; системный TTS управляет аудиофокусом сам.
             abandonAudioFocus()
         }
         updateMediaSession(state)

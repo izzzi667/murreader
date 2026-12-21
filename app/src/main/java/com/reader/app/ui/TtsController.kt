@@ -44,8 +44,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.Locale
 import javax.net.ssl.SSLException
@@ -164,7 +166,10 @@ class TtsController(private val context: Context) {
 
     // ---------- Запуск и остановка ----------
 
-    /** Начинает озвучку с [position] или с ближайшего текста после неё. */
+    /**
+     * Готовит озвучку с [position] или с ближайшего текста после неё.
+     * По умолчанию звук не запускается: воспроизведение начинается по кнопке Play.
+     */
     fun start(
         parsed: ParsedBook,
         position: BookPosition?,
@@ -172,6 +177,7 @@ class TtsController(private val context: Context) {
         bookId: String = "",
         bookFile: File? = null,
         bookFormat: BookFormat? = null,
+        autoPlay: Boolean = false,
     ) {
         stopInternal(clearState = false)
         val token = ++startToken
@@ -183,6 +189,7 @@ class TtsController(private val context: Context) {
         currentFormat = bookFormat
         requestedPosition = position
         noteTexts = emptyMap()
+        desiredPlaying = autoPlay
 
         // В режиме «ниже тоном» для EPUB/HTML нужно заранее достать тексты
         // примечаний из файла: делаем это в фоне, не блокируя интерфейс.
@@ -197,7 +204,7 @@ class TtsController(private val context: Context) {
         if (targets.isNotEmpty() && bookFile != null && bookFormat != null) {
             _state.value = TtsUiState(
                 active = true,
-                loading = true,
+                loading = autoPlay,
                 title = parsed.title,
                 bookId = bookId,
                 engine = settings.ttsEngine,
@@ -224,6 +231,7 @@ class TtsController(private val context: Context) {
         navigator = nav
         val first = nav.startAt(position)
         if (first == null) {
+            desiredPlaying = false
             _state.value = TtsUiState(
                 active = true,
                 title = parsed.title,
@@ -237,12 +245,17 @@ class TtsController(private val context: Context) {
             return
         }
         current = first
-        desiredPlaying = true
         systemResumeOffset = 0
-        updateConfigState(first, loading = true, error = null, playing = false)
+        val shouldPlay = desiredPlaying
+        updateConfigState(
+            first,
+            loading = shouldPlay && settings.ttsEngine == TtsEngine.Silero,
+            error = null,
+            playing = false,
+        )
         if (settings.ttsEngine == TtsEngine.Silero) {
             fetchSileroVoices(sileroConfig())
-            playSileroCurrent()
+            if (shouldPlay) playSileroCurrent()
         } else {
             initSystemTtsIfNeeded()
         }
@@ -369,12 +382,16 @@ class TtsController(private val context: Context) {
     fun pause() {
         if (!_state.value.active || !desiredPlaying) return
         desiredPlaying = false
+        if (current == null) {
+            _state.update { it.copy(playing = false, loading = false) }
+            return
+        }
         if (settings.ttsEngine == TtsEngine.Silero) {
             val player = mediaPlayer
             if (mediaPrepared && player != null) {
                 runCatching { if (player.isPlaying) player.pause() }
             }
-            _state.update { it.copy(playing = false) }
+            _state.update { it.copy(playing = false, loading = false) }
         } else {
             // У системного TTS нет паузы: запоминаем смещение и останавливаем фразу.
             currentUtteranceId = ""
@@ -385,7 +402,13 @@ class TtsController(private val context: Context) {
 
     fun resume() {
         if (!_state.value.active || desiredPlaying) return
-        val seg = current ?: return
+        val seg = current
+        if (seg == null) {
+            // Текст ещё готовится (например, загружаются примечания): запустим после подготовки.
+            desiredPlaying = true
+            _state.update { it.copy(loading = true, playing = false, error = null) }
+            return
+        }
         desiredPlaying = true
         if (settings.ttsEngine == TtsEngine.Silero) {
             val player = mediaPlayer
@@ -439,15 +462,21 @@ class TtsController(private val context: Context) {
     }
 
     private fun moveToSegment(target: TtsSegment) {
-        val hadError = _state.value.error != null
         current = target
         systemResumeOffset = 0
-        // После ошибки переход вперёд/назад пробует продолжить с нового места.
-        if (hadError) desiredPlaying = true
-        updateConfigState(target, loading = settings.ttsEngine == TtsEngine.Silero && desiredPlaying,
-            error = null, playing = false)
+        updateConfigState(
+            target,
+            loading = settings.ttsEngine == TtsEngine.Silero && desiredPlaying,
+            error = null,
+            playing = false,
+        )
         if (settings.ttsEngine == TtsEngine.Silero) {
-            playSileroCurrent()
+            if (desiredPlaying) {
+                playSileroCurrent()
+            } else {
+                cancelSileroPlayback()
+                _state.update { it.copy(loading = false, playing = false, segment = target, error = null) }
+            }
         } else {
             currentUtteranceId = ""
             runCatching { systemTts?.stop() }
@@ -467,9 +496,18 @@ class TtsController(private val context: Context) {
         if (old.ttsNoteMode != newSettings.ttsNoteMode) {
             val parsed = currentParsed
             if (parsed != null) {
+                val wasPlaying = desiredPlaying
                 val pos = current?.let { BookPosition(it.chapterIndex, it.paragraphIndex, it.startOffset) }
                     ?: requestedPosition
-                start(parsed, pos, newSettings, bookId, currentFile, currentFormat)
+                start(
+                    parsed,
+                    pos,
+                    newSettings,
+                    bookId,
+                    currentFile,
+                    currentFormat,
+                    autoPlay = wasPlaying,
+                )
             }
             return
         }
@@ -514,12 +552,12 @@ class TtsController(private val context: Context) {
                             voices = sileroVoiceOptions(newSettings.ttsSileroVoice),
                             segment = seg,
                             playing = false,
-                            loading = desiredPlaying || !engineChanged,
+                            loading = desiredPlaying,
                             error = null,
                         )
                     }
                     fetchSileroVoices(sileroConfig())
-                    playSileroCurrent()
+                    if (desiredPlaying) playSileroCurrent()
                 } else if (pitchChanged) {
                     // Тон — параметр воспроизведения: уже готовый MP3 не синтезируем заново.
                     val player = mediaPlayer
@@ -565,6 +603,23 @@ class TtsController(private val context: Context) {
         val token = playToken
         sileroJob?.cancel()
         releaseMedia()
+        if (!desiredPlaying) {
+            _state.update {
+                it.copy(
+                    active = true,
+                    engine = TtsEngine.Silero,
+                    speed = config.speed,
+                    voice = config.voice,
+                    title = bookTitle,
+                    bookId = bookId,
+                    segment = seg,
+                    loading = false,
+                    playing = false,
+                    error = null,
+                )
+            }
+            return
+        }
         if (!config.server.startsWith("http://") && !config.server.startsWith("https://")) {
             desiredPlaying = false
             _state.update {
@@ -591,20 +646,41 @@ class TtsController(private val context: Context) {
             )
         }
         sileroJob = scope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
             var attempt = 0
             while (true) {
+                val elapsed = SystemClock.elapsedRealtime() - startedAt
+                val remaining = SILERO_RESPONSE_TIMEOUT_MS - elapsed
+                if (remaining <= 0L) {
+                    if (token == playToken) {
+                        desiredPlaying = false
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                playing = false,
+                                error = context.getString(R.string.tts_error_timeout),
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 val file = try {
-                    obtainAudioFile(seg, config)
+                    obtainAudioFile(seg, config, remaining)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // В фоне сеть может моргнуть: несколько повторов подряд
                     // лучше, чем остановка озвучки на середине книги.
+                    // Но общее ожидание ограничено: недоступный сервер не должен
+                    // держать плеер в бесконечной загрузке.
+                    val retryDelay = 1_000L shl attempt
+                    val withinBudget = SystemClock.elapsedRealtime() - startedAt +
+                        retryDelay + MIN_RETRY_WINDOW_MS <= SILERO_RESPONSE_TIMEOUT_MS
                     if (token == playToken && desiredPlaying && attempt < SILERO_RETRIES &&
-                        isRetryable(e)
+                        isRetryable(e) && withinBudget
                     ) {
                         attempt++
-                        delay(1_000L shl (attempt - 1))
+                        delay(retryDelay)
                         if (token != playToken || !isActive) return@launch
                         continue
                     }
@@ -762,13 +838,19 @@ class TtsController(private val context: Context) {
         prefetches.clear()
     }
 
-    private suspend fun obtainAudioFile(segment: TtsSegment, config: SileroConfig): File {
+    private suspend fun obtainAudioFile(
+        segment: TtsSegment,
+        config: SileroConfig,
+        timeoutMs: Long,
+    ): File {
         val key = cacheKey(segment, config)
         val file = File(cacheDir, "$key.mp3")
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1L)
         val pending = prefetches.remove(key)
         if (pending != null) {
+            val waitMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
             val result = try {
-                pending.await()
+                withTimeoutOrNull(waitMs) { pending.await() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -778,19 +860,25 @@ class TtsController(private val context: Context) {
                 result.setLastModified(System.currentTimeMillis())
                 return result
             }
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                throw SocketTimeoutException("Сервер Silero не ответил вовремя")
+            }
         }
         if (file.exists()) {
             file.setLastModified(System.currentTimeMillis())
             return file
         }
-        return withContext(Dispatchers.IO) { synthesizeToFile(segment, config, file) }
+        val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+        return withContext(Dispatchers.IO) { synthesizeToFile(segment, config, file, remaining) }
     }
 
     private suspend fun synthesizeToFile(
         segment: TtsSegment,
         config: SileroConfig,
         file: File,
+        timeoutMs: Long = SILERO_RESPONSE_TIMEOUT_MS,
     ): File = withContext(Dispatchers.IO) {
+        val timeout = timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
         val bytes = client.synthesize(
             baseUrl = config.server,
             text = prepareSpeechText(segment.text, config.pronunciation),
@@ -799,6 +887,8 @@ class TtsController(private val context: Context) {
             apiKey = config.apiKey,
             trustMode = config.certificateTrust,
             customCertificate = config.customCertificate,
+            connectTimeoutMs = minOf(SileroTtsClient.DEFAULT_CONNECT_TIMEOUT_MS, timeout),
+            readTimeoutMs = timeout,
         )
         cacheDir.mkdirs()
         val temp = File(cacheDir, "${file.name}.tmp")
@@ -876,8 +966,8 @@ class TtsController(private val context: Context) {
 
         error is TlsConfigurationException -> context.getString(R.string.tts_error_tls_config)
         error is SSLException -> context.getString(R.string.tts_error_certificate)
-        error is IOException || error is java.net.SocketTimeoutException ->
-            context.getString(R.string.tts_error_network)
+        error is SocketTimeoutException -> context.getString(R.string.tts_error_timeout)
+        error is IOException -> context.getString(R.string.tts_error_network)
 
         else -> context.getString(R.string.tts_error_unknown)
     }
@@ -1144,6 +1234,10 @@ class TtsController(private val context: Context) {
         const val MAX_CACHED_AUDIO = 8
         /** Сколько раз повторять запрос к Silero при сетевой ошибке. */
         const val SILERO_RETRIES = 3
+        /** Сколько всего ждать ответа сервера Silero на один фрагмент, включая повторы. */
+        const val SILERO_RESPONSE_TIMEOUT_MS = 20_000L
+        /** Минимальный запас времени, ради которого ещё имеет смысл делать повтор. */
+        const val MIN_RETRY_WINDOW_MS = 1_000L
         /** Насколько ниже читать примечания при выбранном режиме. */
         const val NOTE_PITCH_FACTOR = 0.86f
     }

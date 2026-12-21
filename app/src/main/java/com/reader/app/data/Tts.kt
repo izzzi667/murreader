@@ -41,6 +41,8 @@ class SileroTtsClient {
         apiKey: String = "",
         trustMode: CertificateTrustMode = CertificateTrustMode.System,
         customCertificate: String = "",
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     ): ByteArray = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/speech",
@@ -48,6 +50,8 @@ class SileroTtsClient {
             apiKey = apiKey,
             trustMode = trustMode,
             customCertificate = customCertificate,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
         )
         try {
             connection.doOutput = true
@@ -119,11 +123,13 @@ class SileroTtsClient {
         apiKey: String = "",
         trustMode: CertificateTrustMode = CertificateTrustMode.System,
         customCertificate: String = "",
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 5_000
-            readTimeout = 90_000
+            connectTimeout = connectTimeoutMs.coerceAtLeast(1)
+            readTimeout = readTimeoutMs.coerceAtLeast(1)
             useCaches = false
             if (apiKey.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
@@ -135,6 +141,12 @@ class SileroTtsClient {
     companion object {
         /** Голоса сервера по умолчанию: используются, пока список не загружен с сервера. */
         val DEFAULT_VOICES = listOf("aidar", "baya", "kseniya", "xenia", "eugene")
+
+        /** Ожидание соединения с сервером Silero. */
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 5_000
+
+        /** Ожидание ответа сервера Silero на синтез. */
+        const val DEFAULT_READ_TIMEOUT_MS = 20_000
     }
 }
 

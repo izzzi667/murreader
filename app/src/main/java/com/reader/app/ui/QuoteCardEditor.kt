@@ -62,7 +62,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -829,7 +828,7 @@ private fun CropBackgroundScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Slider(
+                    MurSlider(
                         value = crop.value.zoom,
                         onValueChange = { value ->
                             val current = crop.value
@@ -1025,7 +1024,7 @@ private fun BlurSlider(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Slider(
+        MurSlider(
             value = value,
             onValueChange = { onChange((it * 20f).roundToInt() / 20f) },
             valueRange = 0f..1f,
@@ -1237,7 +1236,7 @@ private fun SizeSlider(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Slider(
+        MurSlider(
             value = value,
             onValueChange = onChange,
             valueRange = 0.7f..1.4f,

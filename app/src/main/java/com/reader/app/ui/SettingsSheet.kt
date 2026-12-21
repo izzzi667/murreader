@@ -42,7 +42,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -497,7 +496,7 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Межстрочный", Modifier.weight(1f))
-        Slider(
+        MurSlider(
             value = settings.lineHeight,
             onValueChange = actions::setLineHeight,
             valueRange = 1.1f..2.2f,
@@ -538,7 +537,7 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
     Text("Поля страницы", style = MaterialTheme.typography.titleMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Слева и справа", Modifier.weight(1f))
-        Slider(
+        MurSlider(
             value = settings.pageMarginHorizontal,
             onValueChange = actions::setPageMarginHorizontal,
             valueRange = 8f..40f,
@@ -547,7 +546,7 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Сверху и снизу", Modifier.weight(1f))
-        Slider(
+        MurSlider(
             value = settings.pageMarginVertical,
             onValueChange = actions::setPageMarginVertical,
             valueRange = 8f..40f,
@@ -913,7 +912,7 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.tts_speed), Modifier.weight(1f))
-        Slider(
+        MurSlider(
             value = settings.ttsSpeed,
             onValueChange = actions::setTtsSpeed,
             valueRange = 0.5f..2f,
@@ -927,7 +926,7 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.tts_pitch), Modifier.weight(1f))
-        Slider(
+        MurSlider(
             value = settings.ttsPitch,
             onValueChange = actions::setTtsPitch,
             valueRange = 0.5f..2f,

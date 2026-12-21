@@ -237,14 +237,20 @@ internal class SelectionRegistry {
     fun locate(point: Offset): Entry? =
         entries.values
             .filter { it.bounds.width > 0f && it.bounds.height > 0f }
-            .minByOrNull { distance(it.bounds, point) }
+            .minWithOrNull(
+                compareBy<Entry> { distance(it.bounds, point) }
+                    .thenBy { it.bounds.top }
+                    .thenBy { it.bounds.left },
+            )
+
+    private fun localIn(entry: Entry, point: Offset): Offset = Offset(
+        (point.x - entry.bounds.left).coerceIn(0f, entry.bounds.width),
+        (point.y - entry.bounds.top).coerceIn(0f, entry.bounds.height),
+    )
 
     fun positionAt(point: Offset): BookPosition? {
         val entry = locate(point) ?: return null
-        val local = Offset(
-            (point.x - entry.bounds.left).coerceIn(0f, entry.bounds.width),
-            (point.y - entry.bounds.top).coerceIn(0f, entry.bounds.height),
-        )
+        val local = localIn(entry, point)
         val offset = entry.layout.getOffsetForPosition(local).coerceIn(0, entry.length)
         return entry.toPosition(offset)
     }
@@ -272,7 +278,14 @@ internal class SelectionRegistry {
         version.intValue
         var startAnchor: Offset? = null
         var endAnchor: Offset? = null
-        val list = entries.values.toList()
+        // Порядок обхода должен быть книжным, а не зависеть от порядка вставки в карту.
+        val list = entries.values.sortedWith(
+            compareBy<Entry> { it.rangeStart.chapterIndex }
+                .thenBy { it.rangeStart.paragraphIndex }
+                .thenBy { it.rangeStart.offset }
+                .thenBy { it.bounds.top }
+                .thenBy { it.bounds.left },
+        )
         val startEntry = list.firstOrNull { entryRange(it, selection) != null && it.toLocalOffset(selection.start) != null }
             ?: list.firstOrNull { entryRange(it, selection) != null && compareBookPositions(it.rangeStart, selection.start) <= 0 }
         val endEntry = list.firstOrNull { entryRange(it, selection) != null && it.toLocalOffset(selection.end) != null }

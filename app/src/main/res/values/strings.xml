@@ -334,6 +334,7 @@
     <string name="tts_error_certificate">Сертификат сервера Silero не принят. Проверьте режим проверки сертификата в настройках.</string>
     <string name="tts_error_tls_config">Проверьте настройки сертификата сервера Silero.</string>
     <string name="tts_error_network">Нет связи с сервером Silero</string>
+    <string name="tts_error_timeout">Сервер Silero не отвечает. Проверьте адрес и подключение.</string>
     <string name="tts_error_server">Сервер Silero ответил ошибкой (HTTP %1$d)</string>
     <string name="tts_error_system">Системный синтезатор речи недоступен</string>
     <string name="tts_error_audio">Не удалось воспроизвести звук</string>

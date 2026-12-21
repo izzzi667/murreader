@@ -776,7 +776,8 @@ private fun ScrolledReader(
 
     var showSettings by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
-    var showNotes by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    var showQuotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(false) }
@@ -830,6 +831,18 @@ private fun ScrolledReader(
         }
     }
     val currentBookmarked = visibleBookmark != null
+
+    fun addBookmarkAtCurrentPosition() {
+        val position = currentPosition ?: return
+        val preview = currentItem?.let { item ->
+            val chapterTitle = parsed.chapters.getOrNull(item.chapterIndex)?.title
+            bookmarkDefaultName(
+                chapterTitle,
+                item.image?.alt ?: item.text,
+            )
+        }.orEmpty()
+        pendingBookmark = position to preview
+    }
 
     val selectedText = remember(selection, parsed) {
         selection?.let { parsed.selectionText(it) }.orEmpty()
@@ -948,7 +961,9 @@ private fun ScrolledReader(
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling && autoScrollJob == null) clearSelection()
+            // Автопрокрутка при протяжке выделения не должна его сбрасывать,
+            // даже если она только что дошла до края списка.
+            if (scrolling && autoScrollJob == null && autoScrollRoot == null) clearSelection()
         }
     }
 
@@ -1299,25 +1314,8 @@ private fun ScrolledReader(
                     bookmarkTicks = bookmarkTicks,
                     onSeek = ::seek,
                     onSearch = { showSearch = true },
-                    onToggleBookmark = {
-                        val existing = visibleBookmark
-                        if (existing != null) {
-                            viewModel.deleteBookmark(existing.id)
-                        } else {
-                            currentPosition?.let { position ->
-                                val preview = currentItem?.let { item ->
-                                    val chapterTitle = parsed.chapters
-                                        .getOrNull(item.chapterIndex)?.title
-                                    bookmarkDefaultName(
-                                        chapterTitle,
-                                        item.image?.alt ?: item.text,
-                                    )
-                                }.orEmpty()
-                                pendingBookmark = position to preview
-                            }
-                        }
-                    },
-                    onNotes = { showNotes = true },
+                    onBookmarks = { showBookmarks = true },
+                    onQuotes = { showQuotes = true },
                     onChapters = { showChapters = true },
                     onSync = onSync,
                     onFonts = { showFonts = true },
@@ -1422,7 +1420,7 @@ private fun ScrolledReader(
         BookmarkNameDialog(
             defaultName = defaultName,
             onConfirm = { name ->
-                viewModel.toggleBookmark(position, name)
+                viewModel.addBookmark(position, name)
                 pendingBookmark = null
             },
             onDismiss = { pendingBookmark = null },
@@ -1445,18 +1443,31 @@ private fun ScrolledReader(
             onDismiss = { showChapters = false },
         )
     }
-    if (showNotes) {
-        NotesSheet(
+    if (showBookmarks) {
+        BookmarksSheet(
             chapterTitles = parsed.chapters.map { it.title },
             bookmarks = bookmarks,
-            quotes = quotes,
             onJump = { position ->
-                showNotes = false
+                showBookmarks = false
                 jumpTo(position)
             },
             onDeleteBookmark = viewModel::deleteBookmark,
+            onDismiss = { showBookmarks = false },
+            onAddBookmark = {
+                showBookmarks = false
+                addBookmarkAtCurrentPosition()
+            },
+        )
+    }
+    if (showQuotes) {
+        QuotesSheet(
+            quotes = quotes,
+            onJump = { position ->
+                showQuotes = false
+                jumpTo(position)
+            },
             onDeleteQuote = viewModel::deleteQuote,
-            onDismiss = { showNotes = false },
+            onDismiss = { showQuotes = false },
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
             bookAuthor = parsed.author.orEmpty(),
@@ -1607,6 +1618,7 @@ internal fun SelectableReaderText(
                         },
                         onDrag = { change, _ ->
                             if (longPressedQuote) return@detectDragGesturesAfterLongPress
+                            change.consume()
                             val globalDrag = currentOnGlobalSelectionDrag
                             if (globalDrag != null) {
                                 val root = textCoordinates?.localToRoot(change.position)
@@ -1885,7 +1897,8 @@ private fun PagedReader(
 
     var showSettings by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
-    var showNotes by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    var showQuotes by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showFonts by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(false) }
@@ -1932,8 +1945,9 @@ private fun PagedReader(
     var editingQuote by remember { mutableStateOf<Quote?>(null) }
     var deletingQuote by remember { mutableStateOf<Quote?>(null) }
     var autoPageJob by remember { mutableStateOf<Job?>(null) }
-    var handleDragRoot by remember { mutableStateOf<Offset?>(null) }
-    var handleIsEnd by remember { mutableStateOf(false) }
+    var autoPageRoot by remember { mutableStateOf<Offset?>(null) }
+    var autoPageHandle by remember { mutableStateOf<Boolean?>(null) }
+    var autoPageToken by remember { mutableStateOf(0) }
     val localDensity = LocalDensity.current
 
     // Быстрые тапы складываются: цель перелистывания считается от ещё не
@@ -2024,14 +2038,28 @@ private fun PagedReader(
     }
     val currentBookmarked = currentPageBookmark != null
 
+    fun addBookmarkAtCurrentPosition() {
+        val position = currentPosition ?: return
+        val preview = currentPage?.let { page ->
+            val chapterTitle = parsed.chapters.getOrNull(page.chapterIndex)?.title
+            bookmarkDefaultName(
+                chapterTitle,
+                page.image?.alt ?: page.content.text,
+            )
+        }.orEmpty()
+        pendingBookmark = position to preview
+    }
+
     val selectedText = remember(selection, parsed) {
         selection?.let { parsed.selectionText(it) }.orEmpty()
     }
 
     fun stopAutoPage() {
+        autoPageToken++
         autoPageJob?.cancel()
         autoPageJob = null
-        handleDragRoot = null
+        autoPageRoot = null
+        autoPageHandle = null
     }
 
     fun clearSelection() {
@@ -2064,39 +2092,69 @@ private fun PagedReader(
         }
     }
 
-    fun dragHandle(root: Offset, isEnd: Boolean) {
-        handleDragRoot = root
-        handleIsEnd = isEnd
-        updateSelectionFromRoot(root, isEnd)
-        val local = root - overlayOrigin
+    fun autoPageDirection(point: Offset): Int {
+        if (spreads.size <= 1 || overlaySize.width <= 0) return 0
+        val local = point - overlayOrigin
         val edge = with(localDensity) { 40.dp.toPx() }
-        val direction = when {
+        return when {
             local.x > overlaySize.width - edge -> 1
             local.x < edge -> -1
             else -> 0
         }
-        if (direction == 0) {
-            autoPageJob?.cancel()
-            autoPageJob = null
-        } else if (autoPageJob == null && spreads.isNotEmpty()) {
-            autoPageJob = scope.launch {
-                try {
-                    if (direction != 0) {
-                        delay(350)
-                        val target = (pagerState.currentPage + direction).coerceIn(0, spreads.lastIndex)
-                        if (target != pagerState.currentPage) {
-                            pagerState.scrollToPage(target)
-                            delay(120)
-                            val point = handleDragRoot
-                            if (point != null) updateSelectionFromRoot(point, handleIsEnd)
-                        }
+    }
+
+    /**
+     * Держит перелистывание, пока палец у левого или правого края.
+     * После каждого перелистывания выделение обновляется уже по новой странице:
+     * так его можно протянуть на несколько страниц подряд, а не только на одну.
+     */
+    fun scheduleAutoPage(root: Offset, handle: Boolean?) {
+        autoPageRoot = root
+        autoPageHandle = handle
+        if (autoPageDirection(root) == 0 || spreads.isEmpty()) {
+            stopAutoPage()
+            return
+        }
+        if (autoPageJob != null) return
+        val token = ++autoPageToken
+        val job = scope.launch {
+            try {
+                // Небольшая задержка, чтобы случайное касание края не перелистывало страницу.
+                delay(350)
+                while (isActive) {
+                    val point = autoPageRoot ?: break
+                    val direction = autoPageDirection(point)
+                    if (direction == 0) break
+                    val target = (pagerState.currentPage + direction).coerceIn(0, spreads.lastIndex)
+                    if (target == pagerState.currentPage) break
+                    pagerState.scrollToPage(target)
+                    // Ждём, пока новая страница разметится и зарегистрирует текст.
+                    delay(120)
+                    val currentPoint = autoPageRoot ?: break
+                    val mode = autoPageHandle
+                    if (mode == null) {
+                        updateFreeSelection(currentPoint)
+                        // Страница со старым жестом после перелистывания закрывается,
+                        // поэтому свободную протяжку продолжаем уже ручкой выделения.
+                        break
                     }
-                } finally {
+                    updateSelectionFromRoot(currentPoint, mode)
+                    // Если палец всё ещё у края — через паузу листнём следующую страницу.
+                    delay(350)
+                }
+            } finally {
+                if (autoPageToken == token) {
                     autoPageJob = null
-                    handleDragRoot = null
+                    autoPageRoot = null
                 }
             }
         }
+        autoPageJob = job
+    }
+
+    fun dragHandle(root: Offset, isEnd: Boolean) {
+        updateSelectionFromRoot(root, isEnd)
+        scheduleAutoPage(root, isEnd)
     }
 
     fun stopHandleDrag() {
@@ -2105,6 +2163,11 @@ private fun PagedReader(
 
     fun freeDrag(root: Offset) {
         updateFreeSelection(root)
+        scheduleAutoPage(root, null)
+    }
+
+    fun freeDragEnd() {
+        stopAutoPage()
     }
 
     fun jumpTo(position: BookPosition) {
@@ -2181,7 +2244,7 @@ private fun PagedReader(
     // Кнопки громкости листают страницы, если это включено в настройках, пока не
     // открыта ни одна шторка. Во время озвучки они всегда управляют громкостью:
     // текст сам идёт за синтезируемым местом.
-    val sheetOpen = showSettings || showChapters || showNotes || showSearch ||
+    val sheetOpen = showSettings || showChapters || showBookmarks || showQuotes || showSearch ||
         showFonts || shownNote != null || pendingBookmark != null
     val volumePaging = settings.volumeKeysTurnPages && !ttsState.active
     DisposableEffect(sheetOpen, volumePaging) {
@@ -2505,6 +2568,7 @@ private fun PagedReader(
                                         onToggleChrome = ::toggleChrome,
                                         onQuoteMenu = { quoteMenu = it },
                                         onGlobalSelectionDrag = ::freeDrag,
+                                        onGlobalSelectionDragEnd = ::freeDragEnd,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
                                 } else {
@@ -2596,25 +2660,8 @@ private fun PagedReader(
                     progressLoading = paginating,
                     onSeek = ::seek,
                     onSearch = { showSearch = true },
-                    onToggleBookmark = {
-                        val existing = currentPageBookmark
-                        if (existing != null) {
-                            viewModel.deleteBookmark(existing.id)
-                        } else {
-                            currentPosition?.let { position ->
-                                val preview = currentPage?.let { page ->
-                                    val chapterTitle = parsed.chapters
-                                        .getOrNull(page.chapterIndex)?.title
-                                    bookmarkDefaultName(
-                                        chapterTitle,
-                                        page.image?.alt ?: page.content.text,
-                                    )
-                                }.orEmpty()
-                                pendingBookmark = position to preview
-                            }
-                        }
-                    },
-                    onNotes = { showNotes = true },
+                    onBookmarks = { showBookmarks = true },
+                    onQuotes = { showQuotes = true },
                     onChapters = { showChapters = true },
                     onSync = onSync,
                     onFonts = { showFonts = true },
@@ -2720,18 +2767,31 @@ private fun PagedReader(
             onDismiss = { showChapters = false },
         )
     }
-    if (showNotes) {
-        NotesSheet(
+    if (showBookmarks) {
+        BookmarksSheet(
             chapterTitles = parsed.chapters.map { it.title },
             bookmarks = bookmarks,
-            quotes = quotes,
             onJump = { position ->
-                showNotes = false
+                showBookmarks = false
                 jumpTo(position)
             },
             onDeleteBookmark = viewModel::deleteBookmark,
+            onDismiss = { showBookmarks = false },
+            onAddBookmark = {
+                showBookmarks = false
+                addBookmarkAtCurrentPosition()
+            },
+        )
+    }
+    if (showQuotes) {
+        QuotesSheet(
+            quotes = quotes,
+            onJump = { position ->
+                showQuotes = false
+                jumpTo(position)
+            },
             onDeleteQuote = viewModel::deleteQuote,
-            onDismiss = { showNotes = false },
+            onDismiss = { showQuotes = false },
             colorNames = settings.quoteColorNames,
             onUpdateQuote = { id, text, colors -> viewModel.updateQuote(id, text, colors) },
             bookAuthor = parsed.author.orEmpty(),
@@ -2773,7 +2833,7 @@ private fun PagedReader(
         BookmarkNameDialog(
             defaultName = defaultName,
             onConfirm = { name ->
-                viewModel.toggleBookmark(position, name)
+                viewModel.addBookmark(position, name)
                 pendingBookmark = null
             },
             onDismiss = { pendingBookmark = null },
@@ -2821,6 +2881,7 @@ private fun PagedPageView(
     onToggleChrome: () -> Unit,
     onQuoteMenu: (Quote) -> Unit,
     onGlobalSelectionDrag: (Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = bodyTextStyle(settings)
@@ -2908,11 +2969,13 @@ private fun PagedPageView(
                             d.chapterOffset + d.content.length,
                         ),
                         toPosition = { offset ->
+                            // В конце перенесённой строки показан дефис, которого нет
+                            // в исходном тексте страницы: не уводим позицию за её предел.
                             chapterOffsetToPosition(
                                 d.chapterIndex,
                                 l,
                                 ps,
-                                d.chapterOffset + offset,
+                                d.chapterOffset + offset.coerceIn(0, d.content.length),
                             )
                         },
                         toLocalOffset = { position ->
@@ -3013,6 +3076,7 @@ private fun PagedPageView(
                 },
                 selectionBinding = pageBinding,
                 onGlobalSelectionDrag = onGlobalSelectionDrag,
+                onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
                 showHandles = false,
             )
         }

@@ -292,24 +292,24 @@ class ReaderViewModel(
 
     // ---------- Закладки и цитаты ----------
 
-    fun toggleBookmark(position: BookPosition, preview: String) {
+    /**
+     * Готовит закладку, если в книге на этой позиции ещё нет такой же.
+     * Повторное добавление не удаляет существующую закладку.
+     */
+    fun addBookmark(position: BookPosition, preview: String) {
         viewModelScope.launch {
-            val existing = bookmarks.value.firstOrNull { it.position == position }
-            if (existing != null) {
-                annotationsStore.removeBookmark(bookId, existing.id)
-            } else {
-                annotationsStore.addBookmark(
-                    bookId,
-                    Bookmark(
-                        id = UUID.randomUUID().toString(),
-                        position = position,
-                        preview = preview,
-                        createdAt = System.currentTimeMillis(),
-                        bookTitle = _state.value.book?.title.orEmpty(),
-                    ),
-                )
-                statsRepository.recordFeature(ProgressFeature.Bookmark)
-            }
+            if (bookmarks.value.any { it.position == position }) return@launch
+            annotationsStore.addBookmark(
+                bookId,
+                Bookmark(
+                    id = UUID.randomUUID().toString(),
+                    position = position,
+                    preview = preview,
+                    createdAt = System.currentTimeMillis(),
+                    bookTitle = _state.value.book?.title.orEmpty(),
+                ),
+            )
+            statsRepository.recordFeature(ProgressFeature.Bookmark)
         }
     }
 

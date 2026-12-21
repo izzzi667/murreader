@@ -36,11 +36,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -48,7 +45,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -197,30 +193,20 @@ private fun SearchResultRow(
     )
 }
 
-// ---------- Закладки и цитаты ----------
+// ---------- Закладки ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotesSheet(
+fun BookmarksSheet(
     chapterTitles: List<String?>,
     bookmarks: List<Bookmark>,
-    quotes: List<Quote>,
     onJump: (BookPosition) -> Unit,
     onDeleteBookmark: (String) -> Unit,
-    onDeleteQuote: (String) -> Unit,
     onDismiss: () -> Unit,
-    colorNames: Map<QuoteColor, String> = emptyMap(),
-    onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
-    bookAuthor: String = "",
-    bookTitle: String = "",
+    onAddBookmark: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
-    var editingQuote by remember { mutableStateOf<Quote?>(null) }
     var deletingBookmark by remember { mutableStateOf<Bookmark?>(null) }
-    var deletingQuote by remember { mutableStateOf<Quote?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -228,97 +214,62 @@ fun NotesSheet(
                 .fillMaxWidth()
                 .padding(bottom = 24.dp),
         ) {
-            TabRow(selectedTabIndex = tab) {
-                Tab(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    text = { Text("${stringResource(R.string.bookmarks)} (${bookmarks.size})") },
-                )
-                Tab(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    text = { Text("${stringResource(R.string.quotes)} (${quotes.size})") },
-                )
-            }
+            NotesHeader("${stringResource(R.string.bookmarks)} (${bookmarks.size})")
 
-            if (tab == 0) {
-                if (bookmarks.isEmpty()) {
-                    EmptyNotes(stringResource(R.string.no_bookmarks))
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                        items(bookmarks, key = { it.id }) { bookmark ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                supportingContent = {
-                                    Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
-                                },
-                                leadingContent = {
-                                    AppIcon(
-                                        MurIcons.Bookmark,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                },
-                                trailingContent = {
-                                    IconButton(onClick = { deletingBookmark = bookmark }) {
-                                        AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
-                                    }
-                                },
-                                modifier = Modifier.clickable { onJump(bookmark.position) },
-                            )
-                            HorizontalDivider()
-                        }
-                    }
-                }
+            if (onAddBookmark != null) {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            stringResource(R.string.add_bookmark),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    leadingContent = {
+                        AppIcon(
+                            MurIcons.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    modifier = Modifier.clickable(onClick = onAddBookmark),
+                )
+                HorizontalDivider()
+            }
+            if (bookmarks.isEmpty()) {
+                EmptyNotes(stringResource(R.string.no_bookmarks))
             } else {
-                if (quotes.isEmpty()) {
-                    EmptyNotes(stringResource(R.string.no_quotes))
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                        items(quotes, key = { it.id }) { quote ->
-                            QuoteCard(
-                                quote = quote,
-                                colorNames = colorNames,
-                                bookAvailable = true,
-                                onOpen = { onJump(quote.position) },
-                                onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
-                                onShare = { shareText(context, quote.text) },
-                                onEdit = { editingQuote = quote },
-                                onCardEditor = {
-                                    QuoteCardEditorController.open(quote.text, bookAuthor, bookTitle)
-                                },
-                                onDelete = { deletingQuote = quote },
-                                openLabelRes = R.string.go_to,
-                            )
-                        }
+                LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                    items(bookmarks, key = { it.id }) { bookmark ->
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    bookmark.preview.ifBlank { stringResource(R.string.empty_preview) },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = {
+                                Text(chapterLabel(chapterTitles, bookmark.position.chapterIndex))
+                            },
+                            leadingContent = {
+                                AppIcon(
+                                    MurIcons.Bookmark,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            trailingContent = {
+                                IconButton(onClick = { deletingBookmark = bookmark }) {
+                                    AppIcon(MurIcons.Delete, contentDescription = stringResource(R.string.delete))
+                                }
+                            },
+                            modifier = Modifier.clickable { onJump(bookmark.position) },
+                        )
+                        HorizontalDivider()
                     }
                 }
             }
-            Text(
-                stringResource(R.string.notes_hint),
-                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
-    }
-
-    editingQuote?.let { quote ->
-        QuoteEditDialog(
-            quote = quote,
-            colorNames = colorNames,
-            onSave = { text, colors ->
-                onUpdateQuote(quote.id, text, colors)
-                editingQuote = null
-            },
-            onDismiss = { editingQuote = null },
-        )
     }
 
     deletingBookmark?.let { bookmark ->
@@ -345,6 +296,78 @@ fun NotesSheet(
             },
         )
     }
+}
+
+// ---------- Цитаты ----------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuotesSheet(
+    quotes: List<Quote>,
+    onJump: (BookPosition) -> Unit,
+    onDeleteQuote: (String) -> Unit,
+    onDismiss: () -> Unit,
+    colorNames: Map<QuoteColor, String> = emptyMap(),
+    onUpdateQuote: (String, String, List<QuoteColor>) -> Unit = { _, _, _ -> },
+    bookAuthor: String = "",
+    bookTitle: String = "",
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var editingQuote by remember { mutableStateOf<Quote?>(null) }
+    var deletingQuote by remember { mutableStateOf<Quote?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+        ) {
+            NotesHeader("${stringResource(R.string.quotes)} (${quotes.size})")
+
+            if (quotes.isEmpty()) {
+                EmptyNotes(stringResource(R.string.no_quotes))
+            } else {
+                LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                    items(quotes, key = { it.id }) { quote ->
+                        QuoteCard(
+                            quote = quote,
+                            colorNames = colorNames,
+                            bookAvailable = true,
+                            onOpen = { onJump(quote.position) },
+                            onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
+                            onShare = { shareText(context, quote.text) },
+                            onEdit = { editingQuote = quote },
+                            onCardEditor = {
+                                QuoteCardEditorController.open(quote.text, bookAuthor, bookTitle)
+                            },
+                            onDelete = { deletingQuote = quote },
+                            openLabelRes = R.string.go_to,
+                        )
+                    }
+                }
+            }
+            Text(
+                stringResource(R.string.notes_hint),
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    editingQuote?.let { quote ->
+        QuoteEditDialog(
+            quote = quote,
+            colorNames = colorNames,
+            onSave = { text, colors ->
+                onUpdateQuote(quote.id, text, colors)
+                editingQuote = null
+            },
+            onDismiss = { editingQuote = null },
+        )
+    }
 
     deletingQuote?.let { quote ->
         AlertDialog(
@@ -364,7 +387,17 @@ fun NotesSheet(
             },
         )
     }
+}
 
+@Composable
+private fun NotesHeader(text: String) {
+    Text(
+        text,
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        style = MaterialTheme.typography.titleMedium,
+    )
 }
 
 // ---------- Меню и редактирование цитаты ----------
@@ -623,7 +656,7 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.screen_brightness), Modifier.weight(1f))
-                Slider(
+                MurSlider(
                     value = brightness,
                     onValueChange = { value ->
                         brightness = value
@@ -669,7 +702,7 @@ fun FontSheet(settings: ReaderSettings, viewModel: ReaderViewModel, onDismiss: (
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Межстрочный", Modifier.weight(1f))
-                Slider(
+                MurSlider(
                     value = settings.lineHeight,
                     onValueChange = viewModel::setLineHeight,
                     valueRange = 1.1f..2.2f,

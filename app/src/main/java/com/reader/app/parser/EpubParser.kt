@@ -68,8 +68,17 @@ object EpubParser {
                 )
                 if (paragraphs.isEmpty() && images.isEmpty()) continue
 
-                val chapterTitle = html.selectFirst("h1, h2, h3")?.text()?.trim()?.ifBlank { null }
-                    ?: html.getElementsByTag("title").firstOrNull()?.text()?.trim()?.ifBlank { null }
+                val chapterTitle = headings.firstOrNull()
+                    ?.let { paragraphs.getOrNull(it) }
+                    ?.ifBlank { null }
+                    ?: html.getElementsByTag("title").firstOrNull()
+                        ?.text()
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.trim()
+                        ?.ifBlank { null }
+                        // В некоторых EPUB <title> повторяет название книги на каждой странице:
+                        // такое название не помогает понять, какая это глава.
+                        ?.takeIf { title == null || !it.equals(title, ignoreCase = true) }
 
                 if (HtmlTextExtractor.dropDuplicateHeading(paragraphs, chapterTitle)) {
                     // Абзац удалили — якоря картинок и примечаний сдвигаются на один.

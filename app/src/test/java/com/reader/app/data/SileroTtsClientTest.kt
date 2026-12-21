@@ -77,6 +77,31 @@ class SileroTtsClientTest {
         client.voices(baseUrl())
         assertNull(requests.single().headers["authorization"])
     }
+
+    @Test
+    fun `synthesize times out when server does not respond`() = runBlocking {
+        val slow = SileroTestServer {
+            Thread.sleep(800)
+            200 to ByteArray(4)
+        }
+        try {
+            val started = System.currentTimeMillis()
+            val error = runCatching {
+                client.synthesize(
+                    baseUrl = "http://127.0.0.1:${slow.port}",
+                    text = "Привет",
+                    voice = "baya",
+                    speed = 1f,
+                    connectTimeoutMs = 200,
+                    readTimeoutMs = 150,
+                )
+            }.exceptionOrNull()
+            assertTrue("Ожидался таймаут, получено: $error", error is java.net.SocketTimeoutException)
+            assertTrue(System.currentTimeMillis() - started < 700)
+        } finally {
+            slow.close()
+        }
+    }
 }
 
 /** Минимальный HTTP-сервер на сокете для проверки Silero-клиента без Android. */

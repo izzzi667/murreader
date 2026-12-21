@@ -9,7 +9,7 @@ import java.io.File
 import java.security.MessageDigest
 
 // Версия 6: подзаголовки распознаются в том числе по классам title1..title6/subtitle.
-private const val TEXT_CACHE_VERSION = 6
+private const val TEXT_CACHE_VERSION = 7
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
