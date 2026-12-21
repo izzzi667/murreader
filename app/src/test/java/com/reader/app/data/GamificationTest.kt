@@ -208,6 +208,41 @@ class GamificationTest {
     }
 
     @Test
+    fun `годовой heatmap показывает календарный год целиком включая оставшиеся дни`() {
+        val today = LocalDate.of(2026, 12, 21)
+        val cells = Gamification.yearHeatmapCells(
+            data(date(2026, 12, 21) to day(read = 30 * 60)),
+            today,
+        )
+        assertEquals(0, cells.size % 7)
+        assertEquals(53 * 7, cells.size)
+        assertEquals(LocalDate.of(2025, 12, 28), cells.first().date)
+        assertFalse(cells.first().inYear)
+
+        val newYear = cells.first { it.date == LocalDate.of(2026, 1, 1) }
+        assertTrue(newYear.inYear)
+        assertFalse(newYear.future)
+
+        val todayCell = cells.first { it.date == today }
+        assertTrue(todayCell.inYear)
+        assertFalse(todayCell.future)
+        assertEquals(3, todayCell.level)
+
+        // После сегодняшнего дня год продолжается: оставшиеся дни видны в сетке как будущие.
+        val lastDay = cells.first { it.date == LocalDate.of(2026, 12, 31) }
+        assertTrue(lastDay.inYear)
+        assertTrue(lastDay.future)
+        assertEquals(0, lastDay.level)
+        assertTrue(cells.last().date.isAfter(LocalDate.of(2026, 12, 31)))
+        assertFalse(cells.last().inYear)
+
+        // Високосный год с воскресеньем 31 декабря требует 54 столбца недель.
+        val leap = Gamification.yearHeatmapCells(ProgressData(), LocalDate.of(2028, 6, 1))
+        assertEquals(0, leap.size % 7)
+        assertTrue(leap.size > 53 * 7)
+    }
+
+    @Test
     fun `оценка достижений открывает условие и сохраняет время открытия`() {
         val today = LocalDate.of(2026, 1, 1)
         val history = data(

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,7 +170,7 @@ fun ProgressSection(
     val today = LocalDate.now()
     val derived = remember(data, today) { Gamification.derive(data, today) }
     val states = remember(data, today) { Gamification.evaluate(data, today) }
-    val cells = remember(data, today) { Gamification.heatmapCells(data, today) }
+    val cells = remember(data, today) { Gamification.yearHeatmapCells(data, today) }
     val unlocked = states.filter { it.unlocked }
     val featured = remember(states) {
         val recent = states.filter { it.unlocked }.sortedByDescending { it.unlockedAt }.take(4)
@@ -353,19 +354,66 @@ private fun ProgressHeatmap(
     val selection = MaterialTheme.colorScheme.onSurface
     val scroll = rememberScrollState(initial = 100000)
     val weeks = remember(cells) { cells.chunked(7) }
+    val monthLabels = listOf(
+        stringResource(R.string.progress_month_jan),
+        stringResource(R.string.progress_month_feb),
+        stringResource(R.string.progress_month_mar),
+        stringResource(R.string.progress_month_apr),
+        stringResource(R.string.progress_month_may),
+        stringResource(R.string.progress_month_jun),
+        stringResource(R.string.progress_month_jul),
+        stringResource(R.string.progress_month_aug),
+        stringResource(R.string.progress_month_sep),
+        stringResource(R.string.progress_month_oct),
+        stringResource(R.string.progress_month_nov),
+        stringResource(R.string.progress_month_dec),
+    )
+    val weekLabels = remember(weeks, monthLabels) {
+        var lastMonth = -1
+        weeks.mapIndexed { index, week ->
+            val marker = week.firstOrNull { it.inYear && it.date.dayOfMonth == 1 }?.date
+                ?: if (index == 0) week.firstOrNull { it.inYear }?.date else null
+            val month = marker?.monthValue
+            if (month != null && month != lastMonth) {
+                lastMonth = month
+                monthLabels.getOrElse(month - 1) { "" }
+            } else {
+                ""
+            }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(scroll),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
-        weeks.forEach { week ->
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        weeks.forEachIndexed { weekIndex, week ->
+            Column(
+                Modifier.width(cellSize),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                Text(
+                    weekLabels.getOrElse(weekIndex) { "" },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.sp,
+                    lineHeight = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .height(12.dp)
+                        .wrapContentWidth(Alignment.Start, unbounded = true),
+                )
                 week.forEach { cell ->
                     val shape = RoundedCornerShape(3.dp)
-                    val metGoal = goalMinutes > 0 && !cell.future &&
+                    val metGoal = goalMinutes > 0 && cell.inYear && !cell.future &&
                         (cell.day?.activeMinutes ?: 0) >= goalMinutes
-                    val background = if (cell.future) Color.Transparent else heatColor(cell.level, accent, empty)
+                    val background = if (!cell.inYear) {
+                        Color.Transparent
+                    } else {
+                        heatColor(cell.level, accent, empty)
+                    }
                     Box(
                         Modifier
                             .size(cellSize)
@@ -379,7 +427,7 @@ private fun ProgressHeatmap(
                                 },
                             )
                             .then(
-                                if (!cell.future) {
+                                if (cell.inYear && !cell.future) {
                                     Modifier.clickable { onSelect(cell.date) }
                                 } else {
                                     Modifier
@@ -536,7 +584,7 @@ fun ProgressScreen(
     val today = LocalDate.now()
     val derived = remember(data, today) { Gamification.derive(data, today) }
     val states = remember(data, today) { Gamification.evaluate(data, today) }
-    val cells = remember(data, today) { Gamification.heatmapCells(data, today) }
+    val cells = remember(data, today) { Gamification.yearHeatmapCells(data, today) }
     val unlockedCount = remember(states) { states.count { it.unlocked } }
     var filter by remember { mutableStateOf(AchievementFilter.All) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
@@ -940,9 +988,9 @@ fun ProgressShareDialog(
         appName = stringResource(R.string.app_name),
         heatmapTitle = stringResource(R.string.progress_share_year_subtitle),
         periodLabel = remember(today) {
-            val start = today.minusDays((today.dayOfWeek.value % 7).toLong())
-                .minusWeeks((Gamification.HEATMAP_WEEKS - 1).toLong())
-            "${start.format(PeriodFormatter)} — ${today.format(PeriodFormatter)}"
+            val start = LocalDate.of(today.year, 1, 1)
+            val end = LocalDate.of(today.year, 12, 31)
+            "${start.format(PeriodFormatter)} — ${end.format(PeriodFormatter)}"
         },
         streakLabel = stringResource(R.string.progress_share_streak_label),
         activeDaysLabel = stringResource(R.string.progress_share_days_label),
@@ -958,6 +1006,20 @@ fun ProgressShareDialog(
         hoursOnly = stringResource(R.string.progress_hours_short),
         minutesOnly = stringResource(R.string.progress_minutes),
         streakDays = stringResource(R.string.progress_streak_days),
+        months = listOf(
+            stringResource(R.string.progress_month_jan),
+            stringResource(R.string.progress_month_feb),
+            stringResource(R.string.progress_month_mar),
+            stringResource(R.string.progress_month_apr),
+            stringResource(R.string.progress_month_may),
+            stringResource(R.string.progress_month_jun),
+            stringResource(R.string.progress_month_jul),
+            stringResource(R.string.progress_month_aug),
+            stringResource(R.string.progress_month_sep),
+            stringResource(R.string.progress_month_oct),
+            stringResource(R.string.progress_month_nov),
+            stringResource(R.string.progress_month_dec),
+        ),
     )
     val achievementStrings = AchievementShareStrings(
         footer = stringResource(R.string.progress_share_footer),

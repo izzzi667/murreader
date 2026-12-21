@@ -83,30 +83,54 @@ object ProgressShareRenderer {
             canvas.drawText(value, x, 402f, boldPaint)
         }
 
-        // Годовая сетка heatmap.
-        val cells = Gamification.heatmapCells(data, today, Gamification.HEATMAP_WEEKS)
-        val cellSize = 14f
+        // Годовая сетка heatmap: календарный год целиком, включая оставшиеся дни.
+        val cells = Gamification.yearHeatmapCells(data, today)
+        val weekCount = cells.size / 7
+        val cellSize = 15f
         val gap = 3.5f
         val step = cellSize + gap
-        val gridWidth = Gamification.HEATMAP_WEEKS * step - gap
+        val gridWidth = weekCount * step - gap
         val startX = (HEATMAP_WIDTH - gridWidth) / 2f
-        val startY = 500f
+        val monthBaselineY = 478f
+        val startY = 498f
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val rect = RectF()
-        for (week in 0 until Gamification.HEATMAP_WEEKS) {
+
+        // Подписи месяцев над колонками, где начинается соответствующий месяц.
+        val monthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palette.muted
+            textSize = 22f
+            typeface = Typeface.DEFAULT
+            textAlign = Paint.Align.LEFT
+        }
+        var lastMonth = -1
+        for (week in 0 until weekCount) {
+            val weekCells = cells.subList(week * 7, (week + 1) * 7)
+            val marker = weekCells.firstOrNull { it.inYear && it.date.dayOfMonth == 1 }?.date
+                ?: if (week == 0) weekCells.firstOrNull { it.inYear }?.date else null
+            val month = marker?.monthValue ?: continue
+            if (month == lastMonth) continue
+            lastMonth = month
+            val label = strings.months.getOrElse(month - 1) { "" }
+            if (label.isNotEmpty()) {
+                canvas.drawText(label, startX + week * step, monthBaselineY, monthPaint)
+            }
+        }
+
+        for (week in 0 until weekCount) {
             for (dayOfWeek in 0 until 7) {
                 val cell = cells.getOrNull(week * 7 + dayOfWeek) ?: continue
-                if (cell.future) continue
+                if (!cell.inYear) continue
                 val left = startX + week * step
                 val top = startY + dayOfWeek * step
                 rect.set(left, top, left + cellSize, top + cellSize)
                 cellPaint.color = palette.levels[cell.level.coerceIn(0, 4)]
-                canvas.drawRoundRect(rect, 3f, 3f, cellPaint)
+                canvas.drawRoundRect(rect, 3.5f, 3.5f, cellPaint)
             }
         }
 
         // Легенда.
-        val legendY = 732f
+        val legendY = 700f
         mutedPaint.textSize = 26f
         canvas.drawText(strings.lessLabel, 72f, legendY + 16f, mutedPaint)
         val legendStart = 72f + mutedPaint.measureText(strings.lessLabel) + 18f
@@ -258,6 +282,8 @@ data class HeatmapShareStrings(
     val hoursOnly: String,
     val minutesOnly: String,
     val streakDays: String,
+    /** Короткие названия месяцев январь..декабрь. */
+    val months: List<String>,
 ) {
     fun streakValue(days: Int): String = streakDays.format(Locale("ru"), days)
 }

@@ -141,6 +141,8 @@ data class HeatmapCell(
     val day: DayStats?,
     val level: Int,
     val future: Boolean,
+    /** День входит в отображаемый календарный год (края недель могут выходить за его пределы). */
+    val inYear: Boolean = true,
 )
 
 object Gamification {
@@ -391,6 +393,44 @@ object Gamification {
             minutes < 60 -> 3
             else -> 4
         }
+    }
+
+    /**
+     * Клетки heatmap календарного года [today]: с 1 января по 31 декабря,
+     * сетка выровнена по неделям с воскресенья по субботу. Дни других лет
+     * нужны только для формы сетки и помечены [HeatmapCell.inYear] = false.
+     */
+    fun yearHeatmapCells(
+        data: ProgressData,
+        today: LocalDate = LocalDate.now(),
+    ): List<HeatmapCell> {
+        val days = data.days.mapNotNull { (key, day) ->
+            runCatching { LocalDate.parse(key) to day }.getOrNull()
+        }.toMap()
+        val year = today.year
+        val jan1 = LocalDate.of(year, 1, 1)
+        val dec31 = LocalDate.of(year, 12, 31)
+        // День недели: понедельник = 1 … воскресенье = 7; столбец начинается с воскресенья.
+        val gridStart = jan1.minusDays((jan1.dayOfWeek.value % 7).toLong())
+        val daysToSaturday = (6 - dec31.dayOfWeek.value + 7) % 7
+        val gridEnd = dec31.plusDays(daysToSaturday.toLong())
+        val totalDays = ChronoUnit.DAYS.between(gridStart, gridEnd).toInt() + 1
+        val result = ArrayList<HeatmapCell>(totalDays)
+        var date = gridStart
+        while (!date.isAfter(gridEnd)) {
+            val inYear = date.year == year
+            val future = date.isAfter(today)
+            val day = if (inYear && !future) days[date] else null
+            result += HeatmapCell(
+                date = date,
+                day = day,
+                level = if (inYear && !future) levelFor(day) else 0,
+                future = future,
+                inYear = inYear,
+            )
+            date = date.plusDays(1)
+        }
+        return result
     }
 
     /**
