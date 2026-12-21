@@ -1,5 +1,6 @@
 package com.reader.app.data
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.reader.app.R
 import kotlinx.serialization.Serializable
@@ -80,6 +81,8 @@ data class AchievementDef(
     val tier: AchievementTier,
     val category: AchievementCategory,
     val goal: Float,
+    /** Мультяшная картинка с котиком по теме; показывается только у открытого достижения. */
+    @DrawableRes val artRes: Int,
     val measure: (ProgressData, DerivedStats) -> Float,
 )
 
@@ -92,7 +95,11 @@ data class AchievementState(
     val progress: Float,
     /** Текущее значение меры (минуты, дни, книги и т. п.). */
     val value: Float,
-)
+) {
+    /** Картинка доступна только после разблокировки; у закрытого достижения остаётся иконка. */
+    @get:DrawableRes
+    val visibleArtRes: Int? get() = if (unlocked) def.artRes else null
+}
 
 /** Производные показатели, посчитанные один раз для набора достижений и UI. */
 data class DerivedStats(
@@ -277,7 +284,59 @@ object Gamification {
         category: AchievementCategory,
         goal: Float,
         measure: (ProgressData, DerivedStats) -> Float,
-    ) = AchievementDef(id, icon, titleRes, descRes, tier, category, goal, measure)
+    ) = AchievementDef(
+        id = id,
+        icon = icon,
+        titleRes = titleRes,
+        descRes = descRes,
+        tier = tier,
+        category = category,
+        goal = goal,
+        artRes = requireNotNull(achievementArtRes(id)) { "Нет картинки для достижения $id" },
+        measure = measure,
+    )
+
+    /** Ресурс мультяшной картинки с котиком для каждого достижения. */
+    @DrawableRes
+    fun achievementArtRes(id: String): Int? = when (id) {
+        "streak_3" -> R.drawable.ach_streak_3
+        "streak_7" -> R.drawable.ach_streak_7
+        "streak_14" -> R.drawable.ach_streak_14
+        "streak_30" -> R.drawable.ach_streak_30
+        "streak_100" -> R.drawable.ach_streak_100
+        "read_first" -> R.drawable.ach_read_first
+        "read_1h" -> R.drawable.ach_read_1h
+        "read_10h" -> R.drawable.ach_read_10h
+        "read_100h" -> R.drawable.ach_read_100h
+        "read_night" -> R.drawable.ach_read_night
+        "read_morning" -> R.drawable.ach_read_morning
+        "weekend_pair" -> R.drawable.ach_weekend_pair
+        "week_5" -> R.drawable.ach_week_5
+        "week_7" -> R.drawable.ach_week_7
+        "returning" -> R.drawable.ach_returning
+        "books_finished_1" -> R.drawable.ach_books_finished_1
+        "books_finished_5" -> R.drawable.ach_books_finished_5
+        "books_finished_20" -> R.drawable.ach_books_finished_20
+        "books_finished_50" -> R.drawable.ach_books_finished_50
+        "books_opened_10" -> R.drawable.ach_books_opened_10
+        "authors_3" -> R.drawable.ach_authors_3
+        "authors_10" -> R.drawable.ach_authors_10
+        "formats_3" -> R.drawable.ach_formats_3
+        "listen_first" -> R.drawable.ach_listen_first
+        "listen_10m" -> R.drawable.ach_listen_10m
+        "listen_1h" -> R.drawable.ach_listen_1h
+        "listen_10h" -> R.drawable.ach_listen_10h
+        "listen_100h" -> R.drawable.ach_listen_100h
+        "bookmark_1" -> R.drawable.ach_bookmark_1
+        "quote_1" -> R.drawable.ach_quote_1
+        "photo_quote_1" -> R.drawable.ach_photo_quote_1
+        "translation_1" -> R.drawable.ach_translation_1
+        "footnote_1" -> R.drawable.ach_footnote_1
+        "opds_1" -> R.drawable.ach_opds_1
+        "shelf_1" -> R.drawable.ach_shelf_1
+        "liked_1" -> R.drawable.ach_liked_1
+        else -> null
+    }
 
     private fun featureDef(
         id: String,

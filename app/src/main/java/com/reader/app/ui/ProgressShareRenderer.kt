@@ -3,9 +3,9 @@ package com.reader.app.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
-import com.reader.app.data.AchievementState
 import com.reader.app.data.DerivedStats
 import com.reader.app.data.Gamification
 import com.reader.app.data.ProgressData
@@ -25,8 +25,8 @@ data class ProgressSharePalette(
 
 /**
  * Рисует картинки прогресса для системного меню «Поделиться»: годовой heatmap
- * и карточку достижения. На картинках только числа и достижения — названия книг
- * и личные заметки не попадают.
+ * и карточку достижения с иллюстрацией котика и описанием. На картинках только
+ * числа, достижения и их описания — названия книг и личные заметки не попадают.
  */
 object ProgressShareRenderer {
 
@@ -147,7 +147,7 @@ object ProgressShareRenderer {
     }
 
     fun renderAchievement(
-        state: AchievementState,
+        artwork: Bitmap,
         title: String,
         description: String,
         dateLabel: String,
@@ -160,24 +160,27 @@ object ProgressShareRenderer {
         canvas.drawColor(palette.background)
         val center = size / 2f
 
-        val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.levels[2]
+        // Иллюстрация котика в скруглённой рамке.
+        val artSize = 640f
+        val artLeft = (size - artSize) / 2f
+        val artTop = 60f
+        val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize)
+        val clipPath = Path().apply {
+            addRoundRect(artRect, 44f, 44f, Path.Direction.CW)
         }
-        canvas.drawCircle(center, 318f, 154f, circlePaint)
-
-        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 196f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(state.def.icon, center, 318f + 66f, iconPaint)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(artwork, null, artRect, artPaint)
+        canvas.restoreToCount(save)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = palette.text
-            textSize = 62f
+            textSize = 56f
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(title, center, 570f, titlePaint)
+        canvas.drawText(title, center, 782f, titlePaint)
 
         val descPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = palette.muted
@@ -185,10 +188,10 @@ object ProgressShareRenderer {
             textAlign = Paint.Align.CENTER
         }
         val lines = wrapText(description, descPaint, 860f)
-        var y = 650f
+        var y = 842f
         for (line in lines.take(3)) {
             canvas.drawText(line, center, y, descPaint)
-            y += 48f
+            y += 46f
         }
 
         val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -196,14 +199,14 @@ object ProgressShareRenderer {
             textSize = 30f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(dateLabel, center, 880f, datePaint)
+        canvas.drawText(dateLabel, center, 982f, datePaint)
 
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = palette.muted
             textSize = 26f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(strings.footer, center, size - 62f, footerPaint)
+        canvas.drawText(strings.footer, center, size - 48f, footerPaint)
         return bitmap
     }
 
@@ -259,7 +262,7 @@ data class HeatmapShareStrings(
     fun streakValue(days: Int): String = streakDays.format(Locale("ru"), days)
 }
 
-/** Подписи для картинки достижения. */
+/** Подписи для карточки достижения. */
 data class AchievementShareStrings(
     val footer: String,
 )

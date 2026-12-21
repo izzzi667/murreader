@@ -2,6 +2,7 @@ package com.reader.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
@@ -312,5 +313,28 @@ class GamificationTest {
         val ids = Gamification.achievements.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
         assertTrue(Gamification.achievements.all { it.goal > 0f })
+    }
+
+    @Test
+    fun `у каждого достижения своя картинка и она доступна только после открытия`() {
+        val all = Gamification.achievements
+        assertTrue(all.all { it.artRes != 0 })
+        assertEquals(all.size, all.map { it.artRes }.toSet().size)
+        all.forEach { def ->
+            assertEquals(def.artRes, Gamification.achievementArtRes(def.id))
+        }
+        assertNull(Gamification.achievementArtRes("unknown"))
+
+        val today = LocalDate.of(2026, 1, 1)
+        val locked = Gamification.evaluate(ProgressData(), today).first { it.def.id == "read_1h" }
+        assertFalse(locked.unlocked)
+        assertNull(locked.visibleArtRes)
+
+        val unlocked = Gamification.evaluate(
+            ProgressData(unlocked = mapOf("read_1h" to 42L)),
+            today,
+        ).first { it.def.id == "read_1h" }
+        assertTrue(unlocked.unlocked)
+        assertEquals(unlocked.def.artRes, unlocked.visibleArtRes)
     }
 }

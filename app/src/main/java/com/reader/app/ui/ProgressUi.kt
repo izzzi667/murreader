@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -466,6 +468,7 @@ private fun DaySummaryLine(data: ProgressData, date: LocalDate, goalMinutes: Int
 @Composable
 private fun AchievementChip(state: AchievementState, onClick: () -> Unit) {
     val enabled = state.unlocked
+    val artRes = state.visibleArtRes
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
@@ -477,11 +480,22 @@ private fun AchievementChip(state: AchievementState, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                state.def.icon,
-                fontSize = 22.sp,
-                modifier = Modifier.alpha(if (enabled) 1f else 0.45f),
-            )
+            if (artRes != null) {
+                Image(
+                    painter = painterResource(artRes),
+                    contentDescription = stringResource(state.def.titleRes),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                )
+            } else {
+                Text(
+                    state.def.icon,
+                    fontSize = 22.sp,
+                    modifier = Modifier.alpha(0.45f),
+                )
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     stringResource(state.def.titleRes),
@@ -728,62 +742,90 @@ private enum class AchievementFilter(val labelRes: Int) {
 
 @Composable
 private fun AchievementCard(state: AchievementState, onClick: () -> Unit) {
-    val unlocked = state.unlocked
-    // Закрытые достижения серые; начатые показывают полоску прогресса, неначатые — просто серые.
-    val notStarted = !unlocked && state.progress <= 0f
-    val contentAlpha = when {
-        unlocked -> 1f
-        notStarted -> 0.38f
-        else -> 0.65f
-    }
+    val artRes = state.visibleArtRes
+    // У открытого достижения показываем картинку, у закрытого — только иконку.
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (unlocked) {
+        color = if (artRes != null) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
         modifier = Modifier.width(160.dp),
     ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (artRes != null) {
+            Column(
+                Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp)),
+                ) {
+                    Image(
+                        painter = painterResource(artRes),
+                        contentDescription = stringResource(state.def.titleRes),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "✓",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                }
                 Text(
-                    state.def.icon,
-                    fontSize = 26.sp,
-                    modifier = Modifier.alpha(contentAlpha),
+                    stringResource(state.def.titleRes),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.weight(1f))
-                if (unlocked) {
+            }
+        } else {
+            // Закрытые достижения серые; начатые показывают полоску прогресса, неначатые — просто серые.
+            val notStarted = state.progress <= 0f
+            val contentAlpha = if (notStarted) 0.38f else 0.65f
+            Column(
+                Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "✓",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        state.def.icon,
+                        fontSize = 26.sp,
+                        modifier = Modifier.alpha(contentAlpha),
                     )
                 }
-            }
-            Text(
-                stringResource(state.def.titleRes),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = if (unlocked) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
-                },
-            )
-            if (!unlocked && !notStarted) {
-                LinearProgressIndicator(
-                    progress = { state.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
+                Text(
+                    stringResource(state.def.titleRes),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
                 )
+                if (!notStarted) {
+                    LinearProgressIndicator(
+                        progress = { state.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    )
+                }
             }
         }
     }
@@ -797,9 +839,14 @@ fun AchievementDialog(
     onDismiss: () -> Unit,
     onShare: () -> Unit,
 ) {
+    val artRes = state.visibleArtRes
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Text(state.def.icon, fontSize = 40.sp) },
+        icon = if (artRes == null) {
+            { Text(state.def.icon, fontSize = 40.sp) }
+        } else {
+            null
+        },
         title = {
             Text(
                 stringResource(state.def.titleRes),
@@ -811,6 +858,16 @@ fun AchievementDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (artRes != null) {
+                    Image(
+                        painter = painterResource(artRes),
+                        contentDescription = stringResource(state.def.titleRes),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(200.dp)
+                            .clip(RoundedCornerShape(18.dp)),
+                    )
+                }
                 Text(
                     stringResource(state.def.descRes),
                     textAlign = TextAlign.Center,
@@ -905,10 +962,10 @@ fun ProgressShareDialog(
     val achievementStrings = AchievementShareStrings(
         footer = stringResource(R.string.progress_share_footer),
     )
-    // Строки из ресурсов читаем в композиции: фоновая отрисовка картинки должна быть чистой.
     val achievementTitles = states.associate { it.def.id to stringResource(it.def.titleRes) }
     val achievementDescriptions = states.associate { it.def.id to stringResource(it.def.descRes) }
 
+    // Строки из ресурсов читаем в композиции: фоновая отрисовка картинки должна быть чистой.
     val bitmap by produceState<Bitmap?>(initialValue = null, request, data, palette) {
         value = withContext(Dispatchers.Default) {
             runCatching {
@@ -924,7 +981,12 @@ fun ProgressShareDialog(
                     )
 
                     is ProgressShareRequest.Achievement -> {
-                        val state = states.firstOrNull { it.def.id == request.id } ?: return@runCatching null
+                        // Карточка открытого достижения: картинка котика и описание.
+                        val state = states.firstOrNull { it.def.id == request.id }
+                            ?: return@runCatching null
+                        val artRes = state.visibleArtRes ?: return@runCatching null
+                        val artwork = BitmapFactory.decodeResource(context.resources, artRes)
+                            ?: return@runCatching null
                         val unlockedDate = if (state.unlockedAt > 0L) {
                             Instant.ofEpochMilli(state.unlockedAt)
                                 .atZone(ZoneId.systemDefault())
@@ -934,7 +996,7 @@ fun ProgressShareDialog(
                             today.format(FullDateFormatter)
                         }
                         ProgressShareRenderer.renderAchievement(
-                            state = state,
+                            artwork = artwork,
                             title = achievementTitles[state.def.id].orEmpty(),
                             description = achievementDescriptions[state.def.id].orEmpty(),
                             dateLabel = unlockedDate,
@@ -962,11 +1024,13 @@ fun ProgressShareDialog(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    stringResource(R.string.progress_share_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (request is ProgressShareRequest.Heatmap) {
+                    Text(
+                        stringResource(R.string.progress_share_intro),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val image = bitmap
                 if (image != null) {
                     Image(
