@@ -11,9 +11,24 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /** Ошибка сервера Silero: HTTP-код и текст ответа для сообщения пользователю. */
 class SileroTtsException(val code: Int, message: String) : Exception(message)
+
+/**
+ * Имеет ли смысл повторять запрос синтеза: временные сетевые и серверные сбои
+ * можно повторить, а ошибки TLS, адреса сервера и конфигурации — нет.
+ */
+fun isRetryableTtsError(error: Throwable): Boolean = when (error) {
+    is SileroTtsException -> error.code >= 500 || error.code == 408 || error.code == 429
+    is TlsConfigurationException -> false
+    is SSLException -> false
+    is UnknownHostException -> false
+    is IOException -> true
+    else -> false
+}
 
 /** Клиент Silero API: синтез речи в MP3 и список голосов. */
 class SileroTtsClient {
@@ -272,6 +287,16 @@ fun splitSpeechChunks(text: String, maxChars: Int = 300): List<SpeechChunk> {
     }
     flush()
     return result
+}
+
+/**
+ * Фрагмент, с которого нужно продолжить озвучку с позиции [offset]:
+ * если смещение попало внутрь фрагмента, возвращается он целиком (с начала фразы).
+ */
+fun speechChunkAt(text: String, offset: Int, maxChars: Int = 300): SpeechChunk? {
+    val from = offset.coerceAtLeast(0)
+    return splitSpeechChunks(text, maxChars)
+        .firstOrNull { from < it.start + it.text.length }
 }
 
 /** Озвучиваемый фрагмент: глава, абзац, смещение в абзаце и текст. */

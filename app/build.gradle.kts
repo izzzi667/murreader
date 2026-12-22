@@ -36,8 +36,8 @@ android {
         applicationId = "com.reader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.5.8"
+        versionCode = 31
+        versionName = "0.5.9"
     }
 
     signingConfigs {

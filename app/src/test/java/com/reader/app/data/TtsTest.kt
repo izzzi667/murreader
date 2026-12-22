@@ -2,10 +2,15 @@ package com.reader.app.data
 
 import com.reader.app.parser.ParsedBook
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 
 class TtsTest {
 
@@ -42,6 +47,34 @@ class TtsTest {
     fun `пустой и пунктуационный текст пропускается`() {
         assertTrue(splitSpeechChunks("   \n\n").isEmpty())
         assertTrue(splitSpeechChunks(" * * * ").isEmpty())
+    }
+
+    @Test
+    fun `возобновление с середины фразы начинает её с начала`() {
+        val text = "Первое предложение здесь. Второе предложение здесь. Третье предложение здесь."
+        val chunks = splitSpeechChunks(text, maxChars = 40)
+        assertEquals(3, chunks.size)
+
+        val insideSecond = chunks[1].start + 5
+        val resumed = speechChunkAt(text, insideSecond, maxChars = 40)
+        assertEquals(chunks[1], resumed)
+
+        val atBoundary = chunks[1].start + chunks[1].text.length
+        assertEquals(chunks[2], speechChunkAt(text, atBoundary, maxChars = 40))
+        assertNull(speechChunkAt(text, text.length, maxChars = 40))
+    }
+
+    @Test
+    fun `ошибки синтеза делятся на повторяемые и окончательные`() {
+        assertTrue(isRetryableTtsError(IOException("сеть")))
+        assertTrue(isRetryableTtsError(SocketTimeoutException("таймаут")))
+        assertTrue(isRetryableTtsError(SileroTtsException(503, "недоступен")))
+        assertTrue(isRetryableTtsError(SileroTtsException(429, "лимит")))
+        assertFalse(isRetryableTtsError(SileroTtsException(400, "плохой запрос")))
+        assertFalse(isRetryableTtsError(SileroTtsException(401, "ключ")))
+        assertFalse(isRetryableTtsError(SSLHandshakeException("сертификат")))
+        assertFalse(isRetryableTtsError(UnknownHostException("хост")))
+        assertFalse(isRetryableTtsError(TlsConfigurationException("неверный PEM")))
     }
 
     @Test

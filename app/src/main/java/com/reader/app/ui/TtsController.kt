@@ -22,8 +22,10 @@ import com.reader.app.data.TtsNavigator
 import com.reader.app.data.TlsConfigurationException
 import com.reader.app.data.TtsNoteMode
 import com.reader.app.data.TtsSegment
+import com.reader.app.data.isRetryableTtsError
 import com.reader.app.data.prepareSpeechText
 import com.reader.app.data.prepareSystemSpeechText
+import com.reader.app.data.speechChunkAt
 import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.CancellationException
@@ -170,7 +172,7 @@ class TtsController(private val context: Context) {
     @Volatile
     private var currentUtteranceId = ""
     @Volatile
-    private var systemUtteranceStart = 0
+    private var systemChunkEnd = 0
     @Volatile
     private var systemResumeOffset = 0
 
@@ -677,7 +679,7 @@ class TtsController(private val context: Context) {
                     val withinBudget = SystemClock.elapsedRealtime() - startedAt +
                         retryDelay + MIN_RETRY_WINDOW_MS <= SILERO_RESPONSE_TIMEOUT_MS
                     if (token == playToken && desiredPlaying && attempt < SILERO_RETRIES &&
-                        isRetryable(e) && withinBudget
+                        isRetryableTtsError(e) && withinBudget
                     ) {
                         attempt++
                         delay(retryDelay)
@@ -792,7 +794,9 @@ class TtsController(private val context: Context) {
      */
     private fun applyMediaPitch(player: MediaPlayer) {
         val pitch = pitchFor(current)
-        player.playbackParams = player.playbackParams.setPitch(pitch)
+        player.playbackParams = player.playbackParams
+            .setSpeed(1f)
+            .setPitch(pitch)
     }
 
     private fun onSileroSegmentFinished() {
@@ -969,15 +973,6 @@ class TtsController(private val context: Context) {
         (SileroTtsClient.DEFAULT_VOICES + selected).filter { it.isNotBlank() }.distinct()
             .map { TtsVoiceOption(it, it) }
 
-    private fun isRetryable(error: Throwable): Boolean = when (error) {
-        is SileroTtsException -> error.code >= 500 || error.code == 408 || error.code == 429
-        // Сертификат или несуществующий хост повтором не исправить.
-        is SSLException -> false
-        is java.net.UnknownHostException -> false
-        is IOException -> true
-        else -> false
-    }
-
     private fun errorText(error: Throwable, config: SileroConfig): String = when {
         !config.server.startsWith("http://") && !config.server.startsWith("https://") ->
             context.getString(R.string.tts_error_config)
@@ -1033,7 +1028,9 @@ class TtsController(private val context: Context) {
             override fun onDone(utteranceId: String?) {
                 scope.launch {
                     if (utteranceId != null && utteranceId == currentUtteranceId && desiredPlaying) {
-                        onSystemSegmentFinished()
+                        // Говорим системным TTS по фразам: после фразы идём к следующей
+                        // или переходим к следующему фрагменту книги.
+                        speakSystemCurrent(systemChunkEnd)
                     }
                 }
             }
@@ -1049,16 +1046,6 @@ class TtsController(private val context: Context) {
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 // Остановку по паузе/переходу контролируем сами через currentUtteranceId.
-            }
-
-            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                if (utteranceId != null && utteranceId == currentUtteranceId) {
-                    // start относится к подготовленному тексту (числа и сокращения
-                    // раскрыты), поэтому прибавлять его к смещению в исходном тексте
-                    // нельзя: после паузы это пропускало бы часть фразы. Возобновляем
-                    // с начала текущей фразы — худший случай лишь повторит её.
-                    systemResumeOffset = systemUtteranceStart
-                }
             }
         })
     }
@@ -1138,19 +1125,27 @@ class TtsController(private val context: Context) {
             onSystemSegmentFinished()
             return
         }
+        // Системный TTS не умеет надёжно сообщать смещение в исходном тексте
+        // (подготовленный текст длиннее из-за чисел и сокращений), поэтому читаем
+        // фразу отдельным utterance: пауза возобновит именно её с начала.
+        val chunk = speechChunkAt(seg.text, fromOffset, SYSTEM_SPEECH_CHUNK_CHARS)
+        if (chunk == null) {
+            onSystemSegmentFinished()
+            return
+        }
+        val chunkEnd = chunk.start + chunk.text.length
+        val spoken = prepareSystemSpeechText(chunk.text, settings.ttsPronunciation)
+        if (spoken.isBlank()) {
+            speakSystemCurrent(chunkEnd)
+            return
+        }
         applySystemVoiceAndRate()
         runCatching { tts.setPitch(pitchFor(seg)) }
         runCatching { tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f)) }
         val id = "mr-${++utteranceSeq}"
         currentUtteranceId = id
-        systemUtteranceStart = fromOffset
-        systemResumeOffset = fromOffset
-        val rawSpoken = seg.text.substring(fromOffset)
-        val spoken = prepareSystemSpeechText(rawSpoken, settings.ttsPronunciation)
-        if (spoken.isBlank()) {
-            onSystemSegmentFinished()
-            return
-        }
+        systemChunkEnd = chunkEnd
+        systemResumeOffset = chunk.start
         val result = runCatching {
             tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         }.getOrDefault(TextToSpeech.ERROR)
@@ -1211,7 +1206,7 @@ class TtsController(private val context: Context) {
         systemVoiceObjects = emptyMap()
         systemVoices = emptyList()
         systemResumeOffset = 0
-        systemUtteranceStart = 0
+        systemChunkEnd = 0
     }
 
     private fun systemVoiceOptions(): List<TtsVoiceOption> =
@@ -1227,22 +1222,22 @@ class TtsController(private val context: Context) {
      * Новое состояние плеера с сохранением таймера сна: таймер живёт отдельно
      * от состояния и не должен «исчезать» из интерфейса при перезапуске озвучки.
      */
-    private fun freshState(loading: Boolean = false, error: String? = null): TtsUiState {
-        val previous = _state.value
-        return TtsUiState(
+    private fun freshState(loading: Boolean = false, error: String? = null): TtsUiState =
+        _state.value.copy(
             active = true,
+            playing = false,
             loading = loading,
             title = bookTitle,
             bookId = bookId,
+            segment = null,
             engine = settings.ttsEngine,
             speed = settings.ttsSpeed,
             voice = configuredVoice(settings),
             voices = initialVoices(settings),
             error = error,
-            sleepTimerMinutes = previous.sleepTimerMinutes,
-            sleepTimerDeadlineMs = previous.sleepTimerDeadlineMs,
+            sleepTimerMinutes = (sleepTimerDurationMs / 60_000L).toInt(),
+            sleepTimerDeadlineMs = sleepTimerDeadlineMs,
         )
-    }
 
     private fun configuredVoice(source: ReaderSettings): String =
         if (source.ttsEngine == TtsEngine.System) source.ttsSystemVoice else source.ttsSileroVoice
@@ -1289,5 +1284,7 @@ class TtsController(private val context: Context) {
         const val MIN_RETRY_WINDOW_MS = 1_000L
         /** Насколько ниже читать примечания при выбранном режиме. */
         const val NOTE_PITCH_FACTOR = 0.86f
+        /** Размер фразы для системного TTS: пауза возобновляет её с начала. */
+        const val SYSTEM_SPEECH_CHUNK_CHARS = 120
     }
 }
