@@ -821,9 +821,11 @@ fun LibraryScreen(
             kosync = kosyncSettings,
             drive = driveSettings,
             driveStatus = driveStatus,
+            fastSyncEnabled = settings.fastSyncEnabled,
             kosyncSyncing = syncState.kosyncSyncing,
             kosyncMessage = syncState.kosyncMessage,
             onToggleKosync = viewModel::setKosyncEnabled,
+            onToggleFastSync = viewModel::setFastSyncEnabled,
             onSyncKosync = viewModel::syncKosync,
             onSyncDrive = viewModel::syncDrive,
             onDismiss = {

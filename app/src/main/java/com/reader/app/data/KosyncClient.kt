@@ -115,13 +115,16 @@ class KosyncClient(
     /** Разбор ответа с прогрессом: поля могут быть строками или числами. */
     private fun parseProgress(text: String, fallbackDocument: String): KosyncProgress {
         val obj = jsonObject(text)
+        val timestamp = obj?.number("timestamp")?.toLong()
         return KosyncProgress(
             document = obj?.text("document") ?: fallbackDocument,
             progress = obj?.text("progress").orEmpty(),
             percentage = obj?.number("percentage")?.toFloat() ?: 0f,
             device = obj?.text("device"),
             deviceId = obj?.text("device_id"),
-            timestamp = obj?.number("timestamp")?.toLong(),
+            timestamp = timestamp,
+            timestampMs = timestamp?.times(1000L),
+            timestampSecondsOnly = timestamp != null,
         )
     }
 

@@ -589,6 +589,7 @@ class DriveSyncRepository private constructor(context: Context) {
         val percent: Float,
         val mode: ReadingMode,
         val at: Long,
+        val fast: Boolean = false,
     )
 
     private data class CachedProgress(
@@ -601,6 +602,7 @@ class DriveSyncRepository private constructor(context: Context) {
     private val pendingProgress = mutableMapOf<String, PendingProgress>()
     private var progressWorker: Job? = null
     private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val suppressBefore = ConcurrentHashMap<String, Long>()
 
     init {
         // После запуска приложения восстанавливаем или отменяем расписание
@@ -610,15 +612,26 @@ class DriveSyncRepository private constructor(context: Context) {
         }
     }
 
-    /** Ставит быструю отправку прогресса книги в фон (не чаще раза в 10 секунд). */
-    fun enqueueProgressPush(book: Book, position: BookPosition, percent: Float, mode: ReadingMode) {
+    /**
+     * Ставит быструю отправку прогресса книги в фон (не чаще раза в 10 секунд,
+     * в ускоренном режиме — чаще).
+     */
+    fun enqueueProgressPush(
+        book: Book,
+        position: BookPosition,
+        percent: Float,
+        mode: ReadingMode,
+        updatedAt: Long = System.currentTimeMillis(),
+        fast: Boolean = false,
+    ) {
         synchronized(pendingLock) {
             pendingProgress[book.id] = PendingProgress(
                 book = book,
                 position = position,
                 percent = percent.coerceIn(0f, 1f),
                 mode = mode,
-                at = System.currentTimeMillis(),
+                at = updatedAt,
+                fast = fast,
             )
             if (progressWorker == null) {
                 val job = progressScope.launch { progressWorkerLoop() }
@@ -632,10 +645,16 @@ class DriveSyncRepository private constructor(context: Context) {
         }
     }
 
+    /** Убирает устаревшую отправку после применения чужой позиции. */
+    fun suppressPendingProgressPush(bookId: String, before: Long = System.currentTimeMillis()) {
+        suppressBefore.merge(bookId, before) { old, new -> maxOf(old, new) }
+        synchronized(pendingLock) { pendingProgress.remove(bookId) }
+    }
+
     private suspend fun progressWorkerLoop() {
         var attempts = 0
         while (true) {
-            val batch = synchronized(pendingLock) {
+            val rawBatch = synchronized(pendingLock) {
                 if (pendingProgress.isEmpty()) {
                     progressWorker = null
                     return
@@ -644,6 +663,10 @@ class DriveSyncRepository private constructor(context: Context) {
                 pendingProgress.clear()
                 copy
             }
+            val batch = rawBatch.filterValues { item ->
+                item.at >= (suppressBefore[item.book.id] ?: 0L)
+            }
+            if (batch.isEmpty()) continue
             val gateSettings = runCatching { store.settings.first() }.getOrNull()
             if (gateSettings != null &&
                 DriveNetworkGate.isWifiOnlyBlocked(appContext, gateSettings)
@@ -675,7 +698,12 @@ class DriveSyncRepository private constructor(context: Context) {
             }
             if (error == null) {
                 attempts = 0
-                delay(PROGRESS_PUSH_INTERVAL_MS)
+                val interval = if (batch.values.any { it.fast }) {
+                    FAST_PROGRESS_PUSH_INTERVAL_MS
+                } else {
+                    PROGRESS_PUSH_INTERVAL_MS
+                }
+                delay(interval)
                 continue
             }
             val settings = runCatching { store.settings.first() }.getOrNull()
@@ -714,7 +742,7 @@ class DriveSyncRepository private constructor(context: Context) {
                 val deviceId = store.deviceId()
                 val checksum = kosyncStore.settings.first().checksum
                 val docs = KosyncDocument.documentIds(book, library.booksFile(book), checksum).toSet()
-                val remoteRecords = loadProgressSnapshots(password)
+                val remoteRecords = loadProgressSnapshots(password, ignoreErrors = true, skipDeviceId = deviceId)
                     .flatMap { (sourceDevice, snapshot) ->
                         snapshot.records.map { record ->
                             if (record.deviceId.isBlank()) record.copy(deviceId = sourceDevice) else record
@@ -734,6 +762,8 @@ class DriveSyncRepository private constructor(context: Context) {
                     device = "MurReader",
                     deviceId = newest.deviceId,
                     timestamp = newest.updatedAt / 1000L,
+                    timestampMs = newest.updatedAt,
+                    timestampSecondsOnly = false,
                 )
             }
         } catch (e: CancellationException) {
@@ -797,7 +827,7 @@ class DriveSyncRepository private constructor(context: Context) {
         val local = settingsStore.localProgressSnapshot().toMutableMap()
         val checksum = kosyncStore.settings.first().checksum
         val docMap = documentMap(books, checksum)
-        val remoteRecords = loadProgressSnapshots(password)
+        val remoteRecords = loadProgressSnapshots(password, skipDeviceId = deviceId)
             .flatMap { (sourceDevice, snapshot) ->
                 snapshot.records.map { record ->
                     if (record.deviceId.isBlank()) record.copy(deviceId = sourceDevice) else record
@@ -893,28 +923,42 @@ class DriveSyncRepository private constructor(context: Context) {
 
     private suspend fun loadProgressSnapshots(
         password: String?,
+        ignoreErrors: Boolean = false,
+        skipDeviceId: String? = null,
     ): List<Pair<String, ProgressSnapshot>> {
-        val files = client.listFiles().filter { it.name.startsWith(PREFIX_PROGRESS) && it.name.endsWith(".json") }
+        val ownProgressName = skipDeviceId?.let { ownName("progress", it) }
+        val files = client.listFiles(PREFIX_PROGRESS)
+            .filter {
+                it.name.startsWith(PREFIX_PROGRESS) &&
+                    it.name.endsWith(".json") &&
+                    it.name != ownProgressName
+            }
         val result = mutableListOf<Pair<String, ProgressSnapshot>>()
         files.forEach { file ->
-            val cached = progressCache[file.id]
-            val snapshot: CachedProgress = if (cached != null && cached.modifiedTime == file.modifiedTime) {
-                cached
-            } else {
-                val text = client.downloadText(file.id)
-                val envelope = DriveSyncCrypto.decodeEnvelope(text)
-                val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
-                if (data.kind != KIND_PROGRESS) {
-                    throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
+            try {
+                val cached = progressCache[file.id]
+                val snapshot: CachedProgress = if (cached != null && cached.modifiedTime == file.modifiedTime) {
+                    cached
+                } else {
+                    val text = client.downloadText(file.id)
+                    val envelope = DriveSyncCrypto.decodeEnvelope(text)
+                    val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
+                    if (data.kind != KIND_PROGRESS) {
+                        throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
+                    }
+                    val decoded = decodeSnapshot<ProgressSnapshot>(data.payload, "прогресс")
+                    CachedProgress(
+                        modifiedTime = file.modifiedTime,
+                        deviceId = data.deviceId.ifBlank { envelope.deviceId },
+                        snapshot = decoded,
+                    ).also { progressCache[file.id] = it }
                 }
-                val decoded = decodeSnapshot<ProgressSnapshot>(data.payload, "прогресс")
-                CachedProgress(
-                    modifiedTime = file.modifiedTime,
-                    deviceId = data.deviceId.ifBlank { envelope.deviceId },
-                    snapshot = decoded,
-                ).also { progressCache[file.id] = it }
+                result += snapshot.deviceId to snapshot.snapshot
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!ignoreErrors) throw e
             }
-            result += snapshot.deviceId to snapshot.snapshot
         }
         return result
     }
@@ -1091,6 +1135,7 @@ class DriveSyncRepository private constructor(context: Context) {
         private const val KIND_NOTES = "notes"
 
         private const val PROGRESS_PUSH_INTERVAL_MS = 10_000L
+        private const val FAST_PROGRESS_PUSH_INTERVAL_MS = 1_200L
         private const val WIFI_RETRY_DELAY_MS = 30_000L
         private const val RETRY_DELAY_MS = 5_000L
         private const val MAX_PUSH_ATTEMPTS = 3

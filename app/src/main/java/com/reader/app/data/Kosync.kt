@@ -54,6 +54,10 @@ data class KosyncProgress(
     val deviceId: String? = null,
     /** Время последней записи на сервере (секунды эпохи), если сервер его отдаёт. */
     val timestamp: Long? = null,
+    /** Точное время изменения в миллисекундах (Drive) или секунды*1000 (KOSync). */
+    val timestampMs: Long? = null,
+    /** Сервер KOSync отдаёт время только с точностью до секунды. */
+    val timestampSecondsOnly: Boolean = false,
 )
 
 /**
@@ -123,9 +127,22 @@ object KosyncDocument {
         KosyncChecksum.FileName -> listOf(md5(book.sourceFileName))
     }
 
-    /** Позиция в строке прогресса: глава, абзац и смещение в главе. */
-    fun encodeProgress(position: BookPosition): String =
-        "$PROGRESS_PREFIX:${position.chapterIndex}:${position.paragraphIndex}:${position.offset}"
+    /**
+     * Позиция в строке прогресса: глава, абзац и смещение в главе.
+     * Необязательное пятое поле — время изменения в мс для разрешения
+     * одновременных записей с разных устройств; старые версии его игнорируют.
+     */
+    fun encodeProgress(position: BookPosition, updatedAtMs: Long? = null): String {
+        val base = "$PROGRESS_PREFIX:${position.chapterIndex}:${position.paragraphIndex}:${position.offset}"
+        return if (updatedAtMs != null && updatedAtMs > 0L) "$base:$updatedAtMs" else base
+    }
+
+    /** Время изменения, зашитое в строку прогресса, если оно есть. */
+    fun decodeUpdatedAt(raw: String): Long? {
+        val parts = raw.trim().split(':')
+        if (parts.size < 5 || parts[0] != PROGRESS_PREFIX) return null
+        return parts[4].toLongOrNull()?.takeIf { it > 0L }
+    }
 
     /** Разбирает строку прогресса; null — строка чужая (например, xpointer из KOReader). */
     fun decodeProgress(raw: String): BookPosition? {
@@ -180,10 +197,44 @@ fun kosyncProgressDiffers(
  * progress_time), — по проценту.
  */
 fun kosyncRemoteIsNewer(remote: KosyncProgress, localTimeMs: Long, localPercent: Float): Boolean {
-    val remoteTimeMs = remote.timestamp?.times(1000L) ?: 0L
+    val remoteTimeMs = kosyncProgressUpdatedAtMs(remote) ?: 0L
     return if (remoteTimeMs > 0L && localTimeMs > 0L) {
         remoteTimeMs > localTimeMs
     } else {
         remote.percentage > localPercent
     }
+}
+
+/** Точное время изменения позиции с учётом клиентского времени в строке KOSync. */
+fun kosyncProgressUpdatedAtMs(remote: KosyncProgress): Long? {
+    if (remote.timestampSecondsOnly) {
+        KosyncDocument.decodeUpdatedAt(remote.progress)?.let { return it }
+    }
+    return remote.timestampMs ?: remote.timestamp?.times(1000L)
+}
+
+/**
+ * Правило «чужая позиция новее» для ускоренной синхронизации: у KOSync время
+ * сервера округлено до секунды, поэтому в пределах одной секунды сравниваем
+ * клиентское время из строки прогресса.
+ */
+fun kosyncRemoteIsNewerForFastSync(
+    remote: KosyncProgress,
+    localTimeMs: Long,
+    localPercent: Float,
+): Boolean {
+    val remoteMs = remote.timestampMs ?: remote.timestamp?.times(1000L) ?: 0L
+    if (remoteMs > 0L && localTimeMs > 0L) {
+        if (remote.timestampSecondsOnly) {
+            // Сначала клиентское время из строки: серверное время секунды не различает
+            // одновременные записи и не спасает от запоздавшей отправки старой позиции.
+            val clientMs = KosyncDocument.decodeUpdatedAt(remote.progress)
+            if (clientMs != null) return clientMs > localTimeMs
+            val remoteSec = remoteMs / 1000L
+            val localSec = localTimeMs / 1000L
+            return remoteSec > localSec
+        }
+        return remoteMs > localTimeMs
+    }
+    return remote.percentage > localPercent
 }

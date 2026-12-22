@@ -32,7 +32,9 @@ import com.reader.app.data.ReadingMode
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.kosyncProgressDiffers
+import com.reader.app.data.kosyncProgressUpdatedAtMs
 import com.reader.app.data.kosyncRemoteIsNewer
+import com.reader.app.data.kosyncRemoteIsNewerForFastSync
 import com.reader.app.data.kosyncServerMessage
 import com.reader.app.data.positionAtPercent
 import com.reader.app.data.textCacheFingerprint
@@ -240,7 +242,8 @@ class ReaderViewModel(
                 result
             }
             // Если оба источника ответили, берём более свежую позицию.
-            val remote = listOfNotNull(kosyncRemote, driveRemote).maxByOrNull { it.timestamp ?: 0L }
+            val remote = listOfNotNull(kosyncRemote, driveRemote)
+                .maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: (it.timestamp ?: 0L) * 1000L }
             val remoteActive = (kosyncRemote != null && syncSettings.enabled && syncSettings.configured) ||
                 (driveRemote != null && driveSyncSettings.enabled && driveSyncSettings.syncProgress)
             val localPercent = settingsStore.bookPercents().first()[bookId] ?: 0f
@@ -275,6 +278,17 @@ class ReaderViewModel(
             // Ручная синхронизация сразу знает, где мы и насколько прочитано.
             lastPosition = appliedRemote ?: localPosition
             lastPercent = if (appliedRemote != null) remote?.percentage ?: localPercent else localPercent
+            if (appliedRemote != null && remote != null) {
+                remoteAppliedPosition = appliedRemote
+                lastPositionChangedAt = 0L
+                lastFastPushPosition = null
+                lastFastPushAt = 0L
+                val remoteTime = kosyncProgressUpdatedAtMs(remote) ?: System.currentTimeMillis()
+                persistRemoteProgress(appliedRemote, remote.percentage, remoteTime)
+                val now = System.currentTimeMillis()
+                kosync.suppressPendingPush(bookId, now)
+                driveSync.suppressPendingProgressPush(bookId, now)
+            }
             _state.update {
                 it.copy(
                     book = book,
@@ -464,6 +478,22 @@ class ReaderViewModel(
     /** Последний сохранённый процент: нужен для ручной синхронизации. */
     private var lastPercent = 0f
 
+    /**
+     * Позиция, полученная с другого устройства. Пока пользователь сам не ушёл
+     * с неё, её нельзя сохранять/отправлять обратно: иначе она перезапишет
+     * более свежий прогресс на сервере.
+     */
+    private var remoteAppliedPosition: BookPosition? = null
+
+    /** Когда пользователь последний раз сам сменил позицию (даже если запись в DataStore ещё идёт). */
+    private var lastPositionChangedAt = 0L
+
+    private var fastSyncBusy = false
+    private var fastSyncInitialPushDone = false
+    private var lastFastPushPosition: BookPosition? = null
+    private var lastFastPushPercent = 0f
+    private var lastFastPushAt = 0L
+
     /** Стартовая позиция для режима: свежая из сеанса или сохранённая при открытии. */
     fun startPosition(mode: ReadingMode): BookPosition? = lastPosition
         ?: if (mode == ReadingMode.Pages) {
@@ -473,45 +503,189 @@ class ReaderViewModel(
         }
 
     fun savePosition(position: BookPosition, percent: Float) {
+        if (remoteAppliedPosition == position) {
+            // Это эхо перехода к чужой позиции, а не действие пользователя.
+            lastPosition = position
+            lastPercent = percent
+            statsRepository.touchReading()
+            statsRepository.recordProgress(_state.value.book, percent)
+            return
+        }
+        remoteAppliedPosition = null
         lastPosition = position
         lastPercent = percent
         statsRepository.touchReading()
         statsRepository.recordProgress(_state.value.book, percent)
-        viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
-        enqueueAutomaticPush(position, percent, ReadingMode.Scroll)
+        val now = System.currentTimeMillis()
+        lastPositionChangedAt = now
+        viewModelScope.launch { settingsStore.savePosition(bookId, position, percent, now) }
+        enqueueAutomaticPush(position, percent, ReadingMode.Scroll, now)
     }
 
     fun savePagePosition(position: BookPosition, percent: Float) {
+        if (remoteAppliedPosition == position) {
+            lastPosition = position
+            lastPercent = percent
+            statsRepository.touchReading()
+            statsRepository.recordProgress(_state.value.book, percent)
+            return
+        }
+        remoteAppliedPosition = null
         lastPosition = position
         lastPercent = percent
         statsRepository.touchReading()
         statsRepository.recordProgress(_state.value.book, percent)
-        viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
-        enqueueAutomaticPush(position, percent, ReadingMode.Pages)
+        val now = System.currentTimeMillis()
+        lastPositionChangedAt = now
+        viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent, now) }
+        enqueueAutomaticPush(position, percent, ReadingMode.Pages, now)
     }
 
     /**
      * Автоматическая отправка прогресса. Пока не решён конфликт с сервером,
      * отправлять нельзя: иначе локальная версия затрёт серверную до выбора.
      */
-    private fun enqueueAutomaticPush(position: BookPosition, percent: Float, mode: ReadingMode) {
+    private fun enqueueAutomaticPush(
+        position: BookPosition,
+        percent: Float,
+        mode: ReadingMode,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
         if (_state.value.syncConflict != null) return
         val book = _state.value.book ?: return
-        kosync.enqueuePush(book, position, percent)
+        val fast = settings.value.fastSyncEnabled
+        if (fast) {
+            lastFastPushPosition = position
+            lastFastPushPercent = percent
+            lastFastPushAt = updatedAt
+        }
+        kosync.enqueuePush(
+            book = book,
+            position = position,
+            percentage = percent,
+            updatedAt = updatedAt,
+            intervalMs = if (fast) FAST_KOSYNC_PUSH_INTERVAL_MS else KOSYNC_PUSH_INTERVAL_MS,
+            checkRemote = fast,
+        )
         val drive = driveSettings.value
         if (drive.enabled && drive.syncProgress && drive.connected) {
-            driveSync.enqueueProgressPush(book, position, percent, mode)
+            driveSync.enqueueProgressPush(book, position, percent, mode, updatedAt, fast)
         }
     }
 
     /** Запоминает позицию сразу, не дожидаясь отложенной записи в DataStore. */
     fun trackPosition(position: BookPosition, percent: Float? = null) {
+        val moved = lastPosition != null && lastPosition != position
+        if (remoteAppliedPosition != null && remoteAppliedPosition != position) {
+            remoteAppliedPosition = null
+        }
+        if (moved && remoteAppliedPosition == null) {
+            lastPositionChangedAt = System.currentTimeMillis()
+        }
         lastPosition = position
         if (percent != null) {
             lastPercent = percent.coerceIn(0f, 1f)
             statsRepository.recordProgress(_state.value.book, lastPercent)
         }
         statsRepository.touchReading()
+    }
+
+    /**
+     * Читалка перевела чужую позицию на конкретную страницу/абзац: запоминаем
+     * фактическое начало, чтобы его первое сохранение не ушло обратно на сервер.
+     */
+    fun acknowledgeRemotePosition(position: BookPosition) {
+        if (remoteAppliedPosition != null) remoteAppliedPosition = position
+    }
+
+    /**
+     * Один шаг ускоренной синхронизации позиции (вызывается, пока книга открыта
+     * и приложение на переднем плане): отправляет свежую локальную позицию и
+     * применяет более свежую чужую, чтобы второе устройство шло за первым.
+     */
+    fun fastSyncTick() {
+        if (!settings.value.fastSyncEnabled) return
+        val current = _state.value
+        if (current.loading || current.syncConflict != null) return
+        val book = current.book ?: return
+        val parsed = rawParsed ?: return
+        if (fastSyncBusy) return
+        fastSyncBusy = true
+        viewModelScope.launch {
+            try {
+                val position = lastPosition ?: current.initialPosition ?: current.initialPagePosition ?: return@launch
+                val localPercent = lastPercent
+                val storedTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
+                val localTime = maxOf(storedTime, lastPositionChangedAt)
+                val kosyncSettings = kosyncSettings.value
+                val drive = driveSettings.value
+                val kosyncJob = if (kosyncSettings.enabled && kosyncSettings.configured) {
+                    async {
+                        val remote = runCatching { kosync.pull(book) }.getOrNull() ?: return@async null
+                        val ownId = runCatching { kosync.ownDeviceId() }.getOrNull()
+                        if (ownId != null && remote.deviceId == ownId) null else remote
+                    }
+                } else {
+                    null
+                }
+                val driveJob = if (drive.enabled && drive.syncProgress && drive.connected) {
+                    async {
+                        runCatching { driveSync.pullProgress(book, settings.value.mode) }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                val kosyncRemote = kosyncJob?.await()
+                val driveRemote = driveJob?.await()
+                val remote = listOfNotNull(kosyncRemote, driveRemote)
+                    .maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: 0L }
+                val remotePosition = remote?.let {
+                    KosyncDocument.decodeProgress(it.progress) ?: parsed.positionAtPercent(it.percentage)
+                }
+                if (remote != null && remotePosition != null &&
+                    kosyncProgressDiffers(remotePosition, remote.percentage, lastPosition, lastPercent)
+                ) {
+                    val remoteTime = kosyncProgressUpdatedAtMs(remote) ?: 0L
+                    val remoteNewer = kosyncRemoteIsNewerForFastSync(remote, localTime, localPercent)
+                    val localNewer = if (localTime > 0L && remoteTime > 0L) {
+                        localTime > remoteTime
+                    } else {
+                        localPercent > remote.percentage
+                    }
+                    if (remoteNewer) {
+                        applyRemotePosition(
+                            remotePosition,
+                            remote.percentage,
+                            remoteTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        )
+                        val now = System.currentTimeMillis()
+                        kosync.suppressPendingPush(book.id, now)
+                        driveSync.suppressPendingProgressPush(book.id, now)
+                    } else if (localNewer) {
+                        // Пользователь сам ушёл назад или вперёд: отправляем его позицию,
+                        // чтобы второе устройство пошло за ним. Повторно ту же позицию
+                        // не шлём, даже если на Диске остался старый снапшот другого устройства.
+                        val alreadyPushed = lastFastPushPosition == position &&
+                            kotlin.math.abs(lastFastPushPercent - localPercent) < 0.001f &&
+                            lastFastPushAt == localTime
+                        if (!alreadyPushed) {
+                            enqueueAutomaticPush(position, localPercent, settings.value.mode, localTime)
+                        }
+                    }
+                } else if (remote == null && !fastSyncInitialPushDone) {
+                    // На сервере ещё нет записи: публикуем текущую позицию, не дожидаясь перелистывания.
+                    fastSyncInitialPushDone = true
+                    enqueueAutomaticPush(
+                        position,
+                        localPercent,
+                        settings.value.mode,
+                        localTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    )
+                }
+            } finally {
+                fastSyncBusy = false
+            }
+        }
     }
 
     override fun resetProgressStats() {
@@ -569,7 +743,11 @@ class ReaderViewModel(
                         _state.update { it.copy(syncConflict = SyncConflict(remote, remotePosition, localPercent)) }
 
                     kosyncRemoteIsNewer(remote, localTime, localPercent) -> {
-                        applyRemotePosition(remotePosition, remote.percentage)
+                        val remoteTime = kosyncProgressUpdatedAtMs(remote) ?: System.currentTimeMillis()
+                        applyRemotePosition(remotePosition, remote.percentage, remoteTime)
+                        val now = System.currentTimeMillis()
+                        kosync.suppressPendingPush(bookId, now)
+                        driveSync.suppressPendingProgressPush(bookId, now)
                         showSyncMessage(text(R.string.kosync_sync_remote_received))
                     }
 
@@ -597,19 +775,12 @@ class ReaderViewModel(
             return
         }
         viewModelScope.launch {
-            lastPosition = conflict.remotePosition
-            lastPercent = conflict.remote.percentage
-            if (settings.value.mode == ReadingMode.Pages) {
-                settingsStore.savePagePosition(bookId, conflict.remotePosition, conflict.remote.percentage)
-            } else {
-                settingsStore.savePosition(bookId, conflict.remotePosition, conflict.remote.percentage)
-            }
-            _state.update {
-                it.copy(
-                    jumpTarget = conflict.remotePosition,
-                    syncMessage = text(R.string.kosync_sync_server_applied),
-                )
-            }
+            val remoteTime = kosyncProgressUpdatedAtMs(conflict.remote) ?: System.currentTimeMillis()
+            applyRemotePosition(conflict.remotePosition, conflict.remote.percentage, remoteTime)
+            val now = System.currentTimeMillis()
+            kosync.suppressPendingPush(bookId, now)
+            driveSync.suppressPendingProgressPush(bookId, now)
+            showSyncMessage(text(R.string.kosync_sync_server_applied))
         }
     }
 
@@ -627,8 +798,9 @@ class ReaderViewModel(
         val position = lastPosition ?: _state.value.initialPosition ?: _state.value.initialPagePosition ?: return
         viewModelScope.launch {
             try {
+                val now = System.currentTimeMillis()
                 driveSync.pushProgressNow(book, position, lastPercent, settings.value.mode)
-                kosync.pushNow(book, position, lastPercent)
+                kosync.pushNow(book, position, lastPercent, now)
                 showSyncMessage(text(R.string.kosync_sync_local_pushed))
             } catch (e: CancellationException) {
                 throw e
@@ -638,14 +810,33 @@ class ReaderViewModel(
         }
     }
 
-    private suspend fun applyRemotePosition(position: BookPosition, percent: Float) {
+    /** Сохраняет позицию, полученную с другого устройства, с её временем (без эха назад). */
+    private suspend fun persistRemoteProgress(position: BookPosition, percent: Float, updatedAt: Long) {
+        val mode = settings.value.mode
+        val existing = settingsStore.localProgressSnapshot()[bookId]
+        val updateScroll = mode == ReadingMode.Scroll || existing?.scrollPosition != null
+        val updatePage = mode == ReadingMode.Pages || existing?.pagePosition != null
+        settingsStore.saveSyncedProgress(
+            bookId = bookId,
+            scrollPosition = if (updateScroll) position else null,
+            pagePosition = if (updatePage) position else null,
+            percent = percent,
+            updatedAt = updatedAt,
+        )
+    }
+
+    private suspend fun applyRemotePosition(
+        position: BookPosition,
+        percent: Float,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        remoteAppliedPosition = position
+        lastPositionChangedAt = 0L
+        lastFastPushPosition = null
+        lastFastPushAt = 0L
         lastPosition = position
         lastPercent = percent
-        if (settings.value.mode == ReadingMode.Pages) {
-            settingsStore.savePagePosition(bookId, position, percent)
-        } else {
-            settingsStore.savePosition(bookId, position, percent)
-        }
+        persistRemoteProgress(position, percent, updatedAt)
         _state.update { it.copy(jumpTarget = position) }
     }
 
@@ -685,6 +876,8 @@ class ReaderViewModel(
     private companion object {
         /** Сколько ждём сервер при открытии книги: дальше читаем с локальной позиции. */
         const val KOSYNC_PULL_TIMEOUT_MS = 3_000L
+        const val KOSYNC_PUSH_INTERVAL_MS = 10_000L
+        const val FAST_KOSYNC_PUSH_INTERVAL_MS = 1_200L
     }
 }
 

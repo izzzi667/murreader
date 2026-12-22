@@ -123,6 +123,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
@@ -416,6 +417,9 @@ private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 /** Комфортная ширина строки на планшете: одна колонка или разворот из двух. */
 private val MaxReadingWidth = 640.dp
 
+/** Интервал опроса позиции в ускоренной синхронизации. */
+private const val FAST_SYNC_POLL_MS = 2_500L
+
 /** Текущее время для строки состояния, обновляется раз в минуту. */
 @Composable
 private fun rememberClock(): String {
@@ -498,6 +502,18 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
                 statsRepository.endReading(book.id)
+            }
+        }
+    }
+
+    // Ускоренная синхронизация позиции: опрашиваем серверы, только пока читалка
+    // на экране и приложение не свёрнуто.
+    LaunchedEffect(settings.fastSyncEnabled, state.book?.id, lifecycleOwner) {
+        if (!settings.fastSyncEnabled) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                viewModel.fastSyncTick()
+                delay(FAST_SYNC_POLL_MS)
             }
         }
     }
@@ -605,9 +621,11 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                     kosync = kosyncSettings,
                     drive = driveSettings,
                     driveStatus = driveStatus,
+                    fastSyncEnabled = settings.fastSyncEnabled,
                     kosyncSyncing = state.syncing,
                     kosyncMessage = state.syncMessage,
                     onToggleKosync = viewModel::setKosyncEnabled,
+                    onToggleFastSync = viewModel::setFastSyncEnabled,
                     onSyncKosync = viewModel::syncNow,
                     onSyncDrive = viewModel::syncDrive,
                     onDismiss = {
@@ -981,13 +999,16 @@ private fun ScrolledReader(
         val target = anchor?.itemIndex(items)
             ?: state.initialParagraph.coerceIn(0, items.lastIndex)
         listState.scrollToItem(target)
+        items.getOrNull(target)?.let {
+            viewModel.acknowledgeRemotePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+        }
         snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { index ->
             val item = items.getOrNull(index) ?: return@collectLatest
             val position = BookPosition(item.chapterIndex, item.paragraphIndex)
             val percent = (index + 1).toFloat() / items.size
             anchor = position
             viewModel.trackPosition(position, percent)
-            delay(700)
+            delay(if (settings.fastSyncEnabled) 250 else 700)
             viewModel.savePosition(position, percent)
         }
     }
@@ -998,7 +1019,11 @@ private fun ScrolledReader(
         if (items.isEmpty()) return@LaunchedEffect
         anchor = target
         clearSelection()
-        listState.scrollToItem(target.itemIndex(items))
+        val targetIndex = target.itemIndex(items)
+        listState.scrollToItem(targetIndex)
+        items.getOrNull(targetIndex)?.let {
+            viewModel.acknowledgeRemotePosition(BookPosition(it.chapterIndex, it.paragraphIndex))
+        }
         viewModel.jumpHandled()
     }
 
@@ -2196,7 +2221,13 @@ private fun PagedReader(
             } else {
                 state.initialPage.coerceIn(0, pages.lastIndex)
             }
-            pagerState.scrollToPage(spreadOfPage(target))
+            val spreadIndex = spreadOfPage(target)
+            pagerState.scrollToPage(spreadIndex)
+            spreads.getOrNull(spreadIndex)?.pages?.firstOrNull()?.let { p ->
+                viewModel.acknowledgeRemotePosition(
+                    BookPosition(p.chapterIndex, layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0, p.chapterOffset),
+                )
+            }
             restored = true
         }
     }
@@ -2219,7 +2250,7 @@ private fun PagedReader(
                     pagesRead.toFloat() / pages.size,
                 )
             }
-            delay(700)
+            delay(if (settings.fastSyncEnabled) 250 else 700)
             saveCurrentPage(spreadIndex)
         }
     }
@@ -2234,7 +2265,13 @@ private fun PagedReader(
         } else {
             target.pageIndex(pages, layouts)
         }
-        pagerState.scrollToPage(spreadOfPage(page))
+        val spreadIndex = spreadOfPage(page)
+        pagerState.scrollToPage(spreadIndex)
+        spreads.getOrNull(spreadIndex)?.pages?.firstOrNull()?.let { p ->
+            viewModel.acknowledgeRemotePosition(
+                BookPosition(p.chapterIndex, layouts.getOrNull(p.chapterIndex)?.paragraphAt(p.chapterOffset) ?: 0, p.chapterOffset),
+            )
+        }
         viewModel.jumpHandled()
     }
 

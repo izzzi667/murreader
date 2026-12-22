@@ -143,6 +143,9 @@ interface SettingsActions {
     fun setVolumeKeysTurnPages(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateVolumeKeysTurnPages(enabled) }
     }
+    fun setFastSyncEnabled(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateFastSyncEnabled(enabled) }
+    }
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
     }
@@ -319,6 +322,8 @@ fun SettingsSheet(
                     }
 
                     7 -> SettingsTabScroll(contentModifier) {
+                        FastSyncSettingsSection(settings, actions)
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         DriveSyncSettingsTab()
                     }
 
@@ -1209,6 +1214,30 @@ private fun NotesTab(
     }
     Text(
         stringResource(R.string.quote_colors_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Общий переключатель ускоренной синхронизации позиции для KOSync и Google Drive. */
+@Composable
+private fun FastSyncSettingsSection(settings: ReaderSettings, actions: SettingsActions) {
+    Text(
+        stringResource(R.string.fast_sync_title),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.fast_sync_enabled),
+            Modifier.weight(1f),
+        )
+        Switch(
+            checked = settings.fastSyncEnabled,
+            onCheckedChange = actions::setFastSyncEnabled,
+        )
+    }
+    Text(
+        stringResource(R.string.fast_sync_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

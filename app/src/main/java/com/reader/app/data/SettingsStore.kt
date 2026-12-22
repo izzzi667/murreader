@@ -103,6 +103,8 @@ data class ReaderSettings(
     val keepScreenOn: Boolean = false,
     /** Кнопки громкости листают страницы в постраничном режиме. */
     val volumeKeysTurnPages: Boolean = true,
+    /** Ускоренная синхронизация позиции: чаще отправлять и проверять прогресс во время чтения. */
+    val fastSyncEnabled: Boolean = false,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
@@ -189,6 +191,7 @@ class SettingsStore(private val context: Context) {
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
             volumeKeysTurnPages = p[KEY_VOLUME_KEYS_TURN_PAGES] ?: true,
+            fastSyncEnabled = p[KEY_FAST_SYNC_ENABLED] ?: false,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
@@ -349,6 +352,10 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_VOLUME_KEYS_TURN_PAGES] = enabled }
     }
 
+    suspend fun updateFastSyncEnabled(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_FAST_SYNC_ENABLED] = enabled }
+    }
+
     suspend fun updateTtsEngine(engine: TtsEngine) {
         context.readerDataStore.edit { it[KEY_TTS_ENGINE] = engine.name }
     }
@@ -472,12 +479,17 @@ class SettingsStore(private val context: Context) {
         p[positionKey(bookId)]?.let(::decodePosition)
     }
 
-    suspend fun savePosition(bookId: String, position: BookPosition, percent: Float? = null) {
+    suspend fun savePosition(
+        bookId: String,
+        position: BookPosition,
+        percent: Float? = null,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
         context.readerDataStore.edit {
             val key = positionKey(bookId)
             val encoded = encodePosition(position)
             // Время меняем только при реальном переходе: открытие книги не делает её «свежей».
-            if (it[key] != encoded) it[progressTimeKey(bookId)] = System.currentTimeMillis()
+            if (it[key] != encoded) it[progressTimeKey(bookId)] = updatedAt
             it[key] = encoded
             if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
         }
@@ -487,11 +499,16 @@ class SettingsStore(private val context: Context) {
         p[pagePositionKey(bookId)]?.let(::decodePosition)
     }
 
-    suspend fun savePagePosition(bookId: String, position: BookPosition, percent: Float? = null) {
+    suspend fun savePagePosition(
+        bookId: String,
+        position: BookPosition,
+        percent: Float? = null,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
         context.readerDataStore.edit {
             val key = pagePositionKey(bookId)
             val encoded = encodePosition(position)
-            if (it[key] != encoded) it[progressTimeKey(bookId)] = System.currentTimeMillis()
+            if (it[key] != encoded) it[progressTimeKey(bookId)] = updatedAt
             it[key] = encoded
             if (percent != null) it[percentKey(bookId)] = percent.coerceIn(0f, 1f)
         }
@@ -694,6 +711,7 @@ class SettingsStore(private val context: Context) {
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_VOLUME_KEYS_TURN_PAGES = booleanPreferencesKey("volume_keys_turn_pages")
+        val KEY_FAST_SYNC_ENABLED = booleanPreferencesKey("fast_sync_enabled")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")

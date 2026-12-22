@@ -34,14 +34,21 @@ class DriveClient(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Все файлы скрытой папки приложения (с постраничной выборкой). */
-    fun listFiles(): List<DriveSyncFile> {
+    /**
+     * Файлы скрытой папки приложения (с постраничной выборкой).
+     * [namePrefix] позволяет запросить только нужное семейство файлов (например,
+     * `murreader.progress.`), чтобы не перечислять книги и обложки при каждом опросе.
+     */
+    fun listFiles(namePrefix: String? = null): List<DriveSyncFile> {
         val result = mutableListOf<DriveSyncFile>()
         var pageToken: String? = null
         do {
             val query = buildString {
                 append("spaces=appDataFolder&pageSize=1000")
                 append("&fields=nextPageToken,files(id,name,size,modifiedTime)")
+                if (!namePrefix.isNullOrBlank()) {
+                    append("&q=").append(enc("name contains '$namePrefix'"))
+                }
                 if (!pageToken.isNullOrBlank()) append("&pageToken=").append(enc(pageToken))
             }
             val text = requestText("GET", "$API_BASE/files?$query")
@@ -51,6 +58,7 @@ class DriveClient(
                 val obj = element as? JsonObject ?: return@forEach
                 val id = obj.text("id") ?: return@forEach
                 val name = obj.text("name") ?: return@forEach
+                if (!namePrefix.isNullOrBlank() && !name.startsWith(namePrefix)) return@forEach
                 result += DriveSyncFile(
                     id = id,
                     name = name,

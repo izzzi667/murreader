@@ -233,6 +233,9 @@
     <string name="sync_library_button">Синхронизация</string>
     <string name="sync_library_result">KOSync: отправлено книг — %1$d, получено — %2$d</string>
     <string name="sync_library_result_with_errors">KOSync: отправлено — %1$d, получено — %2$d, ошибок — %3$d</string>
+    <string name="fast_sync_title">Ускоренная синхронизация позиции</string>
+    <string name="fast_sync_enabled">Включена</string>
+    <string name="fast_sync_hint">Во время чтения позиция чаще отправляется и проверяется (KOSync и Google Диск), поэтому второе устройство с той же книгой следует за перелистываниями за несколько секунд. Если уйти назад вручную, второе устройство также перейдёт назад. Расходует больше сети и батареи.</string>
     <string name="kosync_hint">Прогресс чтения хранится на сервере KOSync и подтягивается на других устройствах, включая KOReader.</string>
     <string name="kosync_server">Адрес сервера</string>
     <string name="kosync_login">Логин</string>

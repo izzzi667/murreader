@@ -154,5 +154,83 @@ class KosyncTest {
         // Старая локальная запись без progress_time: сравниваем по проценту, а не по времени сервера.
         assertEquals(false, kosyncRemoteIsNewer(stamped, localTimeMs = 0, localPercent = 0.9f))
         assertEquals(true, kosyncRemoteIsNewer(stamped, localTimeMs = 0, localPercent = 0.1f))
+
+        // KOSync отдаёт секунды: в пределах той же секунды новее та запись, у которой
+        // клиентское время в строке прогресса больше.
+        val sameSecond = KosyncProgress(
+            document = "d",
+            progress = KosyncDocument.encodeProgress(BookPosition(1, 2), 1_000_800L),
+            percentage = 0.5f,
+            timestamp = 1_000L,
+            timestampMs = 1_000_000L,
+            timestampSecondsOnly = true,
+        )
+        assertEquals(true, kosyncRemoteIsNewer(sameSecond, localTimeMs = 1_000_200L, localPercent = 0.4f))
+        assertEquals(false, kosyncRemoteIsNewer(sameSecond, localTimeMs = 1_000_900L, localPercent = 0.6f))
+    }
+
+    @Test
+    fun `progress string carries optional client timestamp and stays backward compatible`() {
+        val position = BookPosition(2, 7, 15)
+        assertEquals("mr1:2:7:15", KosyncDocument.encodeProgress(position))
+        assertEquals(position, KosyncDocument.decodeProgress("mr1:2:7:15"))
+        assertNull(KosyncDocument.decodeUpdatedAt("mr1:2:7:15"))
+
+        val encoded = KosyncDocument.encodeProgress(position, 1_700_000_123_456L)
+        assertEquals("mr1:2:7:15:1700000123456", encoded)
+        assertEquals(position, KosyncDocument.decodeProgress(encoded))
+        assertEquals(1_700_000_123_456L, KosyncDocument.decodeUpdatedAt(encoded))
+    }
+
+    @Test
+    fun `fast sync compares koreader seconds with client timestamp inside the same second`() {
+        val baseMs = 1_700_000_000_000L
+        fun remote(clientMs: Long) = KosyncProgress(
+            document = "d",
+            progress = KosyncDocument.encodeProgress(BookPosition(1, 2), clientMs),
+            percentage = 0.5f,
+            timestamp = baseMs / 1000L,
+            timestampMs = baseMs,
+            timestampSecondsOnly = true,
+        )
+        // В ту же секунду серверное время одинаково; решает клиентское время из строки.
+        assertEquals(
+            true,
+            kosyncRemoteIsNewerForFastSync(remote(baseMs + 700), localTimeMs = baseMs + 300, localPercent = 0.5f),
+        )
+        assertEquals(
+            false,
+            kosyncRemoteIsNewerForFastSync(remote(baseMs + 100), localTimeMs = baseMs + 900, localPercent = 0.5f),
+        )
+        // Запоздавшая отправка старой позиции с новым временем сервера не должна
+        // считаться новой: клиентское время в строке прогресса старше локального.
+        assertEquals(
+            false,
+            kosyncRemoteIsNewerForFastSync(
+                remote(baseMs + 500).copy(timestamp = baseMs / 1000L + 1, timestampMs = baseMs + 1000),
+                localTimeMs = baseMs + 900,
+                localPercent = 0.5f,
+            ),
+        )
+        // Старая версия без клиентского времени сравнивается по секундам сервера.
+        val legacy = KosyncProgress(
+            document = "d",
+            progress = "mr1:1:2:0",
+            percentage = 0.5f,
+            timestamp = baseMs / 1000L + 1,
+            timestampMs = baseMs + 1000,
+            timestampSecondsOnly = true,
+        )
+        assertEquals(true, kosyncRemoteIsNewerForFastSync(legacy, localTimeMs = baseMs + 900, localPercent = 0.5f))
+        // Drive отдаёт точное время в миллисекундах.
+        val drive = KosyncProgress(
+            document = "d",
+            progress = "mr1:1:2:0",
+            percentage = 0.5f,
+            timestamp = baseMs / 1000L,
+            timestampMs = baseMs + 500,
+        )
+        assertEquals(true, kosyncRemoteIsNewerForFastSync(drive, localTimeMs = baseMs + 400, localPercent = 0.5f))
+        assertEquals(false, kosyncRemoteIsNewerForFastSync(drive, localTimeMs = baseMs + 600, localPercent = 0.5f))
     }
 }

@@ -75,11 +75,18 @@ class KosyncRepository private constructor(private val context: Context) {
         val book: Book,
         val position: BookPosition,
         val percentage: Float,
+        val updatedAt: Long = System.currentTimeMillis(),
+        val intervalMs: Long = PUSH_INTERVAL_MS,
+        /** Перед отправкой проверить, не появилась ли на сервере более свежая чужая позиция. */
+        val checkRemote: Boolean = false,
     )
 
     private val lock = Any()
     private val pending = mutableMapOf<String, PendingPush>()
     private val workers = mutableMapOf<String, Job>()
+
+    /** Отправки с временем <= порога устарели: их перекрыла применённая чужая позиция. */
+    private val suppressBefore = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Идентификатор, под которым сервер уже нашёл книгу: не перебираем варианты каждый раз. */
     private val matchedDocuments = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -107,6 +114,9 @@ class KosyncRepository private constructor(private val context: Context) {
         client.authorize(normalized.serverUrl, normalized.username, normalized.userKey)
     }
 
+    /** Идентификатор этого устройства в KOSync: по нему отличаем свои записи от чужих. */
+    suspend fun ownDeviceId(): String = store.deviceId()
+
     /** Прогресс книги с сервера; null — синхронизация не настроена или записи нет. */
     suspend fun pull(book: Book): KosyncProgress? = withContext(Dispatchers.IO) {
         val current = settings.first()
@@ -126,13 +136,29 @@ class KosyncRepository private constructor(private val context: Context) {
 
     /**
      * Ставит прогресс в очередь на отправку. Запросы к серверу для одной книги
-     * идут не чаще раза в [PUSH_INTERVAL_MS], уходит всегда самая свежая позиция.
+     * идут не чаще раза в [intervalMs], уходит всегда самая свежая позиция.
      */
-    fun enqueuePush(book: Book, position: BookPosition, percentage: Float) {
+    fun enqueuePush(
+        book: Book,
+        position: BookPosition,
+        percentage: Float,
+        updatedAt: Long = System.currentTimeMillis(),
+        intervalMs: Long = PUSH_INTERVAL_MS,
+        checkRemote: Boolean = false,
+    ) {
         synchronized(lock) {
-            pending[book.id] = PendingPush(book, position, percentage)
+            pending[book.id] = PendingPush(book, position, percentage, updatedAt, intervalMs, checkRemote)
             if (workers[book.id] == null) startWorker(book.id)
         }
+    }
+
+    /**
+     * Убирает из очереди устаревшую отправку и запрещает отправки, поставленные
+     * до [before]: после применения чужой позиции они не должны вернуть старую.
+     */
+    fun suppressPendingPush(bookId: String, before: Long = System.currentTimeMillis()) {
+        suppressBefore.merge(bookId, before) { old, new -> maxOf(old, new) }
+        synchronized(lock) { pending.remove(bookId) }
     }
 
     /** Запускает отправку книги; вызывается под [lock], чтобы не было двух работников. */
@@ -171,7 +197,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 }
                 attemptItem = null
                 attempts = 0
-                delay(PUSH_INTERVAL_MS)
+                delay(item.intervalMs)
                 continue
             }
             // При ошибке оставляем самую свежую позицию и пробуем ещё несколько раз:
@@ -193,8 +219,13 @@ class KosyncRepository private constructor(private val context: Context) {
     }
 
     /** Принудительная отправка позиции: выполняется сразу, даже если синхронизация выключена. */
-    suspend fun pushNow(book: Book, position: BookPosition, percentage: Float) = withContext(Dispatchers.IO) {
-        push(PendingPush(book, position, percentage), automatic = false)
+    suspend fun pushNow(
+        book: Book,
+        position: BookPosition,
+        percentage: Float,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) = withContext(Dispatchers.IO) {
+        push(PendingPush(book, position, percentage, updatedAt), automatic = false)
     }
 
     /** Итог ручной синхронизации прогресса всех книг из библиотеки. */
@@ -225,7 +256,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 val remote = pull(book)
                 if (remote == null) {
                     if (localPos != null) {
-                        pushNow(book, localPos, localPercent)
+                        pushNow(book, localPos, localPercent, localTime.takeIf { it > 0L } ?: System.currentTimeMillis())
                         pushed++
                     }
                     return@forEach
@@ -233,7 +264,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 val remotePos = KosyncDocument.decodeProgress(remote.progress)
                 if (remotePos == null) {
                     if (localPos != null) {
-                        pushNow(book, localPos, localPercent)
+                        pushNow(book, localPos, localPercent, localTime.takeIf { it > 0L } ?: System.currentTimeMillis())
                         pushed++
                     }
                     return@forEach
@@ -241,7 +272,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 val differs = kosyncProgressDiffers(remotePos, remote.percentage, localPos, localPercent)
                 if (!differs) return@forEach
                 if (kosyncRemoteIsNewer(remote, localTime, localPercent)) {
-                    val remoteTime = remote.timestamp?.times(1000L) ?: System.currentTimeMillis()
+                    val remoteTime = kosyncProgressUpdatedAtMs(remote) ?: System.currentTimeMillis()
                     val updateScroll = localItem == null || localItem.scrollPosition != null
                     val updatePage = localItem?.pagePosition != null
                     progressStore.saveSyncedProgress(
@@ -253,7 +284,7 @@ class KosyncRepository private constructor(private val context: Context) {
                     )
                     pulled++
                 } else if (localPos != null) {
-                    pushNow(book, localPos, localPercent)
+                    pushNow(book, localPos, localPercent, localTime.takeIf { it > 0L } ?: System.currentTimeMillis())
                     pushed++
                 }
             } catch (e: CancellationException) {
@@ -269,6 +300,20 @@ class KosyncRepository private constructor(private val context: Context) {
         val current = settings.first()
         if (!current.configured) return
         if (automatic && !current.enabled) return
+        if (automatic) {
+            val blocked = suppressBefore[item.book.id] ?: 0L
+            if (item.updatedAt < blocked) return
+            // В ускоренном режиме перед отправкой проверяем, не ушло ли другое
+            // устройство дальше: иначе старую позицию можно перезаписать поверх новой.
+            if (item.checkRemote) {
+                val ownId = store.deviceId()
+                val remote = runCatching { pull(item.book) }.getOrNull()
+                if (remote != null && remote.deviceId != ownId) {
+                    val remoteTime = kosyncProgressUpdatedAtMs(remote)
+                    if (remoteTime != null && remoteTime > item.updatedAt) return
+                }
+            }
+        }
         var notFound: KosyncHttpException? = null
         for (document in candidates(item.book, current)) {
             try {
@@ -277,7 +322,7 @@ class KosyncRepository private constructor(private val context: Context) {
                     username = current.username,
                     userKey = current.userKey,
                     document = document,
-                    progress = KosyncDocument.encodeProgress(item.position),
+                    progress = KosyncDocument.encodeProgress(item.position, item.updatedAt),
                     percentage = roundPercent(item.percentage),
                     device = DEVICE_NAME,
                     deviceId = store.deviceId(),

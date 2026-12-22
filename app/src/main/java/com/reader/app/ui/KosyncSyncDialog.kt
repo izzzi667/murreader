@@ -39,9 +39,11 @@ fun UnifiedSyncDialog(
     kosync: KosyncSettings,
     drive: DriveSyncSettings,
     driveStatus: DriveSyncStatus,
+    fastSyncEnabled: Boolean,
     kosyncSyncing: Boolean,
     kosyncMessage: String?,
     onToggleKosync: (Boolean) -> Unit,
+    onToggleFastSync: (Boolean) -> Unit,
     onSyncKosync: () -> Unit,
     onSyncDrive: () -> Unit,
     onDismiss: () -> Unit,
@@ -61,6 +63,24 @@ fun UnifiedSyncDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.fast_sync_title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Switch(
+                            checked = fastSyncEnabled,
+                            onCheckedChange = onToggleFastSync,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.fast_sync_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(Modifier.fillMaxWidth())
                 }
                 if (showKosync) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
