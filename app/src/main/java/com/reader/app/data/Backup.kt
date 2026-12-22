@@ -65,7 +65,7 @@ class BackupManager(private val context: Context) {
 
     suspend fun export(): String {
         val preferences = context.readerDataStore.data.first().asMap()
-            .filterKeys { it.name !in SENSITIVE_KEYS }
+            .filterKeys { !isSensitiveKey(it.name) }
         val progress = ReadingStatsRepository.get(context).snapshot()
         return json.encodeToString(
             ReaderBackup(
@@ -80,7 +80,7 @@ class BackupManager(private val context: Context) {
     suspend fun import(text: String): Int {
         val backup = json.decodeFromString<ReaderBackup>(text)
         val values = backup.preferences.mapNotNull { (key, raw) ->
-            if (key in SENSITIVE_KEYS) null else BackupCodec.decode(raw)?.let { key to it }
+            if (isSensitiveKey(key)) null else BackupCodec.decode(raw)?.let { key to it }
         }
         context.readerDataStore.edit { prefs ->
             values.forEach { (key, value) ->
@@ -120,6 +120,9 @@ class BackupManager(private val context: Context) {
         }
         return import(text)
     }
+
+    private fun isSensitiveKey(name: String): Boolean =
+        name in SENSITIVE_KEYS || name.startsWith("drive_sync_")
 
     private companion object {
         /** Секреты и данные с паролями не попадают в экспортируемую копию и не восстанавливаются из неё. */

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -49,6 +50,8 @@ data class QuoteCard(
     /** Масштаб обрезки выбранного фона: 1 — вписать меньшую сторону, больше — ближе. */
     val backgroundZoom: Float = 1f,
     val createdAt: Long = 0L,
+    /** Когда карточка последний раз менялась: для слияния при синхронизации. */
+    val updatedAt: Long = 0L,
 ) {
     val imageFileName: String get() = "$id.png"
 
@@ -67,12 +70,15 @@ class QuoteCardsStore(context: Context) {
 
     private val appContext = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
+    private val tombstones = SyncTombstoneStore(appContext)
 
     private val cardsDir: File
         get() = File(appContext.filesDir, DIR_NAME)
 
     private val backgroundsDir: File
         get() = File(cardsDir, BACKGROUNDS_DIR)
+
+    suspend fun cardsSnapshot(): List<QuoteCard> = cards().first()
 
     fun cards(): Flow<List<QuoteCard>> = appContext.readerDataStore.data.map { prefs ->
         prefs[cardsKey()].decodeCards().sortedByDescending { it.createdAt }
@@ -110,11 +116,12 @@ class QuoteCardsStore(context: Context) {
 
     /** Сохраняет PNG и обновляет (или добавляет) запись с тем же id. */
     suspend fun save(card: QuoteCard, png: ByteArray) {
+        val stored = card.copy(updatedAt = System.currentTimeMillis())
         withContext(Dispatchers.IO) {
             val dir = cardsDir
             dir.mkdirs()
-            val target = imageFile(card)
-            val tmp = File(dir, "${card.id}.tmp")
+            val target = imageFile(stored)
+            val tmp = File(dir, "${stored.id}.tmp")
             tmp.writeBytes(png)
             if (!tmp.renameTo(target)) {
                 target.delete()
@@ -126,13 +133,66 @@ class QuoteCardsStore(context: Context) {
         }
         appContext.readerDataStore.edit { prefs ->
             val current = prefs[cardsKey()].decodeCards()
-            val updated = if (current.any { it.id == card.id }) {
-                current.map { if (it.id == card.id) card else it }
+            val updated = if (current.any { it.id == stored.id }) {
+                current.map { if (it.id == stored.id) stored else it }
             } else {
-                current + card
+                current + stored
             }
             prefs[cardsKey()] = json.encodeToString(updated)
         }
+    }
+
+    /** Записывает готовый PNG без изменения метаданных: для синхронизации. */
+    suspend fun writeCardImage(card: QuoteCard, png: ByteArray) {
+        withContext(Dispatchers.IO) {
+            val dir = cardsDir
+            dir.mkdirs()
+            val target = imageFile(card)
+            val tmp = File(dir, "${card.id}.png.tmp")
+            tmp.writeBytes(png)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    error("Не удалось сохранить картинку")
+                }
+            }
+        }
+    }
+
+    suspend fun deleteCardImage(cardId: String) {
+        withContext(Dispatchers.IO) { File(cardsDir, "$cardId.png").delete() }
+    }
+
+    /** Полностью заменяет список метаданных фотоцитат после слияния. */
+    suspend fun replaceCards(cards: List<QuoteCard>) {
+        appContext.readerDataStore.edit { prefs ->
+            prefs[cardsKey()] = json.encodeToString(cards)
+        }
+    }
+
+    /** Сохраняет пользовательский фон по имени файла (из синхронизации). */
+    suspend fun writeBackground(name: String, bytes: ByteArray) {
+        if (name.isBlank() || name.contains('/') || name.contains('\\')) return
+        withContext(Dispatchers.IO) {
+            val dir = backgroundsDir
+            dir.mkdirs()
+            val target = File(dir, name)
+            val tmp = File(dir, "$name.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    error("Не удалось сохранить фон")
+                }
+            }
+        }
+    }
+
+    fun backgroundFileByName(name: String): File? {
+        if (name.isBlank() || name.contains('/') || name.contains('\\')) return null
+        return File(backgroundsDir, name)
     }
 
     suspend fun remove(cardId: String) {
@@ -153,6 +213,7 @@ class QuoteCardsStore(context: Context) {
             File(cardsDir, "$cardId.png").delete()
             removedBackground?.let { backgroundFile(it)?.delete() }
         }
+        tombstones.add(SyncTombstoneType.QUOTE_CARD, cardId)
     }
 
     private fun String?.decodeCards(): List<QuoteCard> =

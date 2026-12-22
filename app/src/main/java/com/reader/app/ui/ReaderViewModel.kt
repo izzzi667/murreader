@@ -13,6 +13,8 @@ import com.reader.app.data.Book
 import com.reader.app.data.BookPosition
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
+import com.reader.app.data.DriveSyncRepository
+import com.reader.app.data.DriveSyncSettings
 import com.reader.app.data.KosyncConflict
 import com.reader.app.data.KosyncDocument
 import com.reader.app.data.KosyncHttpException
@@ -108,6 +110,7 @@ class ReaderViewModel(
     private val annotationsStore = AnnotationsStore(application)
     private val backupManager = BackupManager(application)
     private val kosync = KosyncRepository.get(application)
+    private val driveSync = DriveSyncRepository.get(application)
     private val statsRepository = ReadingStatsRepository.get(application)
 
     /** Кэш разбивки на страницы: одно и то же открытие книги больше не пересчитывается. */
@@ -122,6 +125,10 @@ class ReaderViewModel(
     /** Настройки KOSync: нужны диалогу синхронизации в читалке. */
     val kosyncSettings: StateFlow<KosyncSettings> = kosync.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, KosyncSettings())
+
+    /** Настройки Google Drive: по ним решается, отправлять/получать ли прогресс. */
+    val driveSettings: StateFlow<DriveSyncSettings> = driveSync.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DriveSyncSettings())
 
     val bookmarks: StateFlow<List<Bookmark>> = annotationsStore.bookmarks(bookId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -171,10 +178,26 @@ class ReaderViewModel(
             val file = repository.booksFile(book)
             // Синхронизация идёт параллельно с разбором книги: сеть не должна задерживать открытие.
             val syncSettings = kosync.settings.first()
+            val driveSyncSettings = driveSync.settings.first()
             val remoteJob = if (startPosition == null && syncSettings.enabled && syncSettings.configured) {
                 async {
                     try {
                         kosync.pull(book)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            } else {
+                null
+            }
+            val driveJob = if (startPosition == null && driveSyncSettings.enabled &&
+                driveSyncSettings.syncProgress && driveSyncSettings.connected
+            ) {
+                async {
+                    try {
+                        driveSync.pullProgress(book, settings.value.mode)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -195,17 +218,27 @@ class ReaderViewModel(
 
             if (parsed == null) {
                 remoteJob?.cancel()
+                driveJob?.cancel()
                 _state.update {
                     it.copy(book = book, loading = false, error = text(R.string.reader_error_open))
                 }
                 return@launch
             }
 
-            val remote = remoteJob?.let { job ->
+            val kosyncRemote = remoteJob?.let { job ->
                 val result = withTimeoutOrNull(KOSYNC_PULL_TIMEOUT_MS) { job.await() }
                 if (result == null) job.cancel()
                 result
             }
+            val driveRemote = driveJob?.let { job ->
+                val result = withTimeoutOrNull(KOSYNC_PULL_TIMEOUT_MS) { job.await() }
+                if (result == null) job.cancel()
+                result
+            }
+            // Если оба источника ответили, берём более свежую позицию.
+            val remote = listOfNotNull(kosyncRemote, driveRemote).maxByOrNull { it.timestamp ?: 0L }
+            val remoteActive = (kosyncRemote != null && syncSettings.enabled && syncSettings.configured) ||
+                (driveRemote != null && driveSyncSettings.enabled && driveSyncSettings.syncProgress)
             val localPercent = settingsStore.bookPercents().first()[bookId] ?: 0f
             val localTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
             val localPosition = if (settings.value.mode == ReadingMode.Pages) {
@@ -219,7 +252,7 @@ class ReaderViewModel(
             // При конфликте политика решает: спросить пользователя или взять самую свежую версию.
             var appliedRemote: BookPosition? = null
             var conflict: SyncConflict? = null
-            if (remote != null && remotePosition != null && syncSettings.enabled &&
+            if (remote != null && remotePosition != null && remoteActive &&
                 kosyncProgressDiffers(remotePosition, remote.percentage, localPosition, localPercent)
             ) {
                 // У книги без локального прогресса спрашивать нечего: берём серверную позицию.
@@ -441,7 +474,7 @@ class ReaderViewModel(
         statsRepository.touchReading()
         statsRepository.recordProgress(_state.value.book, percent)
         viewModelScope.launch { settingsStore.savePosition(bookId, position, percent) }
-        enqueueAutomaticPush(position, percent)
+        enqueueAutomaticPush(position, percent, ReadingMode.Scroll)
     }
 
     fun savePagePosition(position: BookPosition, percent: Float) {
@@ -450,16 +483,21 @@ class ReaderViewModel(
         statsRepository.touchReading()
         statsRepository.recordProgress(_state.value.book, percent)
         viewModelScope.launch { settingsStore.savePagePosition(bookId, position, percent) }
-        enqueueAutomaticPush(position, percent)
+        enqueueAutomaticPush(position, percent, ReadingMode.Pages)
     }
 
     /**
      * Автоматическая отправка прогресса. Пока не решён конфликт с сервером,
      * отправлять нельзя: иначе локальная версия затрёт серверную до выбора.
      */
-    private fun enqueueAutomaticPush(position: BookPosition, percent: Float) {
+    private fun enqueueAutomaticPush(position: BookPosition, percent: Float, mode: ReadingMode) {
         if (_state.value.syncConflict != null) return
-        _state.value.book?.let { kosync.enqueuePush(it, position, percent) }
+        val book = _state.value.book ?: return
+        kosync.enqueuePush(book, position, percent)
+        val drive = driveSettings.value
+        if (drive.enabled && drive.syncProgress && drive.connected) {
+            driveSync.enqueueProgressPush(book, position, percent, mode)
+        }
     }
 
     /** Запоминает позицию сразу, не дожидаясь отложенной записи в DataStore. */
@@ -580,6 +618,7 @@ class ReaderViewModel(
         val position = lastPosition ?: _state.value.initialPosition ?: _state.value.initialPagePosition ?: return
         viewModelScope.launch {
             try {
+                driveSync.pushProgressNow(book, position, lastPercent, settings.value.mode)
                 kosync.pushNow(book, position, lastPercent)
                 showSyncMessage(text(R.string.kosync_sync_local_pushed))
             } catch (e: CancellationException) {

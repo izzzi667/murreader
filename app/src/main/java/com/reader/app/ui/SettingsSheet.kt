@@ -240,6 +240,7 @@ fun SettingsSheet(
         R.string.settings_tab_tts,
         R.string.settings_tab_notes,
         R.string.settings_tab_sources,
+        R.string.settings_tab_sync,
         R.string.settings_tab_backup,
         R.string.settings_tab_about,
     )
@@ -318,6 +319,10 @@ fun SettingsSheet(
                     }
 
                     7 -> SettingsTabScroll(contentModifier) {
+                        DriveSyncSettingsTab()
+                    }
+
+                    8 -> SettingsTabScroll(contentModifier) {
                         BackupTab(
                             backupMessage = backupMessage,
                             onExport = { exportLauncher.launch("murreader-backup.json") },

@@ -9,6 +9,7 @@ navigationCompose = "2.8.4"
 datastore = "1.1.1"
 kotlinxSerialization = "1.7.3"
 jsoup = "1.18.1"
+playServicesAuth = "22.0.0"
 kxml2 = "2.3.0"
 junit = "4.13.2"
 
@@ -29,6 +30,7 @@ androidx-navigation-compose = { group = "androidx.navigation", name = "navigatio
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 kxml2 = { group = "net.sf.kxml", name = "kxml2", version.ref = "kxml2" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

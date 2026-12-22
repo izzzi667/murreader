@@ -48,7 +48,7 @@ class LibraryRepository(private val context: Context) {
         mutex.withLock {
             val name = "${book.id}.img"
             File(coversDir, name).writeBytes(bytes)
-            val updated = book.copy(coverFileName = name)
+            val updated = book.copy(coverFileName = name, updatedAt = System.currentTimeMillis())
             writeIndex(readIndex().map { if (it.id == book.id) updated else it })
             updated
         }
@@ -112,13 +112,15 @@ class LibraryRepository(private val context: Context) {
             return null
         }
 
+        val now = System.currentTimeMillis()
         return Book(
             id = id,
             title = Book.defaultTitleOf(name),
             fileName = target.name,
             format = format,
             sizeBytes = actualSize,
-            addedAt = System.currentTimeMillis(),
+            addedAt = now,
+            updatedAt = now,
         )
     }
 
@@ -181,21 +183,105 @@ class LibraryRepository(private val context: Context) {
                 format = format,
                 sizeBytes = actualSize,
                 addedAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
             ),
         )
     }
 
-    suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            booksFile(book).delete()
-            coverFile(book)?.delete()
-            writeIndex(readIndex().filterNot { it.id == book.id })
+    suspend fun deleteBook(book: Book) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                booksFile(book).delete()
+                coverFile(book)?.delete()
+                writeIndex(readIndex().filterNot { it.id == book.id })
+            }
         }
+        SyncTombstoneStore(context).add(SyncTombstoneType.BOOK, book.id)
     }
 
     suspend fun updateBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            writeIndex(readIndex().map { if (it.id == book.id) book else it })
+            val updated = book.copy(updatedAt = System.currentTimeMillis())
+            writeIndex(readIndex().map { if (it.id == book.id) updated else it })
+        }
+    }
+
+    /** Запоминает SHA-256 файла книги, не меняя её пользовательскую версию. */
+    suspend fun setContentHash(bookId: String, hash: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val books = readIndex()
+            val target = books.firstOrNull { it.id == bookId } ?: return@withLock
+            if (target.contentHash == hash) return@withLock
+            writeIndex(books.map { if (it.id == bookId) it.copy(contentHash = hash) else it })
+        }
+    }
+
+    /**
+     * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг,
+     * которые были удалены на другом устройстве. [removedIds] — id удалённых книг.
+     */
+    suspend fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val existing = readIndex()
+            val existingById = existing.associateBy { it.id }
+            val finalIds = books.map { it.id }.toSet()
+            // Удалённые на другом устройстве книги и книги, убранные из индекса без надгробия.
+            (removedIds + existingById.keys.filter { it !in finalIds }).forEach { id ->
+                val old = existingById[id] ?: return@forEach
+                booksFile(old).delete()
+                coverFile(old)?.delete()
+            }
+            // Если у оставшейся книги сменились имена файлов, старые копии удаляем.
+            books.forEach { book ->
+                val old = existingById[book.id] ?: return@forEach
+                if (old.fileName != book.fileName) booksFile(old).delete()
+                if (old.coverFileName != null && old.coverFileName != book.coverFileName) {
+                    coverFileByName(old.coverFileName).delete()
+                }
+            }
+            writeIndex(books)
+        }
+    }
+
+    /** Записывает файл обложки при получении с другого устройства. */
+    suspend fun writeCoverFile(name: String, bytes: ByteArray): File = withContext(Dispatchers.IO) {
+        coversDir.mkdirs()
+        val target = File(coversDir, name)
+        val tmp = File(coversDir, "$name.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                error("Не удалось сохранить обложку")
+            }
+        }
+        target
+    }
+
+    /** Файл обложки по имени в files/covers (может ещё не существовать). */
+    fun coverFileByName(name: String): File = File(coversDir, name)
+
+    /** Записывает файл книги при получении с другого устройства, не меняя индекс. */
+    suspend fun writeBookFile(book: Book, source: File) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            booksDir.mkdirs()
+            val target = booksFile(book)
+            val tmp = File(booksDir, "${target.name}.tmp")
+            source.inputStream().use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    error("Не удалось сохранить файл книги")
+                }
+            }
+            // После смены имени файла у книги с тем же id старый файл больше не нужен.
+            booksDir.listFiles()
+                ?.filter { it.isFile && it.name != target.name && it.name.startsWith("${book.id}_") }
+                ?.forEach { it.delete() }
         }
     }
 

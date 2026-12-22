@@ -1,14 +1,28 @@
 package com.reader.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** Сохранённый локальный прогресс одной книги: позиции обоих режимов и процент. */
+data class LocalBookProgress(
+    val scrollPosition: BookPosition? = null,
+    val pagePosition: BookPosition? = null,
+    val percent: Float = 0f,
+    val updatedAt: Long = 0L,
+)
 
 enum class ReaderTheme { System, Light, Sepia, Dark, Oled, Night, Cocoa }
 enum class ReadingMode { Scroll, Pages }
@@ -137,6 +151,8 @@ data class ReadingProgress(
 )
 
 class SettingsStore(private val context: Context) {
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     val settings: Flow<ReaderSettings> = context.readerDataStore.data.map { p ->
         ReaderSettings(
@@ -486,6 +502,112 @@ class SettingsStore(private val context: Context) {
         p[progressTimeKey(bookId)]
     }
 
+    /** Снимок сохранённых позиций всех книг для синхронизации прогресса. */
+    suspend fun localProgressSnapshot(): Map<String, LocalBookProgress> {
+        val prefs = context.readerDataStore.data.first()
+        val map = prefs.asMap()
+        val ids = hashSetOf<String>()
+        map.keys.forEach { key ->
+            val name = key.name
+            when {
+                name.startsWith("position_") -> ids += name.removePrefix("position_")
+                name.startsWith("page_position_") -> ids += name.removePrefix("page_position_")
+                name.startsWith("percent_") -> ids += name.removePrefix("percent_")
+                name.startsWith("progress_time_") -> ids += name.removePrefix("progress_time_")
+            }
+        }
+        return ids.mapNotNull { id ->
+            val scroll = prefs[positionKey(id)]?.let(::decodePosition)
+            val page = prefs[pagePositionKey(id)]?.let(::decodePosition)
+            val percent = prefs[percentKey(id)]
+            val updatedAt = prefs[progressTimeKey(id)] ?: 0L
+            if (scroll == null && page == null && percent == null) {
+                null
+            } else {
+                id to LocalBookProgress(
+                    scrollPosition = scroll,
+                    pagePosition = page,
+                    percent = percent ?: 0f,
+                    updatedAt = updatedAt,
+                )
+            }
+        }.toMap()
+    }
+
+    /**
+     * Применяет прогресс, полученный с другого устройства: сохраняет время
+     * обновления как есть (а не текущее), чтобы при следующем слиянии не
+     * перекрыть более свежую запись.
+     */
+    suspend fun saveSyncedProgress(
+        bookId: String,
+        scrollPosition: BookPosition?,
+        pagePosition: BookPosition?,
+        percent: Float,
+        updatedAt: Long,
+    ) {
+        context.readerDataStore.edit { prefs ->
+            if (scrollPosition != null) prefs[positionKey(bookId)] = encodePosition(scrollPosition)
+            if (pagePosition != null) prefs[pagePositionKey(bookId)] = encodePosition(pagePosition)
+            prefs[percentKey(bookId)] = percent.coerceIn(0f, 1f)
+            if (updatedAt > 0L) prefs[progressTimeKey(bookId)] = updatedAt
+        }
+    }
+
+    // ---------- Синхронизация настроек с Google Drive ----------
+
+    /** Настройки для снапшота: только синхронизируемые ключи, без прогресса и заметок. */
+    suspend fun syncSettingsValues(includeCredentials: Boolean): Map<String, String> {
+        val prefs = context.readerDataStore.data.first()
+        return prefs.asMap().mapNotNull { (key, value) ->
+            val name = key.name
+            if (!SyncKeys.isSyncableSettingKey(name)) return@mapNotNull null
+            if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@mapNotNull null
+            name to SyncSettingsCodec.encode(value)
+        }.toMap()
+    }
+
+    /** Применяет результат слияния настроек, не трогая прогресс, заметки и служебные ключи. */
+    suspend fun applySyncedSettings(values: Map<String, String>, includeCredentials: Boolean) {
+        context.readerDataStore.edit { prefs ->
+            val current = prefs.asMap().entries.filter { (key, _) ->
+                val name = key.name
+                SyncKeys.isSyncableSettingKey(name) &&
+                    (includeCredentials || !SyncKeys.isCredentialKey(name)) &&
+                    name !in values
+            }
+            current.forEach { (key, _) ->
+                @Suppress("UNCHECKED_CAST")
+                prefs.remove(key as Preferences.Key<Any>)
+            }
+            values.forEach { (name, encoded) ->
+                if (!SyncKeys.isSyncableSettingKey(name)) return@forEach
+                if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@forEach
+                when (val decoded = SyncSettingsCodec.decode(encoded)) {
+                    is Boolean -> prefs[booleanPreferencesKey(name)] = decoded
+                    is Int -> prefs[intPreferencesKey(name)] = decoded
+                    is Long -> prefs[longPreferencesKey(name)] = decoded
+                    is Float -> prefs[floatPreferencesKey(name)] = decoded
+                    is Double -> prefs[doublePreferencesKey(name)] = decoded
+                    is String -> prefs[stringPreferencesKey(name)] = decoded
+                    is Set<*> -> prefs[stringSetPreferencesKey(name)] = decoded.filterIsInstance<String>().toSet()
+                }
+            }
+        }
+    }
+
+    /** База последней синхронизации настроек для трёхстороннего слияния. */
+    suspend fun syncSettingsBase(): Map<String, String> {
+        val raw = context.readerDataStore.data.first()[KEY_SYNC_BASE] ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveSyncSettingsBase(base: Map<String, String>) {
+        context.readerDataStore.edit { prefs ->
+            prefs[KEY_SYNC_BASE] = json.encodeToString(base)
+        }
+    }
+
     /** Помечает книгу прочитанной, не трогая текущую позицию. */
     suspend fun markBookRead(bookId: String) {
         context.readerDataStore.edit { prefs ->
@@ -592,6 +714,7 @@ class SettingsStore(private val context: Context) {
         val KEY_LIBRE_TRANSLATE_URL = stringPreferencesKey("libre_translate_url")
         val KEY_LIBRE_TRANSLATE_API_KEY = stringPreferencesKey("libre_translate_api_key")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
+        val KEY_SYNC_BASE = stringPreferencesKey("drive_sync_base_settings")
         const val PERCENT_PREFIX = "percent_"
     }
 }

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -29,6 +30,8 @@ data class Bookmark(
     val bookTitle: String = "",
     /** Комментарий пользователя к закладке. */
     val comment: String = "",
+    /** Когда закладка последний раз менялась: для слияния при синхронизации. */
+    val updatedAt: Long = 0L,
 )
 
 /** Цвет цитаты: хранится именем, показывается оттенком в списке заметок. */
@@ -58,6 +61,8 @@ data class Quote(
     val bookTitle: String = "",
     /** Комментарий пользователя к цитате. */
     val comment: String = "",
+    /** Когда цитата последний раз менялась: для слияния при синхронизации. */
+    val updatedAt: Long = 0L,
 ) {
     /** Все цвета с учётом записей, сохранённых до появления списка цветов. */
     val displayColors: List<QuoteColor> get() = colors.ifEmpty { listOf(color) }
@@ -78,6 +83,7 @@ data class Quote(
 class AnnotationsStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val tombstones = SyncTombstoneStore(context)
 
     fun bookmarks(bookId: String): Flow<List<Bookmark>> = context.readerDataStore.data.map { prefs ->
         prefs[bookmarksKey(bookId)].decodeList<Bookmark>()
@@ -115,10 +121,16 @@ class AnnotationsStore(private val context: Context) {
             .toMap()
     }
 
+    suspend fun bookmarksSnapshot(): Map<String, List<Bookmark>> = allBookmarks().first()
+
+    suspend fun quotesSnapshot(): Map<String, List<Quote>> = allQuotes().first()
+
     suspend fun addBookmark(bookId: String, bookmark: Bookmark) {
+        val now = System.currentTimeMillis()
+        val stored = bookmark.copy(updatedAt = if (bookmark.updatedAt > 0L) bookmark.updatedAt else now)
         context.readerDataStore.edit { prefs ->
             val key = bookmarksKey(bookId)
-            prefs[key] = json.encodeToString(prefs[key].decodeList<Bookmark>() + bookmark)
+            prefs[key] = json.encodeToString(prefs[key].decodeList<Bookmark>() + stored)
         }
     }
 
@@ -127,22 +139,26 @@ class AnnotationsStore(private val context: Context) {
             val key = bookmarksKey(bookId)
             prefs[key] = json.encodeToString(prefs[key].decodeList<Bookmark>().filterNot { it.id == bookmarkId })
         }
+        tombstones.add(SyncTombstoneType.BOOKMARK, bookmarkId)
     }
 
     /** Полностью обновляет закладку с тем же id (название, комментарий, позиция). */
     suspend fun updateBookmark(bookId: String, bookmark: Bookmark) {
+        val updated = bookmark.copy(updatedAt = System.currentTimeMillis())
         context.readerDataStore.edit { prefs ->
             val key = bookmarksKey(bookId)
             prefs[key] = json.encodeToString(
-                prefs[key].decodeList<Bookmark>().map { if (it.id == bookmark.id) bookmark else it },
+                prefs[key].decodeList<Bookmark>().map { if (it.id == bookmark.id) updated else it },
             )
         }
     }
 
     suspend fun addQuote(bookId: String, quote: Quote) {
+        val now = System.currentTimeMillis()
+        val stored = quote.copy(updatedAt = if (quote.updatedAt > 0L) quote.updatedAt else now)
         context.readerDataStore.edit { prefs ->
             val key = quotesKey(bookId)
-            prefs[key] = json.encodeToString(prefs[key].decodeList<Quote>() + quote)
+            prefs[key] = json.encodeToString(prefs[key].decodeList<Quote>() + stored)
         }
     }
 
@@ -151,15 +167,21 @@ class AnnotationsStore(private val context: Context) {
             val key = quotesKey(bookId)
             prefs[key] = json.encodeToString(prefs[key].decodeList<Quote>().filterNot { it.id == quoteId })
         }
+        tombstones.add(SyncTombstoneType.QUOTE, quoteId)
     }
 
     /** Меняет цвета-метки цитаты, не трогая текст и позицию. */
     suspend fun setQuoteColors(bookId: String, quoteId: String, colors: List<QuoteColor>) {
+        val now = System.currentTimeMillis()
         context.readerDataStore.edit { prefs ->
             val key = quotesKey(bookId)
             prefs[key] = json.encodeToString(
                 prefs[key].decodeList<Quote>().map {
-                    if (it.id == quoteId) it.copy(colors = colors, color = colors.firstOrNull() ?: it.color) else it
+                    if (it.id == quoteId) {
+                        it.copy(colors = colors, color = colors.firstOrNull() ?: it.color, updatedAt = now)
+                    } else {
+                        it
+                    }
                 },
             )
         }
@@ -167,11 +189,46 @@ class AnnotationsStore(private val context: Context) {
 
     /** Полностью обновляет цитату с тем же id (текст, цвета, позиция). */
     suspend fun updateQuote(bookId: String, quote: Quote) {
+        val updated = quote.copy(updatedAt = System.currentTimeMillis())
         context.readerDataStore.edit { prefs ->
             val key = quotesKey(bookId)
             prefs[key] = json.encodeToString(
-                prefs[key].decodeList<Quote>().map { if (it.id == quote.id) quote else it },
+                prefs[key].decodeList<Quote>().map { if (it.id == quote.id) updated else it },
             )
+        }
+    }
+
+    /** Полностью заменяет заметки при слиянии с другими устройствами. */
+    suspend fun replaceAll(bookmarks: Map<String, List<Bookmark>>, quotes: Map<String, List<Quote>>) {
+        context.readerDataStore.edit { prefs ->
+            val oldBookmarkKeys = prefs.asMap().keys
+                .map { it.name }
+                .filter { it.startsWith(BOOKMARKS_PREFIX) }
+            val oldQuoteKeys = prefs.asMap().keys
+                .map { it.name }
+                .filter { it.startsWith(QUOTES_PREFIX) }
+            oldBookmarkKeys.forEach { name ->
+                val id = name.removePrefix(BOOKMARKS_PREFIX)
+                if (bookmarks[id].isNullOrEmpty()) {
+                    prefs.remove(stringPreferencesKey(name))
+                }
+            }
+            oldQuoteKeys.forEach { name ->
+                val id = name.removePrefix(QUOTES_PREFIX)
+                if (quotes[id].isNullOrEmpty()) {
+                    prefs.remove(stringPreferencesKey(name))
+                }
+            }
+            bookmarks.forEach { (bookId, list) ->
+                if (list.isNotEmpty()) {
+                    prefs[bookmarksKey(bookId)] = json.encodeToString(list)
+                }
+            }
+            quotes.forEach { (bookId, list) ->
+                if (list.isNotEmpty()) {
+                    prefs[quotesKey(bookId)] = json.encodeToString(list)
+                }
+            }
         }
     }
 
