@@ -398,13 +398,17 @@ class TtsNavigator(
             ?: return
         val text = cleanNoteLabel(rawText)
         if (text.isBlank()) return
-        target += TtsSegment(
-            chapterIndex = chapterIndex,
-            paragraphIndex = paragraphIndex,
-            startOffset = link.start,
-            text = text,
-            isNote = true,
-        )
+        // Длинное примечание режем на фрагменты, как обычный текст: один запрос
+        // на всю сноску рискует не уложиться в таймаут и лимит сервера Silero.
+        splitSpeechChunks(text).forEach { chunk ->
+            target += TtsSegment(
+                chapterIndex = chapterIndex,
+                paragraphIndex = paragraphIndex,
+                startOffset = link.start,
+                text = chunk.text,
+                isNote = true,
+            )
+        }
     }
 
     /** Встаёт на первый фрагмент в позиции [position] или на ближайший следующий текст. */

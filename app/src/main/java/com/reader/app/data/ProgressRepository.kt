@@ -197,10 +197,12 @@ class ReadingStatsRepository private constructor(
     fun setListening(playing: Boolean, bookId: String) {
         scope.launch {
             mutex.withLock {
-                if (listening == playing && (playing || bookId.isEmpty())) return@withLock
+                val targetBookId = if (playing) bookId else ""
+                // Смена книги во время озвучки тоже должна переключить счётчик.
+                if (listening == playing && listeningBookId == targetBookId) return@withLock
                 flushTimeLocked()
                 listening = playing
-                listeningBookId = if (playing) bookId else ""
+                listeningBookId = targetBookId
             }
         }
     }

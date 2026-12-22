@@ -145,6 +145,26 @@ class TtsNotesTest {
     }
 
     @Test
+    fun `long note is split into several speech segments`() {
+        val longNote = buildString {
+            repeat(12) { append("Это довольно длинное предложение примечания номер $it. ") }
+        }.trim()
+        val withLongNote = book.copy(
+            chapters = listOf(
+                book.chapters.single().let { chapter ->
+                    chapter.copy(
+                        noteLinks = listOf(NoteLink(0, 19, 20, "n1", longNote)),
+                    )
+                },
+            ),
+        )
+        val notes = collect(TtsNavigator(withLongNote, TtsNoteMode.SameVoice)).filter { it.isNote }
+        assertTrue(notes.size > 1)
+        assertTrue(notes.all { it.text.length <= 300 })
+        assertEquals(longNote, notes.joinToString(" ") { it.text })
+    }
+
+    @Test
     fun `dictionary rows round trip through editor format`() {
         val rows = listOf("Витте" to "Виттэ", "замок" to "з+амок", "" to "ignore")
         val serialized = formatSpeechDictionaryRows(rows)
