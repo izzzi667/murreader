@@ -316,21 +316,22 @@ object SyncMerge {
     )
 }
 
+/** Простой компонент пути: не пустой, не `.`/`..`, без разделителей и NUL. */
+fun isSafeSyncFileName(name: String): Boolean =
+    name.isNotBlank() && name != "." && name != ".." &&
+        !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')
+
 /**
  * Имя файла из синхронизированных данных: только простой компонент пути.
  * Всё, что может выйти из каталога (разделители, `..`, NUL), заменяется запасным именем.
  */
 fun safeSyncFileName(name: String?, fallback: String): String {
     val trimmed = name?.trim().orEmpty()
-    val invalid = trimmed.isEmpty() || trimmed == "." || trimmed == ".." ||
-        trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\u0000')
-    return if (invalid) fallback else trimmed
+    return if (isSafeSyncFileName(trimmed)) trimmed else fallback
 }
 
 /** Идентификатор из снапшота безопасно использовать как часть имени файла и ключа. */
-fun isSafeSyncId(id: String): Boolean =
-    id.isNotBlank() && id != "." && id != ".." &&
-        !id.contains('/') && !id.contains('\\') && !id.contains('\u0000')
+fun isSafeSyncId(id: String): Boolean = isSafeSyncFileName(id)
 
 /** Ключи DataStore, которые относятся к настройкам (а не к прогрессу/заметкам/служебным данным). */
 object SyncKeys {

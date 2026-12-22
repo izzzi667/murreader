@@ -92,7 +92,8 @@ class QuoteCardsStore(context: Context) {
     fun backgroundFile(backgroundId: String): File? {
         if (!backgroundId.startsWith(QuoteCard.USER_BACKGROUND_PREFIX)) return null
         val name = backgroundId.removePrefix(QuoteCard.USER_BACKGROUND_PREFIX)
-        if (name.isBlank() || name.contains('/') || name.contains('\\')) return null
+        // Имя приходит из снапшота: отклоняем не только разделители, но и `.`/`..`/NUL.
+        if (!isSafeSyncFileName(name)) return null
         return File(backgroundsDir, name)
     }
 
@@ -177,7 +178,7 @@ class QuoteCardsStore(context: Context) {
 
     /** Сохраняет пользовательский фон по имени файла (из синхронизации). */
     suspend fun writeBackground(name: String, bytes: ByteArray) {
-        if (name.isBlank() || name.contains('/') || name.contains('\\')) return
+        if (!isSafeSyncFileName(name)) return
         withContext(Dispatchers.IO) {
             val dir = backgroundsDir
             dir.mkdirs()
@@ -195,7 +196,7 @@ class QuoteCardsStore(context: Context) {
     }
 
     fun backgroundFileByName(name: String): File? {
-        if (name.isBlank() || name.contains('/') || name.contains('\\')) return null
+        if (!isSafeSyncFileName(name)) return null
         return File(backgroundsDir, name)
     }
 

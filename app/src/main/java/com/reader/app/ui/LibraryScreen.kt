@@ -141,6 +141,7 @@ import com.reader.app.data.Quote
 import com.reader.app.data.QuoteCard
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.NotesExportFormat
+import com.reader.app.data.safeSyncFileName
 import com.reader.app.data.TtsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -878,10 +879,27 @@ private fun BookMenuItem(
     }
 }
 
+/** Убирает старые временные копии: получатель мог так и не открыть файл сразу. */
+private fun pruneShareDir(dir: File) {
+    val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+    dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+}
+
 private fun shareBook(context: Context, book: Book, file: File) {
     if (!file.exists()) return
     runCatching {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        // В библиотеке файл называется технически (<uuid>_<имя>), а FileProvider
+        // отдаёт получателю имя из пути. Поэтому делимся копией (или жёсткой
+        // ссылкой) во временном каталоге под исходным именем книги.
+        val shareDir = File(context.cacheDir, "book_share").apply { mkdirs() }
+        pruneShareDir(shareDir)
+        val shareFile = File(shareDir, safeSyncFileName(book.sourceFileName, file.name))
+        shareFile.delete()
+        val linked = runCatching {
+            android.system.Os.link(file.absolutePath, shareFile.absolutePath)
+        }.isSuccess
+        if (!linked) file.copyTo(shareFile, overwrite = true)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shareFile)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = when (book.format) {
                 BookFormat.EPUB -> "application/epub+zip"
