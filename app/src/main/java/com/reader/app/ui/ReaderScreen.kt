@@ -447,6 +447,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
     var showSync by remember { mutableStateOf(false) }
     var translationRequest by remember { mutableStateOf<String?>(null) }
+    var viewedImage by remember(bookId) { mutableStateOf<ChapterImage?>(null) }
     val context = LocalContext.current
     val cornerInset = rememberRoundedCornerInsets().bottomHorizontal
     // Озвучка живёт в общем плеере: переживает уход в фон и смену экрана.
@@ -537,6 +538,11 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
 
     val parsed = state.parsed
     val error = state.error
+    val book = state.book
+    val file = state.bookFile
+    val assets = remember(book, file) {
+        if (book != null && file != null) ReaderAssets(book.id, file, book.format) else null
+    }
 
     Box(
         Modifier
@@ -563,11 +569,6 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
 
         parsed != null -> {
             val title = state.book?.title ?: parsed.title
-            val book = state.book
-            val file = state.bookFile
-            val assets = remember(book, file) {
-                if (book != null && file != null) ReaderAssets(book.id, file, book.format) else null
-            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -589,6 +590,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         onSync = { showSync = true },
                         onTranslate = { translationRequest = it },
                         bookId = bookId,
+                        imageViewerOpen = viewedImage != null,
+                        onImageLongPress = { viewedImage = it },
                         cornerInset = cornerInset,
                     )
                 } else {
@@ -604,6 +607,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         onSync = { showSync = true },
                         onTranslate = { translationRequest = it },
                         bookId = bookId,
+                        imageViewerOpen = viewedImage != null,
+                        onImageLongPress = { viewedImage = it },
                         cornerInset = cornerInset,
                     )
                 }
@@ -644,6 +649,16 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             }
         }
     }
+        }
+        val image = viewedImage
+        if (parsed != null && error == null && image != null && assets != null) {
+            ReaderImageViewer(
+                bookId = assets.bookId,
+                file = assets.file,
+                format = assets.format,
+                image = image,
+                onDismiss = { viewedImage = null },
+            )
         }
     }
 }
@@ -767,6 +782,8 @@ private fun ScrolledReader(
     onSync: () -> Unit,
     onTranslate: (String) -> Unit,
     bookId: String,
+    imageViewerOpen: Boolean,
+    onImageLongPress: (ChapterImage) -> Unit,
     cornerInset: Dp = 0.dp,
 ) {
     val scope = rememberCoroutineScope()
@@ -1034,7 +1051,7 @@ private fun ScrolledReader(
         }
         onBack()
     }
-    BackHandler(onBack = ::saveAndBack)
+    BackHandler(enabled = !imageViewerOpen, onBack = ::saveAndBack)
 
     val fraction = if (items.isEmpty()) 0f else (listState.firstVisibleItemIndex + 1).toFloat() / items.size
     val totalPages = remember(parsed) { parsed.estimatedPageCount() }
@@ -1057,7 +1074,7 @@ private fun ScrolledReader(
         scope.launch { listState.scrollToItem(index) }
     }
 
-    SystemBarsVisible(chromeVisible)
+    SystemBarsVisible(chromeVisible && !imageViewerOpen)
 
     Box(
         Modifier
@@ -1278,6 +1295,10 @@ private fun ScrolledReader(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(imageHeight),
+                                            onLongPress = {
+                                                clearSelection()
+                                                onImageLongPress(image)
+                                            },
                                         )
                                     }
                                 }
@@ -1900,6 +1921,8 @@ private fun PagedReader(
     onSync: () -> Unit,
     onTranslate: (String) -> Unit,
     bookId: String,
+    imageViewerOpen: Boolean,
+    onImageLongPress: (ChapterImage) -> Unit,
     cornerInset: Dp = 0.dp,
 ) {
     val screenDensity = LocalDensity.current
@@ -2293,7 +2316,7 @@ private fun PagedReader(
     // открыта ни одна шторка. Во время озвучки они всегда управляют громкостью:
     // текст сам идёт за синтезируемым местом.
     val sheetOpen = showSettings || showChapters || showBookmarks || showQuotes || showSearch ||
-        showFonts || shownNote != null || pendingBookmark != null
+        showFonts || shownNote != null || pendingBookmark != null || imageViewerOpen
     val volumePaging = settings.volumeKeysTurnPages && !ttsState.active
     DisposableEffect(sheetOpen, volumePaging) {
         if (!sheetOpen && volumePaging) {
@@ -2321,7 +2344,7 @@ private fun PagedReader(
         if (restored) saveCurrentPage()
         onBack()
     }
-    BackHandler(onBack = ::saveAndBack)
+    BackHandler(enabled = !imageViewerOpen, onBack = ::saveAndBack)
 
     val pagesRead = (currentSpread?.let { it.startIndex + it.pages.size } ?: 0)
         .coerceAtMost(pages.size)
@@ -2355,7 +2378,7 @@ private fun PagedReader(
         }
     }
 
-    SystemBarsVisible(chromeVisible)
+    SystemBarsVisible(chromeVisible && !imageViewerOpen)
 
     Box(
         Modifier
@@ -2512,7 +2535,10 @@ private fun PagedReader(
                     derivedStateOf { pagerState.currentPage + pagerState.currentPageOffsetFraction }
                 }
 
-                HorizontalPager(state = pagerState, userScrollEnabled = !chromeVisible) { spreadIndex ->
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !chromeVisible && !imageViewerOpen,
+                ) { spreadIndex ->
                     val spread = spreads.getOrNull(spreadIndex)
                     val spreadPages = spread?.pages.orEmpty()
                     val spreadStart = spread?.startIndex ?: 0
@@ -2619,6 +2645,10 @@ private fun PagedReader(
                                         onQuoteMenu = { quoteMenu = it },
                                         onGlobalSelectionDrag = ::freeDrag,
                                         onGlobalSelectionDragEnd = ::freeDragEnd,
+                                        onImageLongPress = { image ->
+                                            clearSelection()
+                                            onImageLongPress(image)
+                                        },
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
                                 } else {
@@ -2938,6 +2968,7 @@ private fun PagedPageView(
     onQuoteMenu: (Quote) -> Unit,
     onGlobalSelectionDrag: (Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
+    onImageLongPress: (ChapterImage) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = bodyTextStyle(settings)
@@ -2958,6 +2989,7 @@ private fun PagedPageView(
                     format = book.format,
                     image = image,
                     modifier = Modifier.fillMaxSize(),
+                    onLongPress = { onImageLongPress(image) },
                 )
             }
         } else {

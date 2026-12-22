@@ -678,6 +678,10 @@
     <string name="drive_sync_error_config">Проверьте настройки: %1$s</string>
     <string name="drive_sync_error_auth_failed">Не удалось подключить Google Диск</string>
 
+    <!-- Просмотр иллюстраций -->
+    <string name="illustration">Иллюстрация</string>
+    <string name="illustration_load_failed">Не удалось загрузить иллюстрацию</string>
+
     <!-- Проверка обновлений -->
     <string name="updates_title">Обновления</string>
     <string name="updates_check_startup">Проверять обновления при запуске</string>

@@ -97,13 +97,20 @@ fun BookImageView(
     format: BookFormat,
     image: ChapterImage,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
     if (file == null) return
     when (val state = rememberBookImage(bookId, file, format, image)) {
         is BookImageState.Ready -> Image(
             bitmap = state.bitmap,
             contentDescription = image.alt,
-            modifier = modifier,
+            modifier = if (onLongPress != null) {
+                val aspect = state.bitmap.width.toFloat() /
+                    state.bitmap.height.coerceAtLeast(1)
+                modifier.onImageLongPress(aspect, onLongPress)
+            } else {
+                modifier
+            },
             contentScale = ContentScale.Fit,
         )
 
