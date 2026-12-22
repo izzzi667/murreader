@@ -104,6 +104,32 @@ class UpdatesTest {
     }
 
     @Test
+    fun `fetchLatestRelease accepts null release body`() {
+        server.handler = {
+            UpdateTestResponse(
+                code = 200,
+                body = """
+                    {
+                      "tag_name": "v0.5.7",
+                      "html_url": "https://github.com/izzzi667/murreader/releases/tag/v0.5.7",
+                      "body": null,
+                      "assets": [
+                        {
+                          "name": "MurReader-v0.5.7.apk",
+                          "browser_download_url": "$base/MurReader-v0.5.7.apk"
+                        }
+                      ]
+                    }
+                """.trimIndent().toByteArray(),
+            )
+        }
+        val release = clientForServer().fetchLatestRelease()
+        assertEquals("0.5.7", release.version)
+        assertEquals("", release.notes)
+        assertEquals(null, release.sha256)
+    }
+
+    @Test
     fun `fetchLatestRelease reports missing apk and bad response`() {
         server.handler = {
             UpdateTestResponse(

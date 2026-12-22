@@ -54,7 +54,8 @@ private data class GitHubAsset(
 private data class GitHubRelease(
     val tag_name: String = "",
     val html_url: String = "",
-    val body: String = "",
+    // GitHub присылает body: null, если у релиза нет описания.
+    val body: String? = null,
     val assets: List<GitHubAsset> = emptyList(),
 )
 
@@ -110,7 +111,7 @@ class UpdateClient(
             return ReleaseInfo(
                 tag = release.tag_name.trim(),
                 version = version,
-                notes = release.body.trim(),
+                notes = release.body?.trim().orEmpty(),
                 pageUrl = release.html_url.trim().ifBlank { "https://github.com/$REPO/releases" },
                 apkUrl = asset.browser_download_url.trim(),
                 apkName = asset.name.trim(),
