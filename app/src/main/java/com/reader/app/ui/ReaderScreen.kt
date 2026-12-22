@@ -439,6 +439,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
+    val driveSettings by viewModel.driveSettings.collectAsStateWithLifecycle()
+    val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
     var showSync by remember { mutableStateOf(false) }
     var translationRequest by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -599,12 +601,15 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                 )
             }
             if (showSync && state.syncConflict == null) {
-                KosyncSyncDialog(
-                    settings = kosyncSettings,
-                    syncing = state.syncing,
-                    message = state.syncMessage,
-                    onToggle = viewModel::setKosyncEnabled,
-                    onSync = viewModel::syncNow,
+                UnifiedSyncDialog(
+                    kosync = kosyncSettings,
+                    drive = driveSettings,
+                    driveStatus = driveStatus,
+                    kosyncSyncing = state.syncing,
+                    kosyncMessage = state.syncMessage,
+                    onToggleKosync = viewModel::setKosyncEnabled,
+                    onSyncKosync = viewModel::syncNow,
+                    onSyncDrive = viewModel::syncDrive,
                     onDismiss = {
                         showSync = false
                         viewModel.dismissSyncMessage()
@@ -2426,7 +2431,8 @@ private fun PagedReader(
                         pages = cached
                         paginating = false
                         if (anchor != null) {
-                            pagerState.scrollToPage(pageAt(cached, anchor.first, anchor.second))
+                            val page = pageAt(cached, anchor.first, anchor.second)
+                            pagerState.scrollToPage(spreadIndexForPage(cached, page, columns))
                         }
                         return@LaunchedEffect
                     }
@@ -2454,7 +2460,8 @@ private fun PagedReader(
                         pages = result
                         paginating = false
                         if (anchor != null) {
-                            pagerState.scrollToPage(pageAt(result, anchor.first, anchor.second))
+                            val page = pageAt(result, anchor.first, anchor.second)
+                            pagerState.scrollToPage(spreadIndexForPage(result, page, columns))
                         } else {
                             PageMemoryCache.put(fingerprint, result)
                             withContext(Dispatchers.IO) {

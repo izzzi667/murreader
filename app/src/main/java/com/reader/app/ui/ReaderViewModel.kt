@@ -15,6 +15,7 @@ import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
 import com.reader.app.data.DriveSyncRepository
 import com.reader.app.data.DriveSyncSettings
+import com.reader.app.data.DriveSyncStatus
 import com.reader.app.data.KosyncConflict
 import com.reader.app.data.KosyncDocument
 import com.reader.app.data.KosyncHttpException
@@ -129,6 +130,9 @@ class ReaderViewModel(
     /** Настройки Google Drive: по ним решается, отправлять/получать ли прогресс. */
     val driveSettings: StateFlow<DriveSyncSettings> = driveSync.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, DriveSyncSettings())
+
+    /** Состояние полной синхронизации Google Drive для диалога в читалке. */
+    val driveStatus: StateFlow<DriveSyncStatus> = driveSync.status
 
     val bookmarks: StateFlow<List<Bookmark>> = annotationsStore.bookmarks(bookId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -519,6 +523,11 @@ class ReaderViewModel(
     /** Переключатель синхронизации из диалога в читалке. */
     fun setKosyncEnabled(enabled: Boolean) {
         viewModelScope.launch { kosync.setEnabled(enabled) }
+    }
+
+    /** Полная синхронизация Google Drive по кнопке из читалки. */
+    fun syncDrive() {
+        viewModelScope.launch { driveSync.syncNow() }
     }
 
     /**

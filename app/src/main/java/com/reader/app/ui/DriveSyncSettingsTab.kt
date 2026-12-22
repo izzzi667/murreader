@@ -9,9 +9,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -159,18 +162,19 @@ private fun saveErrorText(context: Context, error: Throwable): String =
         context.getString(R.string.drive_sync_error_server, error.message ?: "?")
     }
 
-private fun driveFailureMessage(context: Context, failure: DriveSyncFailure, detail: String?): String =
+internal fun driveFailureMessage(context: Context, failure: DriveSyncFailure, detail: String?): String =
     when (failure) {
         DriveSyncFailure.NotConnected -> context.getString(R.string.drive_sync_error_not_connected)
         DriveSyncFailure.AuthRequired -> context.getString(R.string.drive_sync_error_auth)
         DriveSyncFailure.PasswordRequired -> context.getString(R.string.drive_sync_error_password_required)
         DriveSyncFailure.BadPassword -> context.getString(R.string.drive_sync_error_bad_password)
         DriveSyncFailure.Network -> context.getString(R.string.drive_sync_error_network)
+        DriveSyncFailure.WifiOnly -> context.getString(R.string.drive_sync_error_wifi_only)
         DriveSyncFailure.Server -> context.getString(R.string.drive_sync_error_server, detail ?: "?")
         DriveSyncFailure.Config -> context.getString(R.string.drive_sync_error_config, detail ?: "?")
     }
 
-private fun stageText(context: Context, stage: DriveSyncStage): String = when (stage) {
+internal fun stageText(context: Context, stage: DriveSyncStage): String = when (stage) {
     DriveSyncStage.Listing -> context.getString(R.string.drive_sync_stage_listing)
     DriveSyncStage.Library -> context.getString(R.string.drive_sync_stage_library)
     DriveSyncStage.Settings -> context.getString(R.string.drive_sync_stage_settings)
@@ -178,6 +182,7 @@ private fun stageText(context: Context, stage: DriveSyncStage): String = when (s
     DriveSyncStage.Notes -> context.getString(R.string.drive_sync_stage_notes)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -204,6 +209,10 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
     var syncCredentials by remember(settings.syncCredentials) { mutableStateOf(settings.syncCredentials) }
     var syncProgress by remember(settings.syncProgress) { mutableStateOf(settings.syncProgress) }
     var syncNotes by remember(settings.syncNotes) { mutableStateOf(settings.syncNotes) }
+    var syncInterval by remember(settings.syncIntervalMinutes) {
+        mutableStateOf(settings.syncIntervalMinutes)
+    }
+    var wifiOnly by remember(settings.wifiOnly) { mutableStateOf(settings.wifiOnly) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(savedTick) }
@@ -221,6 +230,16 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
         syncCredentials = syncCredentials && syncSettings,
         syncProgress = syncProgress,
         syncNotes = syncNotes,
+        syncIntervalMinutes = syncInterval,
+        wifiOnly = wifiOnly,
+    )
+
+    val intervalOptions = listOf(
+        0 to stringResource(R.string.drive_sync_interval_manual),
+        15 to stringResource(R.string.drive_sync_interval_15),
+        60 to stringResource(R.string.drive_sync_interval_60),
+        360 to stringResource(R.string.drive_sync_interval_360),
+        1440 to stringResource(R.string.drive_sync_interval_1440),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -301,6 +320,35 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
             checked = syncNotes,
             enabled = enabled,
             onCheckedChange = { syncNotes = it },
+        )
+
+        HorizontalDivider(Modifier.fillMaxWidth())
+
+        Text(
+            stringResource(R.string.drive_sync_interval),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            stringResource(R.string.drive_sync_interval_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            intervalOptions.forEach { (minutes, label) ->
+                FilterChip(
+                    selected = syncInterval == minutes,
+                    onClick = { syncInterval = minutes },
+                    label = { Text(label) },
+                    enabled = enabled,
+                )
+            }
+        }
+        DriveSwitchRow(
+            title = stringResource(R.string.drive_sync_wifi_only),
+            hint = stringResource(R.string.drive_sync_wifi_only_hint),
+            checked = wifiOnly,
+            enabled = enabled,
+            onCheckedChange = { wifiOnly = it },
         )
 
         HorizontalDivider(Modifier.fillMaxWidth())

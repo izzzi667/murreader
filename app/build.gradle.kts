@@ -36,8 +36,8 @@ android {
         applicationId = "com.reader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.5.0"
+        versionCode = 23
+        versionName = "0.5.1"
     }
 
     signingConfigs {
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jsoup)
     implementation(libs.play.services.auth)
+    implementation(libs.androidx.work.runtime.ktx)
 
     debugImplementation(libs.androidx.ui.tooling)
 

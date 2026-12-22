@@ -271,6 +271,10 @@ fun LibraryScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val kosyncSettings by viewModel.kosyncSettings.collectAsStateWithLifecycle()
+    val driveSettings by viewModel.driveSettings.collectAsStateWithLifecycle()
+    val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val progressData by viewModel.progressData.collectAsStateWithLifecycle()
     val pendingUnlocks by viewModel.progressUnlocks.collectAsStateWithLifecycle()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -305,6 +309,7 @@ fun LibraryScreen(
     var authorSearchOpen by rememberSaveable { mutableStateOf(false) }
     var authorQuery by rememberSaveable { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showSyncDialog by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     var selectedAchievement by remember { mutableStateOf<AchievementState?>(null) }
     var shareRequest by remember { mutableStateOf<ProgressShareRequest?>(null) }
@@ -423,6 +428,13 @@ fun LibraryScreen(
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
+                        }
+                        IconButton(onClick = { showSyncDialog = true }) {
+                            AppIcon(
+                                MurIcons.CloudSync,
+                                contentDescription = stringResource(R.string.sync_library_button),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                         IconButton(onClick = { showSettings = true }) {
                             AppIcon(
@@ -801,6 +813,23 @@ fun LibraryScreen(
             settings,
             viewModel,
             onDismiss = { showSettings = false },
+        )
+    }
+
+    if (showSyncDialog) {
+        UnifiedSyncDialog(
+            kosync = kosyncSettings,
+            drive = driveSettings,
+            driveStatus = driveStatus,
+            kosyncSyncing = syncState.kosyncSyncing,
+            kosyncMessage = syncState.kosyncMessage,
+            onToggleKosync = viewModel::setKosyncEnabled,
+            onSyncKosync = viewModel::syncKosync,
+            onSyncDrive = viewModel::syncDrive,
+            onDismiss = {
+                showSyncDialog = false
+                viewModel.clearSyncMessage()
+            },
         )
     }
 

@@ -30,7 +30,17 @@ import java.util.concurrent.ConcurrentHashMap
 enum class DriveSyncStage { Listing, Library, Settings, Progress, Notes }
 
 /** Почему синхронизация не удалась: экран сам подбирает текст ошибки. */
-enum class DriveSyncFailure { NotConnected, AuthRequired, PasswordRequired, BadPassword, Network, Server, Config }
+enum class DriveSyncFailure {
+    NotConnected,
+    AuthRequired,
+    PasswordRequired,
+    BadPassword,
+    Network,
+    /** Синхронизация запрещена в мобильной сети, разрешена только по Wi‑Fi. */
+    WifiOnly,
+    Server,
+    Config,
+}
 
 /** Состояние синхронизации с Google Drive. */
 sealed interface DriveSyncStatus {
@@ -94,7 +104,8 @@ class DriveSyncRepository private constructor(context: Context) {
         try {
             when (val outcome = DriveAuthManager.authorize(appContext)) {
                 is DriveAuthOutcome.Token -> {
-                    store.update { it.copy(connected = true) }
+                    val updated = store.updateAndGet { it.copy(connected = true) }
+                    DriveSyncScheduler.apply(appContext, updated)
                     DriveConnectResult.Connected
                 }
                 is DriveAuthOutcome.Resolution -> DriveConnectResult.Resolution(outcome.pendingIntent)
@@ -110,7 +121,8 @@ class DriveSyncRepository private constructor(context: Context) {
     suspend fun completeConnect(data: Intent?): Boolean = withContext(Dispatchers.IO) {
         val token = DriveAuthManager.completeAuthorization(appContext, data)
         if (token != null) {
-            store.update { it.copy(connected = true) }
+            val updated = store.updateAndGet { it.copy(connected = true) }
+            DriveSyncScheduler.apply(appContext, updated)
             _status.value = DriveSyncStatus.Idle
             true
         } else {
@@ -120,29 +132,45 @@ class DriveSyncRepository private constructor(context: Context) {
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         DriveAuthManager.clearToken()
-        store.update { it.copy(connected = false) }
+        val updated = store.updateAndGet { it.copy(connected = false) }
+        DriveSyncScheduler.apply(appContext, updated)
         _status.value = DriveSyncStatus.Idle
     }
 
     // ---------- Настройки ----------
 
-    suspend fun saveSettings(settings: DriveSyncSettings, password: String?): DriveSyncSettings =
-        store.save(settings, password)
+    suspend fun saveSettings(settings: DriveSyncSettings, password: String?): DriveSyncSettings {
+        val saved = store.save(settings, password)
+        DriveSyncScheduler.apply(appContext, saved)
+        return saved
+    }
 
     // ---------- Полная синхронизация ----------
 
-    suspend fun syncNow() {
+    /**
+     * Запускает полную синхронизацию. [manual] == true — запуск пользователем:
+     * запрет мобильной сети показывается ошибкой, фоновая попытка просто пропускается.
+     */
+    suspend fun syncNow(manual: Boolean = true) {
         val settings = store.settings.first()
         if (!settings.enabled) {
-            _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Синхронизация выключена")
+            if (manual) {
+                _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Синхронизация выключена")
+            }
             return
         }
         if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress && !settings.syncNotes) {
-            _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
+            if (manual) {
+                _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
+            }
             return
         }
         if (!settings.connected) {
-            _status.value = DriveSyncStatus.Error(DriveSyncFailure.NotConnected)
+            if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.NotConnected)
+            return
+        }
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) {
+            if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.WifiOnly)
             return
         }
         syncMutex.withLock {
@@ -574,6 +602,14 @@ class DriveSyncRepository private constructor(context: Context) {
     private var progressWorker: Job? = null
     private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    init {
+        // После запуска приложения восстанавливаем или отменяем расписание
+        // по сохранённым настройкам (например, после обновления или резервной копии).
+        progressScope.launch {
+            runCatching { DriveSyncScheduler.apply(appContext, store.current()) }
+        }
+    }
+
     /** Ставит быструю отправку прогресса книги в фон (не чаще раза в 10 секунд). */
     fun enqueueProgressPush(book: Book, position: BookPosition, percent: Float, mode: ReadingMode) {
         synchronized(pendingLock) {
@@ -607,6 +643,21 @@ class DriveSyncRepository private constructor(context: Context) {
                 val copy = pendingProgress.values.associateBy { it.book.id }
                 pendingProgress.clear()
                 copy
+            }
+            val gateSettings = runCatching { store.settings.first() }.getOrNull()
+            if (gateSettings != null &&
+                DriveNetworkGate.isWifiOnlyBlocked(appContext, gateSettings)
+            ) {
+                // Ждём Wi‑Fi, сохраняя последнюю позицию в очереди: на мобильной сети
+                // фоновый прогресс не отправляется, но и не теряется.
+                synchronized(pendingLock) {
+                    batch.values.forEach { p ->
+                        if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
+                    }
+                }
+                attempts = 0
+                delay(WIFI_RETRY_DELAY_MS)
+                continue
             }
             val error = try {
                 pushProgressSnapshot(batch)
@@ -656,6 +707,7 @@ class DriveSyncRepository private constructor(context: Context) {
     suspend fun pullProgress(book: Book, mode: ReadingMode): KosyncProgress? = withContext(Dispatchers.IO) {
         val settings = store.settings.first()
         if (!settings.enabled || !settings.syncProgress || !settings.connected) return@withContext null
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return@withContext null
         try {
             withSilentAuth {
                 val password = store.password()
@@ -696,6 +748,7 @@ class DriveSyncRepository private constructor(context: Context) {
     private suspend fun pushProgressSnapshot(overrides: Map<String, PendingProgress>) {
         val settings = store.settings.first()
         if (!settings.enabled || !settings.syncProgress || !settings.connected) return
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return
         progressMutex.withLock {
             withSilentAuth {
                 val password = store.password()
@@ -719,6 +772,7 @@ class DriveSyncRepository private constructor(context: Context) {
     ) = withContext(Dispatchers.IO) {
         val settings = store.settings.first()
         if (!settings.enabled || !settings.syncProgress || !settings.connected) return@withContext
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return@withContext
         runCatching {
             pushProgressSnapshot(
                 mapOf(
@@ -1037,6 +1091,7 @@ class DriveSyncRepository private constructor(context: Context) {
         private const val KIND_NOTES = "notes"
 
         private const val PROGRESS_PUSH_INTERVAL_MS = 10_000L
+        private const val WIFI_RETRY_DELAY_MS = 30_000L
         private const val RETRY_DELAY_MS = 5_000L
         private const val MAX_PUSH_ATTEMPTS = 3
 

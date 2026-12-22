@@ -88,6 +88,17 @@ internal fun pageToSpreadIndex(pages: List<ReaderPage>, spreads: List<PageSpread
     return map
 }
 
+/**
+ * Разворот, в котором находится страница [pageIndex] при [columns] колонках.
+ * Нужен после перевёрстки: [PagerState] листает развороты, а не страницы.
+ */
+internal fun spreadIndexForPage(pages: List<ReaderPage>, pageIndex: Int, columns: Int): Int {
+    if (pages.isEmpty()) return 0
+    val spreads = buildPageSpreads(pages, columns)
+    val page = pageIndex.coerceIn(0, pages.lastIndex)
+    return pageToSpreadIndex(pages, spreads).getOrElse(page) { 0 }.coerceAtLeast(0)
+}
+
 /** Размечает текст главы: заголовок жирным, крупнее и цветом главы, остальное — обычным стилем. */
 fun ChapterLayout.toAnnotatedString(
     headingSize: TextUnit,

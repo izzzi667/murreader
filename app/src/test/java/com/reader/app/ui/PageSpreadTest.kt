@@ -61,4 +61,22 @@ class PageSpreadTest {
         assertEquals(listOf(0, 2, 3, 5, 6), spreads.map { it.startIndex })
         assertArrayEquals(intArrayOf(0, 0, 1, 2, 2, 3, 4), pageToSpreadIndex(pages, spreads))
     }
+
+    @Test
+    fun `page index is converted to spread index for two columns`() {
+        val pages = listOf(
+            textPage(0, 0),
+            textPage(0, 10),
+            imagePage(0, 30),
+            textPage(0, 40),
+            textPage(0, 50),
+            imagePage(0, 60),
+            textPage(0, 70),
+        )
+        // Страница 4 лежит в развороте 2 ([40, 50]), а не в развороте 4.
+        assertEquals(2, spreadIndexForPage(pages, 4, columns = 2))
+        assertEquals(3, spreadIndexForPage(pages, 5, columns = 2))
+        assertEquals(4, spreadIndexForPage(pages, 4, columns = 1))
+        assertEquals(0, spreadIndexForPage(emptyList(), 5, columns = 2))
+    }
 }

@@ -228,6 +228,11 @@
 
     <!-- Синхронизация KOReader (KOSync) -->
     <string name="kosync">Синхронизация KOReader</string>
+    <string name="sync_dialog_title">Синхронизация</string>
+    <string name="sync_dialog_nothing_configured">Нет включённых сервисов синхронизации. Настройте KOSync или Google Диск в настройках.</string>
+    <string name="sync_library_button">Синхронизация</string>
+    <string name="sync_library_result">KOSync: отправлено книг — %1$d, получено — %2$d</string>
+    <string name="sync_library_result_with_errors">KOSync: отправлено — %1$d, получено — %2$d, ошибок — %3$d</string>
     <string name="kosync_hint">Прогресс чтения хранится на сервере KOSync и подтягивается на других устройствах, включая KOReader.</string>
     <string name="kosync_server">Адрес сервера</string>
     <string name="kosync_login">Логин</string>
@@ -636,6 +641,15 @@
     <string name="drive_sync_progress_hint">Быстро синхронизируется в фоне, как KOSync; открытый JSON-формат пригоден и для десктопа.</string>
     <string name="drive_sync_notes">Закладки, цитаты и фотоцитаты</string>
     <string name="drive_sync_notes_hint">Заметки, PNG фотоцитат и пользовательские фоны.</string>
+    <string name="drive_sync_interval">Периодичность синхронизации</string>
+    <string name="drive_sync_interval_hint">Фоновая синхронизация по расписанию. «Только вручную» отключает автоматический запуск.</string>
+    <string name="drive_sync_interval_manual">Только вручную</string>
+    <string name="drive_sync_interval_15">Каждые 15 минут</string>
+    <string name="drive_sync_interval_60">Каждый час</string>
+    <string name="drive_sync_interval_360">Каждые 6 часов</string>
+    <string name="drive_sync_interval_1440">Раз в день</string>
+    <string name="drive_sync_wifi_only">Запретить синхронизацию в мобильной сети</string>
+    <string name="drive_sync_wifi_only_hint">Синхронизация и фоновая отправка прогресса идут только по Wi‑Fi; в мобильной сети они не запускаются.</string>
     <string name="drive_sync_password">Пароль шифрования</string>
     <string name="drive_sync_password_hint">Необязателен, но обязателен при синхронизации ключей и паролей. Пустое поле сохраняет прежний пароль.</string>
     <string name="drive_sync_password_saved">Пароль сохранён</string>
@@ -656,6 +670,7 @@
     <string name="drive_sync_error_password_required">Задайте пароль шифрования</string>
     <string name="drive_sync_error_bad_password">Неверный пароль шифрования</string>
     <string name="drive_sync_error_network">Нет связи с Google Диском</string>
+    <string name="drive_sync_error_wifi_only">Синхронизация запрещена в мобильной сети: подключитесь к Wi‑Fi или снимите ограничение в настройках</string>
     <string name="drive_sync_error_server">Ошибка Google Диска: %1$s</string>
     <string name="drive_sync_error_config">Проверьте настройки: %1$s</string>
     <string name="drive_sync_error_auth_failed">Не удалось подключить Google Диск</string>

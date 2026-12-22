@@ -66,6 +66,7 @@ class KosyncRepository private constructor(private val context: Context) {
     private val store = KosyncSettingsStore(context)
     private val client = KosyncClient()
     private val library = LibraryRepository.get(context)
+    private val progressStore = SettingsStore(context)
 
     /** Собственная область: не зависит от ViewModel и живёт весь процесс. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -194,6 +195,74 @@ class KosyncRepository private constructor(private val context: Context) {
     /** Принудительная отправка позиции: выполняется сразу, даже если синхронизация выключена. */
     suspend fun pushNow(book: Book, position: BookPosition, percentage: Float) = withContext(Dispatchers.IO) {
         push(PendingPush(book, position, percentage), automatic = false)
+    }
+
+    /** Итог ручной синхронизации прогресса всех книг из библиотеки. */
+    data class LibrarySyncResult(
+        val pushed: Int = 0,
+        val pulled: Int = 0,
+        val failed: Int = 0,
+    )
+
+    /**
+     * Ручная синхронизация прогресса всех книг с KOSync: отправляет более свежие
+     * локальные позиции и применяет более свежие серверные.
+     */
+    suspend fun syncAllBooks(): LibrarySyncResult = withContext(Dispatchers.IO) {
+        val current = settings.first()
+        if (!current.configured) return@withContext LibrarySyncResult()
+        val books = library.listBooks()
+        val local = progressStore.localProgressSnapshot()
+        var pushed = 0
+        var pulled = 0
+        var failed = 0
+        books.forEach { book ->
+            try {
+                val localItem = local[book.id]
+                val localPos = localItem?.scrollPosition ?: localItem?.pagePosition
+                val localPercent = localItem?.percent ?: 0f
+                val localTime = localItem?.updatedAt ?: 0L
+                val remote = pull(book)
+                if (remote == null) {
+                    if (localPos != null) {
+                        pushNow(book, localPos, localPercent)
+                        pushed++
+                    }
+                    return@forEach
+                }
+                val remotePos = KosyncDocument.decodeProgress(remote.progress)
+                if (remotePos == null) {
+                    if (localPos != null) {
+                        pushNow(book, localPos, localPercent)
+                        pushed++
+                    }
+                    return@forEach
+                }
+                val differs = kosyncProgressDiffers(remotePos, remote.percentage, localPos, localPercent)
+                if (!differs) return@forEach
+                if (kosyncRemoteIsNewer(remote, localTime, localPercent)) {
+                    val remoteTime = remote.timestamp?.times(1000L) ?: System.currentTimeMillis()
+                    val updateScroll = localItem == null || localItem.scrollPosition != null
+                    val updatePage = localItem?.pagePosition != null
+                    progressStore.saveSyncedProgress(
+                        bookId = book.id,
+                        scrollPosition = if (updateScroll) remotePos else null,
+                        pagePosition = if (updatePage) remotePos else null,
+                        percent = remote.percentage,
+                        updatedAt = remoteTime,
+                    )
+                    pulled++
+                } else if (localPos != null) {
+                    pushNow(book, localPos, localPercent)
+                    pushed++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed++
+            }
+        }
+        LibrarySyncResult(pushed, pulled, failed)
     }
 
     private suspend fun push(item: PendingPush, automatic: Boolean) {

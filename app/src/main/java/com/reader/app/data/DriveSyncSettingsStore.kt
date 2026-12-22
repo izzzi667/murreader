@@ -31,7 +31,19 @@ data class DriveSyncSettings(
     val lastSyncAt: Long = 0L,
     /** Задан ли пароль шифрования (сам пароль лежит в Keystore-сейфе). */
     val hasPassword: Boolean = false,
-)
+    /**
+     * Периодичность фоновой синхронизации в минутах.
+     * 0 — только вручную, без автоматического расписания.
+     */
+    val syncIntervalMinutes: Int = DEFAULT_SYNC_INTERVAL_MINUTES,
+    /** Запретить синхронизацию (в том числе фоновую отправку прогресса) в мобильной сети. */
+    val wifiOnly: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_SYNC_INTERVAL_MINUTES = 60
+        val INTERVAL_OPTIONS = listOf(0, 15, 60, 360, 1440)
+    }
+}
 
 /** Ошибка конфигурации синхронизации: например, ключи без пароля шифрования. */
 class DriveSyncConfigException(message: String) : IllegalArgumentException(message)
@@ -85,6 +97,7 @@ class DriveSyncSettingsStore(private val context: Context) {
                 connected = previous.connected,
                 lastSyncAt = previous.lastSyncAt,
                 hasPassword = !newPassword.isNullOrEmpty(),
+                syncIntervalMinutes = normalizeInterval(settings.syncIntervalMinutes),
             )
             appContext.readerDataStore.edit { prefs ->
                 prefs[KEY_SETTINGS] = json.encodeToString(normalized)
@@ -100,10 +113,19 @@ class DriveSyncSettingsStore(private val context: Context) {
     }
 
     suspend fun update(transform: (DriveSyncSettings) -> DriveSyncSettings) {
+        updateAndGet(transform)
+    }
+
+    /** Обновляет настройки и возвращает сохранённое значение (для пересоздания расписания). */
+    suspend fun updateAndGet(transform: (DriveSyncSettings) -> DriveSyncSettings): DriveSyncSettings {
+        var result = DriveSyncSettings()
         appContext.readerDataStore.edit { prefs ->
             val current = decodeSettings(prefs[KEY_SETTINGS])
-            prefs[KEY_SETTINGS] = json.encodeToString(transform(current))
+            val updated = transform(current)
+            result = updated
+            prefs[KEY_SETTINGS] = json.encodeToString(updated)
         }
+        return result
     }
 
     /** Постоянный идентификатор устройства для имён файлов синхронизации. */
@@ -123,7 +145,11 @@ class DriveSyncSettingsStore(private val context: Context) {
 
     private fun decodeSettings(raw: String?): DriveSyncSettings =
         raw?.let { runCatching { json.decodeFromString<DriveSyncSettings>(it) }.getOrNull() }
+            ?.let { it.copy(syncIntervalMinutes = normalizeInterval(it.syncIntervalMinutes)) }
             ?: DriveSyncSettings()
+
+    private fun normalizeInterval(minutes: Int): Int =
+        if (minutes <= 0) 0 else minutes.coerceAtLeast(15)
 
     private fun fileIdKey(kind: String) = stringPreferencesKey("drive_sync_file_$kind")
 

@@ -11,6 +11,11 @@ import com.reader.app.data.Book
 import com.reader.app.data.Bookmark
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.BookmarkExport
+import com.reader.app.data.DriveSyncRepository
+import com.reader.app.data.DriveSyncSettings
+import com.reader.app.data.DriveSyncStatus
+import com.reader.app.data.KosyncRepository
+import com.reader.app.data.KosyncSettings
 import com.reader.app.data.LibraryRepository
 import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
@@ -39,6 +44,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Состояние ручной синхронизации в библиотеке. */
+data class LibrarySyncState(
+    val kosyncSyncing: Boolean = false,
+    val kosyncMessage: String? = null,
+)
+
 data class LibraryUiState(
     val books: List<Book> = emptyList(),
     /** Доля прочитанного по книгам для полосок на полке. */
@@ -58,6 +69,8 @@ data class LibraryUiState(
 class LibraryViewModel(application: Application) : AndroidViewModel(application), SettingsActions {
 
     private val repository = LibraryRepository.get(application)
+    private val kosync = KosyncRepository.get(application)
+    private val driveSync = DriveSyncRepository.get(application)
     override val settingsStore = SettingsStore(application)
     override val settingsScope: CoroutineScope get() = viewModelScope
     private val annotationsStore = AnnotationsStore(application)
@@ -72,6 +85,71 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** Настройки нужны для названий цветов цитат. */
     val settings: StateFlow<ReaderSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
+
+    val kosyncSettings: StateFlow<KosyncSettings> = kosync.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, KosyncSettings())
+
+    val driveSettings: StateFlow<DriveSyncSettings> = driveSync.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DriveSyncSettings())
+
+    val driveStatus: StateFlow<DriveSyncStatus> = driveSync.status
+
+    private val _syncState = MutableStateFlow(LibrarySyncState())
+    val syncState: StateFlow<LibrarySyncState> = _syncState.asStateFlow()
+
+    /** Ручная синхронизация KOSync по всем книгам библиотеки. */
+    fun syncKosync() {
+        if (_syncState.value.kosyncSyncing) return
+        viewModelScope.launch {
+            _syncState.update { it.copy(kosyncSyncing = true, kosyncMessage = null) }
+            try {
+                val result = kosync.syncAllBooks()
+                val message = when {
+                    result.pushed == 0 && result.pulled == 0 && result.failed == 0 ->
+                        getApplication<Application>().getString(R.string.kosync_sync_already_equal)
+
+                    result.failed > 0 -> getApplication<Application>().getString(
+                        R.string.sync_library_result_with_errors,
+                        result.pushed,
+                        result.pulled,
+                        result.failed,
+                    )
+
+                    else -> getApplication<Application>().getString(
+                        R.string.sync_library_result,
+                        result.pushed,
+                        result.pulled,
+                    )
+                }
+                _syncState.update { it.copy(kosyncSyncing = false, kosyncMessage = message) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _syncState.update {
+                    it.copy(
+                        kosyncSyncing = false,
+                        kosyncMessage = getApplication<Application>().getString(
+                            R.string.kosync_sync_error,
+                            e.message ?: getApplication<Application>().getString(R.string.kosync_sync_error_unknown),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Ручная полная синхронизация Google Drive из библиотеки. */
+    fun syncDrive() {
+        viewModelScope.launch { driveSync.syncNow() }
+    }
+
+    fun setKosyncEnabled(enabled: Boolean) {
+        viewModelScope.launch { kosync.setEnabled(enabled) }
+    }
+
+    fun clearSyncMessage() {
+        _syncState.update { it.copy(kosyncMessage = null) }
+    }
 
     /** Локальная статистика чтения, озвучки и достижений. */
     val progressData: StateFlow<ProgressData> = statsRepository.data

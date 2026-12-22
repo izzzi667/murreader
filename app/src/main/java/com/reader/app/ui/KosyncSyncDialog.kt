@@ -15,9 +15,121 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.HorizontalDivider
 import com.reader.app.R
+import com.reader.app.data.DriveSyncSettings
+import com.reader.app.data.DriveSyncStatus
 import com.reader.app.data.KosyncSettings
 import kotlin.math.roundToInt
+
+/** Есть ли что показать в диалоге синхронизации: настроенные и включённые сервисы. */
+fun hasVisibleSyncServices(kosync: KosyncSettings, drive: DriveSyncSettings): Boolean =
+    kosync.configured && kosync.enabled || driveSyncVisible(drive)
+
+private fun driveSyncVisible(drive: DriveSyncSettings): Boolean =
+    drive.enabled && drive.connected &&
+        (drive.syncLibrary || drive.syncSettings || drive.syncProgress || drive.syncNotes)
+
+/**
+ * Общий диалог синхронизации (читалка и библиотека): показывает только
+ * настроенные и включённые сервисы — KOSync и Google Drive.
+ */
+@Composable
+fun UnifiedSyncDialog(
+    kosync: KosyncSettings,
+    drive: DriveSyncSettings,
+    driveStatus: DriveSyncStatus,
+    kosyncSyncing: Boolean,
+    kosyncMessage: String?,
+    onToggleKosync: (Boolean) -> Unit,
+    onSyncKosync: () -> Unit,
+    onSyncDrive: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val showKosync = kosync.configured && kosync.enabled
+    val showDrive = driveSyncVisible(drive)
+    val driveRunning = driveStatus is DriveSyncStatus.Running
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sync_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!showKosync && !showDrive) {
+                    Text(
+                        stringResource(R.string.sync_dialog_nothing_configured),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (showKosync) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.kosync), Modifier.weight(1f))
+                        Switch(checked = kosync.enabled, onCheckedChange = onToggleKosync)
+                    }
+                    if (kosyncSyncing) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    kosyncMessage?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    TextButton(
+                        onClick = onSyncKosync,
+                        enabled = !kosyncSyncing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.kosync_sync_now))
+                    }
+                }
+                if (showKosync && showDrive) {
+                    HorizontalDivider(Modifier.fillMaxWidth())
+                }
+                if (showDrive) {
+                    Text(stringResource(R.string.drive_sync_title), style = MaterialTheme.typography.titleSmall)
+                    if (driveRunning) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    val statusText = when (val status = driveStatus) {
+                        DriveSyncStatus.Idle -> null
+                        is DriveSyncStatus.Running -> stageText(context, status.stage)
+                        is DriveSyncStatus.Success -> context.getString(R.string.drive_sync_done)
+                        is DriveSyncStatus.Error -> driveFailureMessage(context, status.failure, status.detail)
+                    }
+                    statusText?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (driveStatus is DriveSyncStatus.Error) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                    TextButton(
+                        onClick = onSyncDrive,
+                        enabled = !driveRunning,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (driveRunning) R.string.drive_sync_syncing
+                                else R.string.drive_sync_sync_now,
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        },
+    )
+}
 
 /** Быстрый диалог синхронизации в читалке: переключатель и принудительная отправка. */
 @Composable
