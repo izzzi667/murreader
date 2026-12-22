@@ -2,6 +2,7 @@ package com.reader.app.data
 
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
+import com.reader.app.parser.withNoteDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -81,6 +82,43 @@ class TtsNotesTest {
             TtsNavigator(withNotesChapter, TtsNoteMode.SameVoice),
         )
         assertEquals(listOf("Обычный текст."), segments.map { it.text })
+    }
+
+    @Test
+    fun `note text is inserted immediately after its marker`() {
+        val segments = collect(TtsNavigator(book, TtsNoteMode.SameVoice))
+        assertEquals(
+            listOf("Текст с примечанием", "Текст примечания.", "и продолжением."),
+            segments.map { it.text },
+        )
+        assertEquals(listOf(false, true, false), segments.map { it.isNote })
+    }
+
+    @Test
+    fun `note label at the start of note text is not spoken`() {
+        val withLabel = book.copy(
+            chapters = listOf(
+                book.chapters.single().let { chapter ->
+                    chapter.copy(
+                        noteLinks = listOf(
+                            NoteLink(0, 19, 20, "n1", "[←2] можно перевести как «маги»."),
+                        ),
+                    )
+                },
+            ),
+        )
+        val note = collect(TtsNavigator(withLabel, TtsNoteMode.SameVoice)).single { it.isNote }
+        assertEquals("можно перевести как «маги».", note.text)
+    }
+
+    @Test
+    fun `hidden markers still keep note position for speech`() {
+        val hidden = book.withNoteDisplay(NoteDisplay.Hidden)
+        val segments = collect(TtsNavigator(hidden, TtsNoteMode.SameVoice))
+        assertEquals(
+            listOf("Текст с примечанием", "Текст примечания.", "и продолжением."),
+            segments.map { it.text },
+        )
     }
 
     @Test

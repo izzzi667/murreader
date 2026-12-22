@@ -93,14 +93,41 @@ object BookNotes {
         if (id.isEmpty()) return null
         val element = document.getElementById(id) ?: return null
         // В EPUB примечание часто лежит в общем div вместе с заголовком-номером
-        // («<h2>1</h2><p>Текст</p>»): номер сноски читать не нужно.
+        // («<h2>1</h2><p>Текст</p>») или в <dl> с dt «[←2]»: номер и стрелку
+        // назад показывать и озвучивать не нужно.
         fun cleanText(source: Element): String {
             val copy = source.clone()
-            copy.select("h1, h2, h3, h4, h5, h6").remove()
-            return copy.text().trim()
+            copy.select("h1, h2, h3, h4, h5, h6, dt").remove()
+            copy.select("a.noteref, a[href*='#back'], a[href*='back_note'], sup.noteref")
+                .remove()
+            return cleanNoteLabel(copy.text().replace('\u00A0', ' '))
         }
         var text = cleanText(element)
         if (text.isEmpty()) text = element.parent()?.let { cleanText(it) }.orEmpty()
         return text.ifEmpty { null }
     }
+}
+
+private val NOTE_LABEL_PATTERNS = listOf(
+    Regex("^\\s*\\[\\s*[←↩⬅]?\\s*\\d{1,4}\\s*]\\s*"),
+    Regex("^\\s*[←↩⬅]\\s*\\d{1,4}\\s*[.)]?\\s*"),
+    Regex("^\\s*\\d{1,4}\\s*[.)]\\s+"),
+)
+
+/** Убирает служебную метку сноски в начале текста: «[←2]», «←2», «2.» и т. п. */
+internal fun cleanNoteLabel(raw: String): String {
+    var text = raw.replace('\u00A0', ' ').replace(Regex("\\s+"), " ").trim()
+    var changed = true
+    while (changed && text.isNotEmpty()) {
+        changed = false
+        for (pattern in NOTE_LABEL_PATTERNS) {
+            val match = pattern.find(text)
+            if (match != null && match.range.first == 0 && match.value.isNotEmpty()) {
+                text = text.removeRange(match.range).trim()
+                changed = true
+                break
+            }
+        }
+    }
+    return text
 }

@@ -457,7 +457,8 @@ object EpubParser {
             return false
         }
         val copy = body.clone()
-        copy.select("dl.footnote, dl.footnotes, .footnote, .footnotes").remove()
+        copy.select("dl.footnote, dl.footnotes, .footnote, .footnotes, h1, h2, h3, h4, h5, h6")
+            .remove()
         return copy.text().isBlank() && copy.select("img, image").isEmpty()
     }
 

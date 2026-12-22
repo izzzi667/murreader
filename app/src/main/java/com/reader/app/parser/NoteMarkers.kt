@@ -44,6 +44,9 @@ fun ParsedBook.withNoteDisplay(display: NoteDisplay): ParsedBook {
 
                         NoteDisplay.Hidden -> {
                             paragraphs[link.paragraphIndex] = paragraph.removeRange(start, end)
+                            // Ссылка остаётся пустой в месте маркера: по ней озвучка
+                            // понимает, где вставить текст сноски, хотя маркер скрыт.
+                            links += link.copy(start = start, end = start)
                             shift -= end - start
                         }
 

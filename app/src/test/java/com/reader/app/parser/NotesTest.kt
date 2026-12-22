@@ -175,8 +175,12 @@ class NotesTest {
         assertTrue(chapter.paragraphs[0].contains("примечанием[1] и ещё[2]."))
 
         val hidden = book.withNoteDisplay(NoteDisplay.Hidden)
-        assertEquals("Текст с примечанием и ещё.", hidden.chapters.single().paragraphs[0])
-        assertTrue(hidden.chapters.single().noteLinks.isEmpty())
+        val hiddenChapter = hidden.chapters.single()
+        assertEquals("Текст с примечанием и ещё.", hiddenChapter.paragraphs[0])
+        assertEquals(2, hiddenChapter.noteLinks.size)
+        assertTrue(hiddenChapter.noteLinks.all { it.start == it.end })
+        assertEquals(hiddenChapter.paragraphs[0].indexOf(" и ещё"), hiddenChapter.noteLinks[0].start)
+        assertEquals(hiddenChapter.paragraphs[0].indexOf('.'), hiddenChapter.noteLinks[1].start)
 
         // Верхний индекс текст не меняет: он рисуется стилем.
         assertEquals(book, book.withNoteDisplay(NoteDisplay.Superscript))
@@ -193,6 +197,25 @@ class NotesTest {
             "Пояснение без номера.",
             BookNotes.load(file, BookFormat.HTML, "#n1"),
         )
+        file.delete()
+    }
+
+    @Test
+    fun `примечание в dl не содержит номер и стрелку назад`() {
+        val file = File.createTempFile("notes-dl", ".html")
+        file.writeText(
+            """<html><body>
+            <dl id="n2" class="footnote">
+              <dt>[<a href="ch.xhtml#back_note_2" title="2">←2</a>]</dt>
+              <dd><p>Пояснение из сноски.</p></dd>
+            </dl>
+            </body></html>""",
+        )
+        assertEquals(
+            "Пояснение из сноски.",
+            BookNotes.load(file, BookFormat.HTML, "#n2"),
+        )
+        assertEquals("Текст без номера.", cleanNoteLabel("[←7] Текст без номера."))
         file.delete()
     }
 

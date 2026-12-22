@@ -584,6 +584,26 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
         Text("Красная строка", Modifier.weight(1f))
         Switch(checked = settings.firstLineIndent, onCheckedChange = actions::setFirstLineIndent)
     }
+
+    HorizontalDivider()
+    Text(stringResource(R.string.note_display), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NoteDisplay.entries.forEach { display ->
+            FilterChip(
+                selected = settings.noteDisplay == display,
+                onClick = { actions.setNoteDisplay(display) },
+                label = {
+                    Text(
+                        when (display) {
+                            NoteDisplay.Superscript -> stringResource(R.string.note_display_superscript)
+                            NoteDisplay.Brackets -> stringResource(R.string.note_display_brackets)
+                            NoteDisplay.Hidden -> stringResource(R.string.note_display_hidden)
+                        },
+                    )
+                },
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1175,26 +1195,6 @@ private fun NotesTab(
     actions: SettingsActions,
     onEditColor: (QuoteColor) -> Unit,
 ) {
-    Text(stringResource(R.string.note_display), style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NoteDisplay.entries.forEach { display ->
-            FilterChip(
-                selected = settings.noteDisplay == display,
-                onClick = { actions.setNoteDisplay(display) },
-                label = {
-                    Text(
-                        when (display) {
-                            NoteDisplay.Superscript -> stringResource(R.string.note_display_superscript)
-                            NoteDisplay.Brackets -> stringResource(R.string.note_display_brackets)
-                            NoteDisplay.Hidden -> stringResource(R.string.note_display_hidden)
-                        },
-                    )
-                },
-            )
-        }
-    }
-
-    HorizontalDivider()
     Text(stringResource(R.string.quote_colors), style = MaterialTheme.typography.titleMedium)
     QuoteColor.entries.forEach { color ->
         Row(verticalAlignment = Alignment.CenterVertically) {
