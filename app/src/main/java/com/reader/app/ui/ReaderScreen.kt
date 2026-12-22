@@ -1487,10 +1487,11 @@ private fun ScrolledReader(
     }
     if (showChapters) {
         ChaptersSheet(
-            titles = parsed.chapters.map { it.title },
-            onSelect = { index ->
+            entries = remember(parsed) { parsed.chapterListEntries() },
+            onSelect = { chapterIndex, paragraphIndex ->
                 showChapters = false
-                ranges.getOrNull(index)?.let { range -> scope.launch { listState.scrollToItem(range.first) } }
+                val target = BookPosition(chapterIndex, paragraphIndex).itemIndex(items)
+                scope.launch { listState.scrollToItem(target) }
             },
             onDismiss = { showChapters = false },
         )
@@ -2839,10 +2840,13 @@ private fun PagedReader(
     }
     if (showChapters) {
         ChaptersSheet(
-            titles = parsed.chapters.map { it.title },
-            onSelect = { chapterIndex ->
+            entries = remember(parsed) { parsed.chapterListEntries() },
+            onSelect = { chapterIndex, paragraphIndex ->
                 showChapters = false
-                chapterFirstPage[chapterIndex]?.let { page -> scope.launch { pagerState.scrollToPage(page) } }
+                if (pages.isNotEmpty() && spreads.isNotEmpty()) {
+                    val page = BookPosition(chapterIndex, paragraphIndex).pageIndex(pages, layouts)
+                    scope.launch { pagerState.scrollToPage(spreadOfPage(page)) }
+                }
             },
             onDismiss = { showChapters = false },
         )
@@ -3184,18 +3188,60 @@ private fun PagedPageView(
 
 // ---------- Общие части ----------
 
+private data class ChapterListEntry(
+    val title: String?,
+    val chapterIndex: Int,
+    val paragraphIndex: Int,
+    val depth: Int,
+)
+
+/** Оглавление из EPUB с вложенностью; для книг без TOC — плоский список глав. */
+private fun ParsedBook.chapterListEntries(): List<ChapterListEntry> =
+    if (toc.isNotEmpty()) {
+        toc.map {
+            ChapterListEntry(
+                title = it.title,
+                chapterIndex = it.chapterIndex,
+                paragraphIndex = it.paragraphIndex,
+                depth = it.depth,
+            )
+        }
+    } else {
+        chapters.mapIndexed { index, chapter ->
+            ChapterListEntry(chapter.title, index, 0, 0)
+        }
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChaptersSheet(titles: List<String?>, onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
+private fun ChaptersSheet(
+    entries: List<ChapterListEntry>,
+    onSelect: (Int, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         LazyColumn(Modifier.fillMaxWidth()) {
-            items(titles.size) { index ->
+            items(entries.size) { index ->
+                val entry = entries[index]
+                val depth = entry.depth.coerceIn(0, 6)
                 ListItem(
-                    headlineContent = { Text(titles[index] ?: "Глава ${index + 1}") },
+                    headlineContent = {
+                        Text(
+                            entry.title ?: stringResource(
+                                R.string.chapter_number,
+                                entry.chapterIndex + 1,
+                            ),
+                            style = if (depth == 0) {
+                                MaterialTheme.typography.bodyLarge
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                        )
+                    },
                     modifier = Modifier
-                        .clickable { onSelect(index) }
-                        .padding(horizontal = 4.dp),
+                        .clickable { onSelect(entry.chapterIndex, entry.paragraphIndex) }
+                        .padding(start = (depth * 16 + 4).dp, end = 4.dp),
                 )
                 HorizontalDivider()
             }

@@ -4,6 +4,8 @@ data class ParsedBook(
     val title: String,
     val author: String?,
     val chapters: List<Chapter>,
+    /** Оглавление книги (EPUB NCX/nav) с вложенностью; пусто — строим по главам. */
+    val toc: List<TocEntry> = emptyList(),
 ) {
     data class Chapter(
         val title: String?,
@@ -29,6 +31,17 @@ data class ParsedBook(
         const val CHARS_PER_PAGE = 1800
     }
 }
+
+/**
+ * Пункт оглавления: название, позиция в книге и уровень вложенности
+ * (0 — глава верхнего уровня, 1 — её раздел и т. д.).
+ */
+data class TocEntry(
+    val title: String,
+    val chapterIndex: Int,
+    val paragraphIndex: Int = 0,
+    val depth: Int = 0,
+)
 
 /**
  * Ссылка-примечание в тексте: диапазон символов абзаца [paragraphIndex].

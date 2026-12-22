@@ -31,10 +31,17 @@ internal object HtmlTextExtractor {
         links: MutableList<NoteLink> = mutableListOf(),
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)? = null,
         headings: MutableList<Int>? = null,
+        anchors: MutableMap<String, Int>? = null,
     ): MutableList<String> {
-        walk(element, out, images, resolveImage, links, resolveLink, headings, inheritedHeading = false)
+        walk(
+            element, out, images, resolveImage, links, resolveLink, headings, anchors,
+            inheritedHeading = false,
+        )
         return out
     }
+
+    private fun normalizedText(element: Element): String =
+        element.text().replace('\u00A0', ' ').trim().replace(Regex("\\s+"), " ")
 
     private fun walk(
         element: Element,
@@ -44,18 +51,26 @@ internal object HtmlTextExtractor {
         links: MutableList<NoteLink>,
         resolveLink: ((Element, paragraphIndex: Int, start: Int, end: Int) -> NoteLink?)?,
         headings: MutableList<Int>?,
+        anchors: MutableMap<String, Int>?,
         inheritedHeading: Boolean,
     ) {
         val tag = element.normalName()
+        val elementId = element.id().takeIf { it.isNotEmpty() }
+        if (anchors != null && elementId != null) anchors[elementId] = out.size
         if (tag == "img" || tag == "image") {
             resolveImage?.invoke(element)?.let { images += it.copy(afterParagraph = out.size) }
             return
         }
         if (tag in BLOCK_TAGS) {
-            collectImages(element, out.size, images, resolveImage)
-            val text = element.text().trim().replace(Regex("\\s+"), " ")
+            val paragraphIndex = out.size
+            if (anchors != null) {
+                element.select("[id]").forEach { child ->
+                    child.id().takeIf { it.isNotEmpty() }?.let { anchors[it] = paragraphIndex }
+                }
+            }
+            collectImages(element, paragraphIndex, images, resolveImage)
+            val text = normalizedText(element)
             if (text.isNotEmpty()) {
-                val paragraphIndex = out.size
                 if (inheritedHeading || tag in HEADING_TAGS || isHeadingClass(element)) {
                     headings?.add(paragraphIndex)
                 }
@@ -70,7 +85,7 @@ internal object HtmlTextExtractor {
         }
         if (element.children().isEmpty()) {
             // Листовой элемент без вложенных тегов: забираем его собственный текст.
-            val text = element.text().trim().replace(Regex("\\s+"), " ")
+            val text = normalizedText(element)
             if (text.isNotEmpty()) {
                 if (inheritedHeading || isHeadingClass(element)) headings?.add(out.size)
                 out += text
@@ -79,7 +94,7 @@ internal object HtmlTextExtractor {
         }
         val childHeading = inheritedHeading || isHeadingClass(element)
         element.children().forEach {
-            walk(it, out, images, resolveImage, links, resolveLink, headings, childHeading)
+            walk(it, out, images, resolveImage, links, resolveLink, headings, anchors, childHeading)
         }
     }
 
@@ -88,7 +103,7 @@ internal object HtmlTextExtractor {
         val result = mutableListOf<Triple<Element, Int, Int>>()
         var searchFrom = 0
         block.select("a[href]").forEach { anchor ->
-            val label = anchor.text().trim().replace(Regex("\\s+"), " ")
+            val label = normalizedText(anchor)
             if (label.isEmpty()) return@forEach
             val start = text.indexOf(label, searchFrom)
             if (start >= 0) {

@@ -3,13 +3,14 @@ package com.reader.app.data
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
+import com.reader.app.parser.TocEntry
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-// Версия 6: подзаголовки распознаются в том числе по классам title1..title6/subtitle.
-private const val TEXT_CACHE_VERSION = 7
+// Версия 8: оглавление EPUB с вложенностью и разбиение глав по NCX.
+private const val TEXT_CACHE_VERSION = 8
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
@@ -62,7 +63,15 @@ class BookTextCache(private val dir: File) {
                 val headingParagraphs = List(input.readInt()) { input.readInt() }
                 ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks, headingParagraphs)
             }
-            ParsedBook(title, author, chapters)
+            val toc = List(input.readInt()) {
+                TocEntry(
+                    title = input.readString(),
+                    chapterIndex = input.readInt(),
+                    paragraphIndex = input.readInt(),
+                    depth = input.readInt(),
+                )
+            }
+            ParsedBook(title, author, chapters, toc)
         }.also { file.setLastModified(System.currentTimeMillis()) }
     }.getOrNull()
 
@@ -99,6 +108,13 @@ class BookTextCache(private val dir: File) {
                     }
                     out.writeInt(chapter.headingParagraphs.size)
                     chapter.headingParagraphs.forEach { out.writeInt(it) }
+                }
+                out.writeInt(book.toc.size)
+                book.toc.forEach { entry ->
+                    out.writeString(entry.title)
+                    out.writeInt(entry.chapterIndex)
+                    out.writeInt(entry.paragraphIndex)
+                    out.writeInt(entry.depth)
                 }
             }
             prune(bookId)

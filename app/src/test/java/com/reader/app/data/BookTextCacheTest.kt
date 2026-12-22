@@ -3,6 +3,7 @@ package com.reader.app.data
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
+import com.reader.app.parser.TocEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -28,6 +29,10 @@ class BookTextCacheTest {
                 noteLinks = listOf(NoteLink(0, 1, 2, "n1", "Текст примечания")),
             ),
             ParsedBook.Chapter(title = null, paragraphs = emptyList()),
+        ),
+        toc = listOf(
+            TocEntry("Глава", chapterIndex = 0, paragraphIndex = 0, depth = 0),
+            TocEntry("Часть", chapterIndex = 0, paragraphIndex = 2, depth = 1),
         ),
     )
 
