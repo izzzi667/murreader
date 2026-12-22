@@ -30,6 +30,7 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
 import com.reader.app.data.StartScreen
+import com.reader.app.data.UpdateController
 import com.reader.app.ui.LibraryScreen
 import com.reader.app.ui.LocalCatIcons
 import com.reader.app.ui.OpdsScreen
@@ -37,6 +38,7 @@ import com.reader.app.ui.QuoteCardEditorHost
 import com.reader.app.ui.ReaderScreen
 import com.reader.app.ui.ReaderVolumeKeys
 import com.reader.app.ui.TtsPlayback
+import com.reader.app.ui.UpdateDialogHost
 import com.reader.app.ui.theme.ReaderAppTheme
 import kotlinx.coroutines.flow.first
 
@@ -76,6 +78,11 @@ class MainActivity : ComponentActivity() {
                     AppOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     AppOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
+            }
+
+            // Необязательная фоновая проверка обновлений: не чаще раза в сутки и не блокирует запуск.
+            LaunchedEffect(Unit) {
+                UpdateController.get(applicationContext).checkOnStartupIfDue()
             }
 
             // Что открыть при запуске: библиотеку или последнюю книгу.
@@ -168,6 +175,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             QuoteCardEditorHost()
+                            UpdateDialogHost()
                         }
                     }
                 }

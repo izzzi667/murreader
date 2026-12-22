@@ -292,6 +292,138 @@ code {
   text-align: center;
 }
 
+.eyebrow {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.guide-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.guide-toc a {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.guide-toc a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.guide-section {
+  margin-top: 22px;
+}
+
+.guide-section h2 {
+  margin-top: 0;
+}
+
+.guide-section h3 {
+  margin: 24px 0 6px;
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.install-guide {
+  border-color: var(--accent);
+  box-shadow: 0 16px 40px rgba(109, 76, 65, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  .install-guide {
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  }
+}
+
+.steps {
+  counter-reset: step;
+  list-style: none;
+  padding-left: 0;
+}
+
+.steps li {
+  position: relative;
+  margin: 12px 0;
+  padding-left: 38px;
+}
+
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  position: absolute;
+  top: 1px;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fffdfb;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 26px;
+  text-align: center;
+}
+
+@media (prefers-color-scheme: dark) {
+  .steps li::before {
+    color: #241d1a;
+  }
+}
+
+.callout {
+  margin: 18px 0;
+  padding: 14px 16px;
+  border-left: 4px solid var(--accent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.callout.warn {
+  border-left-color: #b56b3f;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+details {
+  margin: 10px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+details summary::marker {
+  color: var(--accent);
+}
+
+details p {
+  margin-bottom: 0;
+  color: var(--muted);
+}
+
 .privacy-note {
   margin-top: 38px;
 }

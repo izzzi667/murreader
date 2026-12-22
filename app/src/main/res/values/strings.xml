@@ -677,4 +677,35 @@
     <string name="drive_sync_error_server">Ошибка Google Диска: %1$s</string>
     <string name="drive_sync_error_config">Проверьте настройки: %1$s</string>
     <string name="drive_sync_error_auth_failed">Не удалось подключить Google Диск</string>
+
+    <!-- Проверка обновлений -->
+    <string name="updates_title">Обновления</string>
+    <string name="updates_check_startup">Проверять обновления при запуске</string>
+    <string name="updates_check_startup_hint">Раз в сутки приложение спрашивает GitHub о новой версии. APK скачивается только по нажатию кнопки.</string>
+    <string name="updates_check_now">Проверить сейчас</string>
+    <string name="updates_checking">Проверяем обновления…</string>
+    <string name="updates_up_to_date">Установлена последняя версия (%1$s)</string>
+    <string name="updates_available">Доступна версия %1$s</string>
+    <string name="updates_error_network">Не удалось проверить обновления: нет связи с GitHub</string>
+    <string name="updates_error_no_apk">В последнем релизе нет APK-файла</string>
+    <string name="updates_error_bad_response">GitHub вернул неожиданный ответ</string>
+    <string name="updates_error_download">Не удалось скачать обновление</string>
+    <string name="updates_error_digest">Скачанный файл повреждён: контрольная сумма не совпала</string>
+    <string name="updates_error_signature">Подпись обновления не совпадает с установленным приложением. Возможно, установлена отладочная сборка — скачайте APK со страницы релиза.</string>
+    <string name="updates_error_install">Не удалось запустить установку</string>
+    <string name="updates_error_unknown">Не удалось выполнить действие</string>
+    <string name="update_dialog_title">Доступна новая версия %1$s</string>
+    <string name="update_dialog_current">Сейчас установлена версия %1$s</string>
+    <string name="update_dialog_notes_title">Что нового</string>
+    <string name="update_download_install">Скачать и установить</string>
+    <string name="update_later">Позже</string>
+    <string name="update_close">Закрыть</string>
+    <string name="update_cancel">Отмена</string>
+    <string name="update_retry">Повторить</string>
+    <string name="update_install">Установить</string>
+    <string name="update_open_release">Открыть страницу релиза</string>
+    <string name="update_open_settings">Открыть настройки</string>
+    <string name="update_downloading">Скачивание обновления…</string>
+    <string name="update_downloading_progress">Скачивание обновления… %1$d%%</string>
+    <string name="update_permission_needed">Чтобы установить обновление, разрешите установку из этого приложения в настройках Android.</string>
 </resources>

@@ -280,6 +280,9 @@ object SyncKeys {
         "kosync_device_id",
         "sync_tombstones",
         "drive_sync_base_settings",
+        // Служебные ключи проверки обновлений привязаны к устройству.
+        "updates_last_check_at",
+        "updates_skipped_version",
     )
     private const val DRIVE_PREFIX = "drive_sync_"
 

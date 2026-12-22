@@ -105,6 +105,8 @@ data class ReaderSettings(
     val volumeKeysTurnPages: Boolean = true,
     /** Ускоренная синхронизация позиции: чаще отправлять и проверять прогресс во время чтения. */
     val fastSyncEnabled: Boolean = false,
+    /** Проверять обновления на GitHub при запуске (не чаще раза в сутки). */
+    val checkUpdatesOnStartup: Boolean = false,
     /** Вид маркеров примечаний: верхний индекс, [скобки] или скрыть. */
     val noteDisplay: NoteDisplay = NoteDisplay.Superscript,
     /** Пользовательские названия цветов цитат: пусто — название по умолчанию. */
@@ -192,6 +194,7 @@ class SettingsStore(private val context: Context) {
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
             volumeKeysTurnPages = p[KEY_VOLUME_KEYS_TURN_PAGES] ?: true,
             fastSyncEnabled = p[KEY_FAST_SYNC_ENABLED] ?: false,
+            checkUpdatesOnStartup = p[KEY_CHECK_UPDATES_ON_STARTUP] ?: false,
             noteDisplay = p[KEY_NOTE_DISPLAY].toEnum(NoteDisplay.Superscript),
             quoteColorNames = QuoteColor.entries.mapNotNull { color ->
                 p[colorNameKey(color)]?.takeIf { it.isNotBlank() }?.let { color to it }
@@ -354,6 +357,29 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateFastSyncEnabled(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_FAST_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun updateCheckUpdatesOnStartup(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_CHECK_UPDATES_ON_STARTUP] = enabled }
+    }
+
+    /** Время последней проверки обновлений: автопроверка не чаще раза в сутки. */
+    suspend fun lastUpdateCheckAt(): Long =
+        context.readerDataStore.data.first()[KEY_UPDATES_LAST_CHECK] ?: 0L
+
+    suspend fun saveUpdateCheckAt(time: Long) {
+        context.readerDataStore.edit { it[KEY_UPDATES_LAST_CHECK] = time }
+    }
+
+    /** Версия, которую пользователь отложил кнопкой «Позже»: автопроверка её не предлагает. */
+    suspend fun skippedUpdateVersion(): String? =
+        context.readerDataStore.data.first()[KEY_UPDATES_SKIPPED]
+
+    suspend fun saveSkippedUpdateVersion(version: String?) {
+        context.readerDataStore.edit { prefs ->
+            if (version.isNullOrBlank()) prefs.remove(KEY_UPDATES_SKIPPED)
+            else prefs[KEY_UPDATES_SKIPPED] = version
+        }
     }
 
     suspend fun updateTtsEngine(engine: TtsEngine) {
@@ -712,6 +738,9 @@ class SettingsStore(private val context: Context) {
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEY_VOLUME_KEYS_TURN_PAGES = booleanPreferencesKey("volume_keys_turn_pages")
         val KEY_FAST_SYNC_ENABLED = booleanPreferencesKey("fast_sync_enabled")
+        val KEY_CHECK_UPDATES_ON_STARTUP = booleanPreferencesKey("updates_check_on_startup")
+        val KEY_UPDATES_LAST_CHECK = longPreferencesKey("updates_last_check_at")
+        val KEY_UPDATES_SKIPPED = stringPreferencesKey("updates_skipped_version")
         val KEY_NOTE_DISPLAY = stringPreferencesKey("note_display")
         val KEY_TTS_ENGINE = stringPreferencesKey("tts_engine")
         val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")

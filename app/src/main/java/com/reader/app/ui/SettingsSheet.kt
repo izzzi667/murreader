@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reader.app.R
 import com.reader.app.data.AccentColor
 import com.reader.app.data.AppIconTheme
@@ -94,6 +95,8 @@ import com.reader.app.data.parseSpeechDictionaryRows
 import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNoteMode
+import com.reader.app.data.UpdateController
+import com.reader.app.data.UpdateState
 import com.reader.app.ui.theme.swatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -145,6 +148,9 @@ interface SettingsActions {
     }
     fun setFastSyncEnabled(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateFastSyncEnabled(enabled) }
+    }
+    fun setCheckUpdatesOnStartup(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateCheckUpdatesOnStartup(enabled) }
     }
     fun setLibraryOpenAnimation(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateLibraryOpenAnimation(enabled) }
@@ -336,7 +342,7 @@ fun SettingsSheet(
                     }
 
                     else -> SettingsTabScroll(contentModifier) {
-                        AboutTab()
+                        AboutTab(settings, actions)
                     }
                 }
             }
@@ -1300,7 +1306,73 @@ private enum class AboutLicense(
 }
 
 @Composable
-private fun AboutTab() {
+private fun UpdatesSection(settings: ReaderSettings, actions: SettingsActions) {
+    val context = LocalContext.current
+    val controller = remember(context) { UpdateController.get(context.applicationContext) }
+    val state by controller.state.collectAsStateWithLifecycle(initialValue = UpdateState.Idle)
+    val busy = state is UpdateState.Checking || state is UpdateState.Downloading
+    val availableRelease = when (val current = state) {
+        is UpdateState.Available -> current.release
+        is UpdateState.Error -> current.release
+        else -> null
+    }
+    val statusText = when (val current = state) {
+        is UpdateState.Checking -> stringResource(R.string.updates_checking)
+        is UpdateState.UpToDate -> stringResource(R.string.updates_up_to_date, current.currentVersion)
+        is UpdateState.Available -> stringResource(R.string.updates_available, current.release.version)
+        is UpdateState.Downloading -> stringResource(R.string.updates_available, current.release.version)
+        is UpdateState.NeedsPermission -> stringResource(R.string.updates_available, current.release.version)
+        is UpdateState.Error -> if (current.release == null) {
+            stringResource(updateErrorMessage(current.kind))
+        } else {
+            null
+        }
+        UpdateState.Idle -> null
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.updates_title), style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.updates_check_startup), Modifier.weight(1f))
+            Switch(
+                checked = settings.checkUpdatesOnStartup,
+                onCheckedChange = actions::setCheckUpdatesOnStartup,
+            )
+        }
+        Text(
+            stringResource(R.string.updates_check_startup_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(onClick = controller::checkNow, enabled = !busy) {
+                Text(stringResource(R.string.updates_check_now))
+            }
+            if (availableRelease != null) {
+                TextButton(onClick = controller::downloadAndInstall, enabled = !busy) {
+                    Text(stringResource(R.string.update_download_install))
+                }
+            }
+        }
+        statusText?.let { text ->
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state is UpdateState.Error) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutTab(settings: ReaderSettings, actions: SettingsActions) {
     val context = LocalContext.current
     val version = remember(context) {
         runCatching {
@@ -1325,6 +1397,8 @@ private fun AboutTab() {
             style = MaterialTheme.typography.bodyMedium,
         )
 
+        HorizontalDivider()
+        UpdatesSection(settings, actions)
         HorizontalDivider()
         Text(stringResource(R.string.about_licenses), style = MaterialTheme.typography.titleMedium)
         Text(

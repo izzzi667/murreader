@@ -3,11 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MurReader (Мурридер) — уютная читалка книг для Android: EPUB, FB2, TXT, HTML, MOBI/AZW3, заметки, цитаты, закладки, озвучка, перевод и синхронизация прогресса.">
+  <meta name="description" content="MurReader (Мурридер) — бесплатная читалка книг для Android: FB2, EPUB, TXT, HTML, MOBI/AZW3, заметки, цитаты, закладки, озвучка, перевод и синхронизация через Google Диск.">
+  <meta name="application-name" content="MurReader">
   <title>MurReader — читалка книг для Android</title>
   <link rel="icon" href="logo.png" type="image/png">
   <link rel="stylesheet" href="legal.css">
+  <link rel="canonical" href="https://izzzi667.github.io/murreader/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MurReader">
+  <meta property="og:title" content="MurReader — читалка книг для Android">
+  <meta property="og:description" content="MurReader (Мурридер) — бесплатная читалка книг для Android с личной библиотекой, заметками, озвучкой и синхронизацией через Google Диск.">
+  <meta property="og:url" content="https://izzzi667.github.io/murreader/">
   <meta name="google-site-verification" content="ixJZha_ZxJRfB2g4Za4FyQF7w20WhBOuN966d5WN1DA" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "MurReader",
+    "alternateName": "Мурридер",
+    "operatingSystem": "Android 8.0+",
+    "applicationCategory": "BookApplication",
+    "description": "MurReader — бесплатная читалка книг для Android для чтения собственных книг, ведения личной библиотеки, заметок и цитат, озвучки и синхронизации прогресса через Google Диск.",
+    "url": "https://izzzi667.github.io/murreader/",
+    "downloadUrl": "https://github.com/izzzi667/murreader/releases",
+    "license": "https://github.com/izzzi667/murreader/blob/main/LICENSE",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "RUB"
+    }
+  }
+  </script>
 </head>
 <body>
   <div class="page">
@@ -16,11 +42,12 @@
         <img src="logo.png" alt="Логотип MurReader" width="56" height="56">
         <span>
           <span class="brand-name">MurReader</span>
-          <span class="brand-tagline">Мурридер — читалка книг для Android</span>
+          <span class="brand-tagline">MurReader — читалка книг для Android</span>
         </span>
       </a>
       <nav class="nav" aria-label="Навигация">
         <a href="#features">Возможности</a>
+        <a href="guide.html">Инструкции</a>
         <a href="privacy.html">Конфиденциальность</a>
         <a href="terms.html">Условия</a>
       </nav>
@@ -29,11 +56,28 @@
     <main>
       <section class="card hero">
         <h1>MurReader</h1>
-        <p class="lead"><strong>MurReader (Мурридер)</strong> — уютная читалка книг для Android с кошачьим характером. Приложение предназначено для чтения собственных книг, ведения личной библиотеки, заметок и цитат, озвучки и синхронизации прогресса чтения.</p>
-        <p>MurReader собирает ваши книги в одном месте: вы импортируете файлы EPUB, FB2, FB2.ZIP, TXT, HTML или MOBI/AZW3, читаете их в удобном оформлении, сохраняете закладки и цитаты, слушаете озвучку и получаете новые книги из OPDS-каталогов. Всё хранится локально на устройстве; в приложении нет рекламы, аналитики и слежки.</p>
+        <p class="lead"><strong>MurReader</strong> (русское название — <strong>Мурридер</strong>) — бесплатная уютная читалка книг для Android с кошачьим характером. Назначение приложения — чтение собственных книг, ведение личной библиотеки, сохранение заметок и цитат, озвучка книг и синхронизация прогресса чтения между устройствами.</p>
+        <p><strong>Официальное название приложения — MurReader.</strong> MurReader is a free Android e-book reader for personal libraries, notes, quotes, text-to-speech, and optional Google Drive synchronization.</p>
+        <p>MurReader собирает ваши книги в одном месте: вы добавляете файлы FB2, EPUB, TXT, HTML, MOBI или AZW3, читаете их в удобном оформлении, сохраняете закладки и цитаты, слушаете озвучку и получаете новые книги из онлайн-каталогов. Всё хранится локально на устройстве; в приложении нет рекламы, аналитики и слежки. Эта публичная страница доступна всем и не требует входа или регистрации.</p>
         <div class="actions">
-          <a class="button" href="https://github.com/izzzi667/murreader">Исходный код на GitHub</a>
-          <a class="button secondary" href="https://github.com/izzzi667/murreader/releases">Сборки приложения</a>
+          <a class="button" href="guide.html#install">Как установить без Google Play</a>
+          <a class="button secondary" href="https://github.com/izzzi667/murreader/releases">Скачать приложение</a>
+          <a class="button secondary" href="https://github.com/izzzi667/murreader">Код на GitHub</a>
+        </div>
+      </section>
+
+      <section class="card install-guide" id="install">
+        <p class="eyebrow">Установка</p>
+        <h2>Как установить без Google Play</h2>
+        <p>Мурридер пока нет в Google Play, поэтому он устанавливается из файла APK. Это обычный способ для Android — понадобится пара минут.</p>
+        <ol class="steps">
+          <li>Скачайте файл <strong>MurReader-v...apk</strong> на <a href="https://github.com/izzzi667/murreader/releases">странице сборок</a>.</li>
+          <li>Откройте скачанный файл и разрешите установку из этого источника, если Android спросит.</li>
+          <li>Если появится предупреждение Play Защиты, нажмите «Всё равно установить».</li>
+        </ol>
+        <div class="actions">
+          <a class="button" href="guide.html#install">Подробная инструкция</a>
+          <a class="button secondary" href="https://github.com/izzzi667/murreader/releases">Скачать APK</a>
         </div>
       </section>
 
@@ -42,27 +86,27 @@
         <div class="feature-grid">
           <article class="feature">
             <h3>Форматы книг</h3>
-            <p>EPUB, FB2, FB2.ZIP, TXT (UTF-8, UTF-16, windows-1251), HTML и MOBI/AZW3 (без сжатия и PalmDOC).</p>
+            <p>FB2, EPUB, TXT, HTML, MOBI и AZW3 — самые популярные форматы книг.</p>
           </article>
           <article class="feature">
             <h3>Читалка</h3>
-            <p>Прокрутка и постраничный режим, темы и шрифты, фоны и текстуры, полноэкранный режим, две колонки на планшете, поиск по книге и сноски.</p>
+            <p>Прокрутка и страницы, темы и шрифты, фоны и текстуры, полноэкранный режим, две колонки на планшете, поиск по книге и сноски.</p>
           </article>
           <article class="feature">
             <h3>Библиотека</h3>
-            <p>Список, сетка обложек и книжная полка, разделы «Читаю», «Прочитано», «Не читал», «Понравилась», поиск и сортировка, раздел «Авторы».</p>
+            <p>Список, обложки и книжная полка, подборки «Читаю», «Прочитано», «Не читал», «Понравилась», поиск, сортировка и раздел «Авторы».</p>
           </article>
           <article class="feature">
             <h3>Заметки и цитаты</h3>
-            <p>Закладки, цитаты с цветными метками и комментариями, фотоцитаты с собственными фонами, поиск, экспорт в TXT и CSV.</p>
+            <p>Закладки, цитаты с цветными метками и комментариями, фотоцитаты с собственными фонами, поиск и экспорт в TXT и CSV.</p>
           </article>
           <article class="feature">
             <h3>Озвучка</h3>
-            <p>Системный Android TTS или сервер Silero API, фоновое воспроизведение, регулировка скорости и тона, таймер сна и словарь произношений.</p>
+            <p>Чтение книг вслух голосом Android или своим сервером Silero, фоновое воспроизведение, скорость и тон голоса, таймер сна и словарь произношений.</p>
           </article>
           <article class="feature">
-            <h3>Источники и сервисы</h3>
-            <p>Импорт файлов через системный выбор, OPDS-каталоги с поиском и скачиванием, KOSync для прогресса, перевод выделенного текста через Google Translate, DeepL, Yandex Translate и LibreTranslate.</p>
+            <h3>Книги и перевод</h3>
+            <p>Добавление своих файлов, онлайн-каталоги с поиском и скачиванием, перевод выделенного текста, синхронизация прогресса и резервная копия.</p>
           </article>
         </div>
       </section>
@@ -85,14 +129,17 @@
         </div>
       </section>
 
-      <section class="card privacy-note">
-        <h2>Приватность</h2>
-        <p>MurReader не имеет собственных серверов, не собирает персональные данные и не использует рекламу, аналитику или трекеры. Книги, заметки, настройки и прогресс хранятся только на вашем устройстве. Подробнее — в <a href="privacy.html">Политике конфиденциальности</a> и <a href="terms.html">Условиях использования</a>.</p>
+      <section class="card privacy-note" id="google-drive">
+        <h2>Google Диск и приватность</h2>
+        <p>MurReader не имеет собственных серверов, не собирает персональные данные и не использует рекламу, аналитику или трекеры. Книги, заметки, настройки и прогресс хранятся только на вашем устройстве.</p>
+        <p>Если вы сами включите синхронизацию, MurReader использует Google Drive API только для доступа к собственной скрытой папке приложения (<code>drive.appdata</code>) и синхронизирует выбранные вами данные: библиотеку, настройки, прогресс и заметки. Приложение не получает доступ к другим файлам на Google Диске, почте, контактам или фотографиям и не передаёт данные Google третьим лицам.</p>
+        <p><strong>MurReader не использует Google APIs для создания AI-контента, включая AI-generated Non-Consensual Intimate Imagery (AI NCII).</strong> Приложение является читалкой книг, а не генеративным ИИ-сервисом.</p>
+        <p>Подробнее — в <a href="privacy.html">Политике конфиденциальности</a> и <a href="terms.html">Условиях использования</a>.</p>
       </section>
     </main>
 
     <footer class="site-footer">
-      <p>MurReader (Мурридер) · <a href="privacy.html">Политика конфиденциальности</a> · <a href="terms.html">Условия использования</a> · <a href="https://github.com/izzzi667/murreader">GitHub</a></p>
+      <p>MurReader — читалка книг для Android · <a href="guide.html">Инструкции</a> · <a href="privacy.html">Политика конфиденциальности</a> · <a href="terms.html">Условия использования</a> · <a href="https://github.com/izzzi667/murreader">GitHub</a></p>
       <p>Исходный код распространяется по лицензии MIT.</p>
     </footer>
   </div>

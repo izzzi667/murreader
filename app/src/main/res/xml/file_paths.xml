@@ -3,4 +3,5 @@
     <files-path name="books" path="books/" />
     <files-path name="quote_cards" path="quote_cards/" />
     <cache-path name="progress_share" path="progress_share/" />
+    <cache-path name="updates" path="updates/" />
 </paths>
