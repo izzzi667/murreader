@@ -114,16 +114,7 @@ class ReadingStatsRepository private constructor(
 
     init {
         scope.launch {
-            mutex.withLock {
-                if (!loaded) {
-                    // Загрузка под тем же Mutex: ни одно событие не потеряется до восстановления истории.
-                    val loadedData = store.load()
-                    val prepared = unlockDueLocked(loadedData)
-                    loaded = true
-                    _data.value = prepared
-                    if (prepared != loadedData) store.save(prepared)
-                }
-            }
+            mutex.withLock { ensureLoadedLocked() }
         }
         scope.launch {
             while (isActive) {
@@ -269,8 +260,26 @@ class ReadingStatsRepository private constructor(
 
     /** Снимок истории (с дозаписью накопленных секунд): для резервной копии. */
     suspend fun snapshot(): ProgressData = mutex.withLock {
+        ensureLoadedLocked()
         flushTimeLocked()
         _data.value
+    }
+
+    /**
+     * Сливает статистику с других устройств и возвращает актуальный снимок.
+     * Накопленные секунды сначала дозаписываются, а достижения, ставшие возможными
+     * по общим данным, открываются тем же правилом, что и при обычной записи.
+     */
+    suspend fun mergeData(remotes: List<ProgressData>): ProgressData = mutex.withLock {
+        ensureLoadedLocked()
+        flushTimeLocked()
+        val merged = SyncMerge.mergeProgressData(_data.value, remotes)
+        val prepared = unlockDueLocked(merged)
+        if (prepared != _data.value) {
+            _data.value = prepared
+            store.save(prepared)
+        }
+        prepared
     }
 
     /** Заменяет историю данными из резервной копии. */
@@ -293,7 +302,8 @@ class ReadingStatsRepository private constructor(
                 pendingListenMs = 0
                 pendingAppMs = 0
                 lastTickMono = monoClock()
-                val fresh = ProgressData()
+                // Время сброса не даёт другому устройству вернуть старую статистику при синхронизации.
+                val fresh = ProgressData(resetAt = clock())
                 loaded = true
                 _data.value = fresh
                 store.save(fresh)
@@ -303,6 +313,17 @@ class ReadingStatsRepository private constructor(
     }
 
     // ---------- Внутреннее ----------
+
+    /** Загружает историю с диска один раз; вызывается под Mutex. */
+    private suspend fun ensureLoadedLocked() {
+        if (loaded) return
+        // Загрузка под тем же Mutex: ни одно событие не потеряется до восстановления истории.
+        val loadedData = store.load()
+        val prepared = unlockDueLocked(loadedData)
+        loaded = true
+        _data.value = prepared
+        if (prepared != loadedData) store.save(prepared)
+    }
 
     private fun todayDate(): java.time.LocalDate =
         Instant.ofEpochMilli(clock()).atZone(ZoneId.systemDefault()).toLocalDate()

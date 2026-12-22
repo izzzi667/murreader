@@ -213,6 +213,15 @@ fun kosyncProgressUpdatedAtMs(remote: KosyncProgress): Long? {
     return remote.timestampMs ?: remote.timestamp?.times(1000L)
 }
 
+/** Ключ свежести записи прогресса: время изменения, затем процент (сравнимы как пара). */
+data class KosyncFreshness(val timeMs: Long, val percent: Float) : Comparable<KosyncFreshness> {
+    override fun compareTo(other: KosyncFreshness): Int =
+        compareValuesBy(this, other, { it.timeMs }, { it.percent })
+}
+
+fun KosyncProgress.freshness(): KosyncFreshness =
+    KosyncFreshness(timeMs = kosyncProgressUpdatedAtMs(this) ?: 0L, percent = percentage)
+
 /**
  * Правило «чужая позиция новее» для ускоренной синхронизации: у KOSync время
  * сервера округлено до секунды, поэтому в пределах одной секунды сравниваем

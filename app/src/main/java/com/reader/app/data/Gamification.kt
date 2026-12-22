@@ -51,6 +51,11 @@ data class ProgressData(
     /** id достижения → время открытия (epoch millis). */
     val unlocked: Map<String, Long> = emptyMap(),
     val counters: ProgressCounters = ProgressCounters(),
+    /**
+     * Когда статистику последний раз сбросили. При синхронизации данные снапшотов
+     * с более старым сбросом отбрасываются, чтобы сброс не отменялся чужой копией.
+     */
+    val resetAt: Long = 0L,
 )
 
 /** Разовые события-знакомства с функциями приложения. */

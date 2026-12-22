@@ -84,7 +84,9 @@ class QuoteCardsStore(context: Context) {
         prefs[cardsKey()].decodeCards().sortedByDescending { it.createdAt }
     }
 
-    fun imageFile(card: QuoteCard): File = File(cardsDir, card.imageFileName)
+    // id карточки приходит и из синхронизации: имя файла не должно выходить из каталога.
+    fun imageFile(card: QuoteCard): File =
+        File(cardsDir, safeSyncFileName(card.imageFileName, "card_${card.id.hashCode()}.png"))
 
     /** Файл пользовательского фона по id вида `user:<имя файла>`. */
     fun backgroundFile(backgroundId: String): File? {
@@ -121,7 +123,7 @@ class QuoteCardsStore(context: Context) {
             val dir = cardsDir
             dir.mkdirs()
             val target = imageFile(stored)
-            val tmp = File(dir, "${stored.id}.tmp")
+            val tmp = File(dir, "${target.name}.tmp")
             tmp.writeBytes(png)
             if (!tmp.renameTo(target)) {
                 target.delete()
@@ -148,7 +150,7 @@ class QuoteCardsStore(context: Context) {
             val dir = cardsDir
             dir.mkdirs()
             val target = imageFile(card)
-            val tmp = File(dir, "${card.id}.png.tmp")
+            val tmp = File(dir, "${target.name}.tmp")
             tmp.writeBytes(png)
             if (!tmp.renameTo(target)) {
                 target.delete()
@@ -161,7 +163,9 @@ class QuoteCardsStore(context: Context) {
     }
 
     suspend fun deleteCardImage(cardId: String) {
-        withContext(Dispatchers.IO) { File(cardsDir, "$cardId.png").delete() }
+        withContext(Dispatchers.IO) {
+            File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png")).delete()
+        }
     }
 
     /** Полностью заменяет список метаданных фотоцитат после слияния. */
@@ -210,7 +214,7 @@ class QuoteCardsStore(context: Context) {
             }
         }
         withContext(Dispatchers.IO) {
-            File(cardsDir, "$cardId.png").delete()
+            File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png")).delete()
             removedBackground?.let { backgroundFile(it)?.delete() }
         }
         tombstones.add(SyncTombstoneType.QUOTE_CARD, cardId)

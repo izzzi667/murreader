@@ -170,6 +170,16 @@ class KosyncTest {
     }
 
     @Test
+    fun `newest progress variant is chosen by time then percent`() {
+        val old = KosyncProgress(document = "ko", percentage = 0.9f, timestamp = 1000)
+        val fresh = KosyncProgress(document = "grimmory", percentage = 0.2f, timestamp = 2000)
+        assertEquals(fresh, listOf(old, fresh).maxByOrNull { it.freshness() })
+        // Время одинаковое (сервер отдаёт секунды): решает процент.
+        val sameTimeMore = fresh.copy(percentage = 0.5f)
+        assertEquals(sameTimeMore, listOf(fresh, sameTimeMore).maxByOrNull { it.freshness() })
+    }
+
+    @Test
     fun `progress string carries optional client timestamp and stays backward compatible`() {
         val position = BookPosition(2, 7, 15)
         assertEquals("mr1:2:7:15", KosyncDocument.encodeProgress(position))

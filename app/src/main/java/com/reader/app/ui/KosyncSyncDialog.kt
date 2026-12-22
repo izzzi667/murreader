@@ -28,7 +28,8 @@ fun hasVisibleSyncServices(kosync: KosyncSettings, drive: DriveSyncSettings): Bo
 
 private fun driveSyncVisible(drive: DriveSyncSettings): Boolean =
     drive.enabled && drive.connected &&
-        (drive.syncLibrary || drive.syncSettings || drive.syncProgress || drive.syncNotes)
+        (drive.syncLibrary || drive.syncSettings || drive.syncProgress ||
+            drive.syncStats || drive.syncNotes)
 
 /**
  * Общий диалог синхронизации (читалка и библиотека): показывает только

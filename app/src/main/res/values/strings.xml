@@ -476,8 +476,8 @@
     <string name="progress_title">Прогресс</string>
     <string name="progress_block_title">Мой прогресс</string>
     <string name="progress_show_block">Показывать пункт «Прогресс» в меню</string>
-    <string name="progress_show_block_hint">Отдельный раздел с серией, картой дней, целью и всеми достижениями. Всё хранится только на этом устройстве и никуда не отправляется.</string>
-    <string name="progress_local_only">Сбор идёт локально с первого запуска и остаётся на телефоне.</string>
+    <string name="progress_show_block_hint">Отдельный раздел с серией, картой дней, целью и всеми достижениями. Хранится на устройстве; при включённой синхронизации с Google Диском статистика и достижения переносятся между устройствами.</string>
+    <string name="progress_local_only">Сбор идёт локально с первого запуска; при включённой синхронизации данные переносятся между устройствами через Google Диск.</string>
     <string name="progress_goal_title">Цель на день</string>
     <string name="progress_goal_off">Без цели</string>
     <string name="progress_goal_minutes">%1$d мин</string>
@@ -642,6 +642,8 @@
     <string name="drive_sync_credentials_hint">DeepL, Yandex, Silero, KOSync, OPDS. Требуется пароль шифрования.</string>
     <string name="drive_sync_progress">Прогресс чтения</string>
     <string name="drive_sync_progress_hint">Быстро синхронизируется в фоне, как KOSync; открытый JSON-формат пригоден и для десктопа.</string>
+    <string name="drive_sync_stats">Статистика и достижения</string>
+    <string name="drive_sync_stats_hint">Дни чтения, серии, минуты, счётчики и открытые достижения. Данные устройств объединяются, а не перезаписываются.</string>
     <string name="drive_sync_notes">Закладки, цитаты и фотоцитаты</string>
     <string name="drive_sync_notes_hint">Заметки, PNG фотоцитат и пользовательские фоны.</string>
     <string name="drive_sync_interval">Периодичность синхронизации</string>
@@ -665,6 +667,7 @@
     <string name="drive_sync_stage_library">Синхронизация библиотеки…</string>
     <string name="drive_sync_stage_settings">Синхронизация настроек…</string>
     <string name="drive_sync_stage_progress">Синхронизация прогресса…</string>
+    <string name="drive_sync_stage_stats">Синхронизация статистики и достижений…</string>
     <string name="drive_sync_stage_notes">Синхронизация заметок…</string>
     <string name="drive_sync_done">Синхронизация завершена</string>
     <string name="drive_sync_last_at">Последняя синхронизация: %1$s</string>

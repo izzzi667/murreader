@@ -37,17 +37,20 @@ class LibraryRepository(private val context: Context) {
         data class Failed(val error: Throwable) : ImportBookResult
     }
 
-    fun booksFile(book: Book): File = File(booksDir, book.fileName)
+    // Имена файлов приходят в том числе из синхронизации, поэтому всегда
+    // сводятся к простому имени внутри каталога (без `../` и разделителей).
+    fun booksFile(book: Book): File =
+        File(booksDir, safeSyncFileName(book.fileName, "book_${book.id.hashCode()}.bin"))
 
     /** Файл обложки, если она уже извлечена. */
     fun coverFile(book: Book): File? =
-        book.coverFileName?.let { File(coversDir, it) }?.takeIf { it.exists() }
+        book.coverFileName?.let(::coverFileByName)?.takeIf { it.exists() }
 
     /** Сохраняет обложку и записывает её имя в индекс библиотеки. */
     suspend fun saveCover(book: Book, bytes: ByteArray): Book = withContext(Dispatchers.IO) {
         mutex.withLock {
             val name = "${book.id}.img"
-            File(coversDir, name).writeBytes(bytes)
+            coverFileByName(name).writeBytes(bytes)
             val updated = book.copy(coverFileName = name, updatedAt = System.currentTimeMillis())
             writeIndex(readIndex().map { if (it.id == book.id) updated else it })
             updated
@@ -246,8 +249,8 @@ class LibraryRepository(private val context: Context) {
     /** Записывает файл обложки при получении с другого устройства. */
     suspend fun writeCoverFile(name: String, bytes: ByteArray): File = withContext(Dispatchers.IO) {
         coversDir.mkdirs()
-        val target = File(coversDir, name)
-        val tmp = File(coversDir, "$name.tmp")
+        val target = coverFileByName(name)
+        val tmp = File(coversDir, "${target.name}.tmp")
         tmp.writeBytes(bytes)
         if (!tmp.renameTo(target)) {
             target.delete()
@@ -260,7 +263,8 @@ class LibraryRepository(private val context: Context) {
     }
 
     /** Файл обложки по имени в files/covers (может ещё не существовать). */
-    fun coverFileByName(name: String): File = File(coversDir, name)
+    fun coverFileByName(name: String): File =
+        File(coversDir, safeSyncFileName(name, "cover.img"))
 
     /** Записывает файл книги при получении с другого устройства, не меняя индекс. */
     suspend fun writeBookFile(book: Book, source: File) = withContext(Dispatchers.IO) {

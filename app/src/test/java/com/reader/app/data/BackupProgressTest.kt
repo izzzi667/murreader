@@ -33,6 +33,7 @@ class BackupProgressTest {
                 authors = setOf("пушкин"),
                 formats = setOf("EPUB", "FB2"),
             ),
+            resetAt = 1700000001500L,
         )
         val backup = ReaderBackup(
             createdAt = 1700000002000L,

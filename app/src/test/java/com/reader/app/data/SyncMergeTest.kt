@@ -180,6 +180,105 @@ class SyncMergeTest {
     }
 
     @Test
+    fun progressDataMergeTakesMaximumsAndEarliestUnlocks() {
+        val local = ProgressData(
+            days = mapOf(
+                "2026-12-21" to DayStats(
+                    readSeconds = 120,
+                    listenSeconds = 0,
+                    appSeconds = 300,
+                    books = setOf("b1"),
+                    night = true,
+                ),
+            ),
+            unlocked = mapOf("streak_3" to 200L),
+            counters = ProgressCounters(features = setOf("bookmark"), finishedBooks = setOf("b1")),
+        )
+        val remote = ProgressData(
+            days = mapOf(
+                "2026-12-21" to DayStats(
+                    readSeconds = 60,
+                    listenSeconds = 90,
+                    appSeconds = 100,
+                    books = setOf("b2"),
+                    morning = true,
+                ),
+                "2026-12-22" to DayStats(readSeconds = 30),
+            ),
+            unlocked = mapOf("streak_3" to 100L, "read_1h" to 50L),
+            counters = ProgressCounters(
+                features = setOf("quote"),
+                finishedBooks = setOf("b2"),
+                authors = setOf("пушкин"),
+            ),
+        )
+        val merged = SyncMerge.mergeProgressData(local, listOf(remote))
+        val day = merged.days.getValue("2026-12-21")
+        assertEquals(120L, day.readSeconds)
+        assertEquals(90L, day.listenSeconds)
+        assertEquals(300L, day.appSeconds)
+        assertEquals(setOf("b1", "b2"), day.books)
+        assertTrue(day.night)
+        assertTrue(day.morning)
+        assertEquals(30L, merged.days.getValue("2026-12-22").readSeconds)
+        assertEquals(100L, merged.unlocked.getValue("streak_3"))
+        assertEquals(50L, merged.unlocked.getValue("read_1h"))
+        assertEquals(setOf("bookmark", "quote"), merged.counters.features)
+        assertEquals(setOf("b1", "b2"), merged.counters.finishedBooks)
+        assertEquals(setOf("пушкин"), merged.counters.authors)
+    }
+
+    @Test
+    fun progressDataMergeIsIdempotent() {
+        val a = ProgressData(
+            days = mapOf("2026-12-21" to DayStats(readSeconds = 10, books = setOf("b1"))),
+            unlocked = mapOf("x" to 5L),
+        )
+        val b = ProgressData(
+            days = mapOf("2026-12-21" to DayStats(readSeconds = 20, books = setOf("b2"))),
+            unlocked = mapOf("x" to 3L),
+        )
+        val once = SyncMerge.mergeProgressData(a, listOf(b))
+        val twice = SyncMerge.mergeProgressData(once, listOf(b, a))
+        assertEquals(once, twice)
+    }
+
+    @Test
+    fun progressDataMergeDropsDataOlderThanLastReset() {
+        val old = ProgressData(
+            days = mapOf("2026-12-20" to DayStats(readSeconds = 500)),
+            unlocked = mapOf("streak_3" to 10L),
+        )
+        val reset = ProgressData(resetAt = 1000L)
+        val afterReset = ProgressData(
+            resetAt = 1000L,
+            days = mapOf("2026-12-21" to DayStats(readSeconds = 40)),
+            unlocked = mapOf("read_1h" to 1100L),
+        )
+        val merged = SyncMerge.mergeProgressData(old, listOf(reset, afterReset))
+        assertEquals(1000L, merged.resetAt)
+        assertEquals(setOf("2026-12-21"), merged.days.keys)
+        assertEquals(setOf("read_1h"), merged.unlocked.keys)
+        // Сброс не отменяется старой копией даже при повторном слиянии.
+        assertEquals(merged, SyncMerge.mergeProgressData(merged, listOf(old)))
+    }
+
+    @Test
+    fun syncFileNamesCannotEscapeTheirDirectory() {
+        assertEquals("book.epub", safeSyncFileName("book.epub", "fallback"))
+        assertEquals("fallback", safeSyncFileName("../../secret", "fallback"))
+        assertEquals("fallback", safeSyncFileName("..\\secret", "fallback"))
+        assertEquals("fallback", safeSyncFileName("..", "fallback"))
+        assertEquals("fallback", safeSyncFileName("", "fallback"))
+        assertEquals("fallback", safeSyncFileName(null, "fallback"))
+        assertTrue(isSafeSyncId("123e4567-e89b-12d3-a456-426614174000"))
+        assertTrue(!isSafeSyncId("../x"))
+        assertTrue(!isSafeSyncId("a/b"))
+        assertTrue(!isSafeSyncId(".."))
+        assertTrue(!isSafeSyncId(""))
+    }
+
+    @Test
     fun tombstonesMergeKeepsLatestDeletion() {
         val merged = SyncMerge.mergeTombstones(
             listOf(SyncTombstone(SyncTombstoneType.BOOK, "b1", 100)),

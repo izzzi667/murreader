@@ -46,6 +46,7 @@ class ProgressStoreTest {
             authors = setOf("пушкин"),
             formats = setOf("EPUB"),
         ),
+        resetAt = 42L,
     )
 
     @Test

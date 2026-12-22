@@ -145,10 +145,18 @@ class DriveSyncSettingsViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    fun syncNow() {
+    /** Сохраняет видимые переключатели и сразу запускает синхронизацию с ними. */
+    fun saveAndSync(settings: DriveSyncSettings, password: String) {
         viewModelScope.launch {
             _notice.value = null
-            repository.syncNow()
+            runCatching { repository.saveSettings(settings, password.ifEmpty { null }) }
+                .onSuccess {
+                    _savedTick.value += 1
+                    repository.syncNow()
+                }
+                .onFailure { error ->
+                    _notice.value = DriveNotice(saveErrorText(app, error), isError = true)
+                }
         }
     }
 
@@ -179,6 +187,7 @@ internal fun stageText(context: Context, stage: DriveSyncStage): String = when (
     DriveSyncStage.Library -> context.getString(R.string.drive_sync_stage_library)
     DriveSyncStage.Settings -> context.getString(R.string.drive_sync_stage_settings)
     DriveSyncStage.Progress -> context.getString(R.string.drive_sync_stage_progress)
+    DriveSyncStage.Stats -> context.getString(R.string.drive_sync_stage_stats)
     DriveSyncStage.Notes -> context.getString(R.string.drive_sync_stage_notes)
 }
 
@@ -208,6 +217,7 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
     var syncSettings by remember(settings.syncSettings) { mutableStateOf(settings.syncSettings) }
     var syncCredentials by remember(settings.syncCredentials) { mutableStateOf(settings.syncCredentials) }
     var syncProgress by remember(settings.syncProgress) { mutableStateOf(settings.syncProgress) }
+    var syncStats by remember(settings.syncStats) { mutableStateOf(settings.syncStats) }
     var syncNotes by remember(settings.syncNotes) { mutableStateOf(settings.syncNotes) }
     var syncInterval by remember(settings.syncIntervalMinutes) {
         mutableStateOf(settings.syncIntervalMinutes)
@@ -229,6 +239,7 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
         syncSettings = syncSettings,
         syncCredentials = syncCredentials && syncSettings,
         syncProgress = syncProgress,
+        syncStats = syncStats,
         syncNotes = syncNotes,
         syncIntervalMinutes = syncInterval,
         wifiOnly = wifiOnly,
@@ -313,6 +324,13 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
             checked = syncProgress,
             enabled = enabled,
             onCheckedChange = { syncProgress = it },
+        )
+        DriveSwitchRow(
+            title = stringResource(R.string.drive_sync_stats),
+            hint = stringResource(R.string.drive_sync_stats_hint),
+            checked = syncStats,
+            enabled = enabled,
+            onCheckedChange = { syncStats = it },
         )
         DriveSwitchRow(
             title = stringResource(R.string.drive_sync_notes),
@@ -411,7 +429,7 @@ fun DriveSyncSettingsTab(viewModel: DriveSyncSettingsViewModel = viewModel()) {
 
         val running = status is DriveSyncStatus.Running
         Button(
-            onClick = { viewModel.syncNow() },
+            onClick = { viewModel.saveAndSync(draft(), password) },
             enabled = settings.connected && enabled && !running,
             modifier = Modifier.fillMaxWidth(),
         ) {

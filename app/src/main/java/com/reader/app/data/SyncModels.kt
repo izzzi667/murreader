@@ -43,6 +43,12 @@ data class ProgressSnapshot(
     val records: List<SyncProgressRecord> = emptyList(),
 )
 
+/** Статистика активности и достижения: слияние описано в [SyncMerge.mergeProgressData]. */
+@Serializable
+data class StatsSnapshot(
+    val progress: ProgressData = ProgressData(),
+)
+
 @Serializable
 data class LibrarySnapshot(
     val books: List<Book> = emptyList(),
@@ -255,7 +261,76 @@ object SyncMerge {
             (targetBookId.isNotEmpty() && record.bookId == targetBookId) ||
                 (targetDocuments.isNotEmpty() && record.documents.any { it in targetDocuments })
         }.maxByOrNull { it.updatedAt }
+
+    /**
+     * Слияние статистики активности и достижений.
+     *
+     * Снапшоты хранят накопленные значения каждого устройства, поэтому секунды
+     * не складываются (одно и то же чтение удвоилось бы при повторном слиянии):
+     * по каждому дню берётся максимум, наборы книг объединяются, флаги ночи/утра
+     * складываются по «или». Открытые достижения объединяются с самым ранним
+     * временем открытия, счётчики — объединением множеств.
+     *
+     * Сброс статистики передаётся через [ProgressData.resetAt]: источники,
+     * записанные до последнего сброса, при слиянии отбрасываются целиком.
+     */
+    fun mergeProgressData(local: ProgressData, remotes: List<ProgressData>): ProgressData {
+        val all = listOf(local) + remotes
+        val resetAt = all.maxOf { it.resetAt }
+        val fresh = all.filter { it.resetAt >= resetAt }
+        val days = mutableMapOf<String, DayStats>()
+        fresh.forEach { data ->
+            data.days.forEach { (date, day) ->
+                days[date] = days[date]?.let { mergeDay(it, day) } ?: day
+            }
+        }
+        val unlocked = mutableMapOf<String, Long>()
+        fresh.forEach { data ->
+            data.unlocked.forEach { (id, at) ->
+                unlocked[id] = minOf(unlocked[id] ?: at, at)
+            }
+        }
+        val counters = ProgressCounters(
+            features = fresh.flatMap { it.counters.features }.toSet(),
+            finishedBooks = fresh.flatMap { it.counters.finishedBooks }.toSet(),
+            readBooks = fresh.flatMap { it.counters.readBooks }.toSet(),
+            authors = fresh.flatMap { it.counters.authors }.toSet(),
+            formats = fresh.flatMap { it.counters.formats }.toSet(),
+        )
+        return ProgressData(
+            version = fresh.maxOf { it.version },
+            days = days,
+            unlocked = unlocked,
+            counters = counters,
+            resetAt = resetAt,
+        )
+    }
+
+    private fun mergeDay(a: DayStats, b: DayStats): DayStats = DayStats(
+        readSeconds = maxOf(a.readSeconds, b.readSeconds),
+        listenSeconds = maxOf(a.listenSeconds, b.listenSeconds),
+        appSeconds = maxOf(a.appSeconds, b.appSeconds),
+        books = a.books + b.books,
+        night = a.night || b.night,
+        morning = a.morning || b.morning,
+    )
 }
+
+/**
+ * Имя файла из синхронизированных данных: только простой компонент пути.
+ * Всё, что может выйти из каталога (разделители, `..`, NUL), заменяется запасным именем.
+ */
+fun safeSyncFileName(name: String?, fallback: String): String {
+    val trimmed = name?.trim().orEmpty()
+    val invalid = trimmed.isEmpty() || trimmed == "." || trimmed == ".." ||
+        trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\u0000')
+    return if (invalid) fallback else trimmed
+}
+
+/** Идентификатор из снапшота безопасно использовать как часть имени файла и ключа. */
+fun isSafeSyncId(id: String): Boolean =
+    id.isNotBlank() && id != "." && id != ".." &&
+        !id.contains('/') && !id.contains('\\') && !id.contains('\u0000')
 
 /** Ключи DataStore, которые относятся к настройкам (а не к прогрессу/заметкам/служебным данным). */
 object SyncKeys {

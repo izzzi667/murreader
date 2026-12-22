@@ -24,6 +24,8 @@ data class DriveSyncSettings(
     /** Синхронизировать вместе с настройками ключи API и пароли сервисов. */
     val syncCredentials: Boolean = false,
     val syncProgress: Boolean = true,
+    /** Статистика активности, серии, счётчики и достижения. */
+    val syncStats: Boolean = true,
     /** Закладки, цитаты и фотоцитаты. */
     val syncNotes: Boolean = true,
     /** Google-аккаунт подключён и доступ к Диску выдан. */

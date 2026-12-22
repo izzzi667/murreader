@@ -231,13 +231,32 @@ class ReaderViewModel(
                 return@launch
             }
 
+            // Оба запроса идут параллельно, поэтому дедлайн общий: отдельный таймаут
+            // на каждый растягивал бы открытие книги с сетью до 6 секунд.
+            val pullDeadline = System.nanoTime() + KOSYNC_PULL_TIMEOUT_MS * 1_000_000L
+            fun pullTimeLeftMs(): Long =
+                ((pullDeadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
             val kosyncRemote = remoteJob?.let { job ->
-                val result = withTimeoutOrNull(KOSYNC_PULL_TIMEOUT_MS) { job.await() }
+                val left = pullTimeLeftMs()
+                val result = if (left > 0L) {
+                    withTimeoutOrNull(left) { job.await() }
+                } else if (job.isCompleted) {
+                    job.await()
+                } else {
+                    null
+                }
                 if (result == null) job.cancel()
                 result
             }
             val driveRemote = driveJob?.let { job ->
-                val result = withTimeoutOrNull(KOSYNC_PULL_TIMEOUT_MS) { job.await() }
+                val left = pullTimeLeftMs()
+                val result = if (left > 0L) {
+                    withTimeoutOrNull(left) { job.await() }
+                } else if (job.isCompleted) {
+                    job.await()
+                } else {
+                    null
+                }
                 if (result == null) job.cancel()
                 result
             }

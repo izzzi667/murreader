@@ -27,7 +27,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
 /** Этап полной синхронизации: показывается в настройках. */
-enum class DriveSyncStage { Listing, Library, Settings, Progress, Notes }
+enum class DriveSyncStage { Listing, Library, Settings, Progress, Stats, Notes }
 
 /** Почему синхронизация не удалась: экран сам подбирает текст ошибки. */
 enum class DriveSyncFailure {
@@ -67,7 +67,9 @@ sealed interface DriveConnectResult {
  *    надгробиями удалений;
  *  - настройки — трёхсторонний merge с базой последней синхронизации;
  *  - прогресс — per-device снапшот, при выборе берётся самая свежая запись по
- *    времени, а книги сопоставляются по id и KOSync-совместимым MD5 документов.
+ *    времени, а книги сопоставляются по id и KOSync-совместимым MD5 документов;
+ *  - статистика и достижения — максимум по дням, union открытых достижений
+ *    и счётчиков, сброс статистики передаётся отметкой resetAt.
  *
  * Прогресс дополнительно отправляется в фоне не чаще раза в 10 секунд (как KOSync)
  * и подтягивается при открытии книги, чтобы чтение на разных устройствах
@@ -86,6 +88,7 @@ class DriveSyncRepository private constructor(context: Context) {
     private val tombstones = SyncTombstoneStore(appContext)
     private val settingsStore = SettingsStore(appContext)
     private val kosyncStore = KosyncSettingsStore(appContext)
+    private val stats = ReadingStatsRepository.get(appContext)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val tmpDir: File = File(appContext.cacheDir, "drive_sync_tmp").apply { mkdirs() }
 
@@ -97,6 +100,20 @@ class DriveSyncRepository private constructor(context: Context) {
     private val syncMutex = Mutex()
     private val progressMutex = Mutex()
     private val progressCache = ConcurrentHashMap<String, CachedProgress>()
+
+    private data class DocumentKey(
+        val sourceFileName: String,
+        val length: Long,
+        val modifiedAt: Long,
+        val checksum: KosyncChecksum,
+    )
+
+    /**
+     * Идентификаторы книг для KOSync-совместимого сопоставления. Частичный MD5
+     * читает файл, поэтому при быстрой отправке прогресса он кэшируется по id
+     * книги и отпечатку файла, а не пересчитывается каждые несколько секунд.
+     */
+    private val documentCache = ConcurrentHashMap<String, Pair<DocumentKey, List<String>>>()
 
     // ---------- Подключение Google ----------
 
@@ -159,7 +176,9 @@ class DriveSyncRepository private constructor(context: Context) {
             }
             return
         }
-        if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress && !settings.syncNotes) {
+        if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress &&
+            !settings.syncStats && !settings.syncNotes
+        ) {
             if (manual) {
                 _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
             }
@@ -173,18 +192,26 @@ class DriveSyncRepository private constructor(context: Context) {
             if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.WifiOnly)
             return
         }
-        syncMutex.withLock {
-            if (_status.value is DriveSyncStatus.Running) return@withLock
+        // Параллельный запуск (кнопка + расписание) не должен ставить вторую
+        // синхронизацию в очередь: она повторила бы ту же работу сразу после первой.
+        if (!syncMutex.tryLock()) return
+        try {
+            // После отмены прошлой синхронизации статус мог остаться Running: он не должен
+            // навсегда блокировать новые запуски.
+            if (_status.value is DriveSyncStatus.Running) _status.value = DriveSyncStatus.Idle
             try {
                 withContext(Dispatchers.IO) {
                     withSilentAuth { runFullSync() }
                 }
             } catch (e: CancellationException) {
+                _status.value = DriveSyncStatus.Idle
                 throw e
             } catch (e: Exception) {
                 val error = failureOf(e)
                 _status.value = DriveSyncStatus.Error(error.failure, error.detail)
             }
+        } finally {
+            syncMutex.unlock()
         }
     }
 
@@ -209,6 +236,10 @@ class DriveSyncRepository private constructor(context: Context) {
         if (settings.syncProgress) {
             _status.value = DriveSyncStatus.Running(DriveSyncStage.Progress)
             syncProgressFull(password, deviceId, files)
+        }
+        if (settings.syncStats) {
+            _status.value = DriveSyncStatus.Running(DriveSyncStage.Stats)
+            syncStats(password, deviceId, files)
         }
         if (settings.syncNotes) {
             _status.value = DriveSyncStatus.Running(DriveSyncStage.Notes)
@@ -266,10 +297,40 @@ class DriveSyncRepository private constructor(context: Context) {
             remotes = remoteSnapshots.map { it.books },
             tombstones = mergedTombstones,
         )
-        val remoteCoverHashes = mutableMapOf<String, String>()
+            // Записи из чужих снапшотов не должны давать путям выйти из каталогов.
+            .filter { isSafeSyncId(it.id) }
+            .map { book ->
+                book.copy(
+                    fileName = safeSyncFileName(book.fileName, "${book.id}.bin"),
+                    coverFileName = book.coverFileName?.let {
+                        safeSyncFileName(it, "${book.id}.img")
+                    },
+                )
+            }
+        // Хэши файлов и обложек выбираются из снапшота с самой свежей записью книги,
+        // а не из произвольного файла: иначе можно скачать старую обложку.
+        val remoteContentHashes = mutableMapOf<String, Pair<String, Long>>()
+        val remoteCoverHashes = mutableMapOf<String, Pair<String, Long>>()
         remoteSnapshots.forEach { snapshot ->
+            val bookTimes = snapshot.books.associate { it.id to maxOf(it.updatedAt, it.addedAt) }
+            snapshot.books.forEach { book ->
+                if (book.contentHash.isNotEmpty()) {
+                    val time = bookTimes[book.id] ?: 0L
+                    val old = remoteContentHashes[book.id]
+                    if (old == null || time >= old.second) {
+                        remoteContentHashes[book.id] = book.contentHash to time
+                    }
+                }
+            }
             snapshot.assetHashes.forEach { (key, hash) ->
-                if (key.startsWith("cover:")) remoteCoverHashes[key.removePrefix("cover:")] = hash
+                if (key.startsWith("cover:")) {
+                    val id = key.removePrefix("cover:")
+                    val time = bookTimes[id] ?: 0L
+                    val old = remoteCoverHashes[id]
+                    if (old == null || time >= old.second) {
+                        remoteCoverHashes[id] = hash to time
+                    }
+                }
             }
         }
 
@@ -279,6 +340,12 @@ class DriveSyncRepository private constructor(context: Context) {
         val finalCoverHashes = mutableMapOf<String, String>()
         mergedBooks.forEach { original ->
             var book = original
+            val localBook = localById[book.id]
+            // Локальный файл мог пропасть: даже если локальная запись «новее»,
+            // берём хэш чужой копии и скачиваем книгу заново.
+            if (book.contentHash.isEmpty()) {
+                remoteContentHashes[book.id]?.let { book = book.copy(contentHash = it.first) }
+            }
             val expectedHash = book.contentHash
             if (expectedHash.isNotEmpty()) {
                 val target = library.booksFile(book)
@@ -290,15 +357,18 @@ class DriveSyncRepository private constructor(context: Context) {
                     tmp.delete()
                 }
             } else {
-                val fallbackHash = localById[book.id]?.contentHash.orEmpty()
-                if (fallbackHash.isNotEmpty() && library.booksFile(book).exists()) {
-                    book = book.copy(contentHash = fallbackHash)
+                // Чужая запись без файла могла «переименовать» книгу: единственную
+                // локальную копию сохраняем под её прежним именем, иначе
+                // replaceBooksForSync удалит старый файл как устаревший.
+                val localFile = localBook?.let { library.booksFile(it) }
+                val fallbackHash = localBook?.contentHash.orEmpty()
+                if (localBook != null && fallbackHash.isNotEmpty() && localFile != null && localFile.exists()) {
+                    book = book.copy(contentHash = fallbackHash, fileName = localBook.fileName)
                 }
             }
 
             val localHash = localCoverHashes[book.id]
-            val remoteHash = remoteCoverHashes[book.id]
-            val localBook = localById[book.id]
+            val remoteHash = remoteCoverHashes[book.id]?.first
             val localWins = localBook != null && localBook.updatedAt >= original.updatedAt
             val coverHash = when {
                 localWins && localHash != null -> localHash
@@ -307,7 +377,15 @@ class DriveSyncRepository private constructor(context: Context) {
                 else -> null
             }
             if (coverHash != null) {
-                val coverName = book.coverFileName ?: "${book.id}.img"
+                // Если выбран локальный хэш, у него уже есть локальное имя: не качаем заново.
+                val coverName = safeSyncFileName(
+                    if (coverHash == localHash && localBook?.coverFileName != null) {
+                        localBook.coverFileName
+                    } else {
+                        book.coverFileName
+                    },
+                    "${book.id}.img",
+                )
                 val coverFile = library.coverFileByName(coverName)
                 val existingOk = coverFile.exists() && DriveSyncCrypto.sha256Hex(coverFile) == coverHash
                 if (!existingOk) {
@@ -480,7 +558,8 @@ class DriveSyncRepository private constructor(context: Context) {
         val finalCards = mutableListOf<QuoteCard>()
         val finalCardHashes = mutableMapOf<String, String>()
         val finalBgHashes = mutableMapOf<String, String>()
-        mergedCards.forEach { original ->
+        // id карточки становится именем PNG-файла: чужие снапшоты не должны приносить пути.
+        mergedCards.filter { isSafeSyncId(it.id) }.forEach { original ->
             var card = original
             val png = quoteCards.imageFile(card)
             val localCard = localCardById[card.id]
@@ -712,6 +791,8 @@ class DriveSyncRepository private constructor(context: Context) {
                 !settings.enabled || !settings.syncProgress || !settings.connected
             if (permanent) {
                 attempts = 0
+                // Не крутимся циклом, пока пользователь продолжает читать и ставит новые позиции.
+                delay(PROGRESS_PUSH_INTERVAL_MS)
                 continue
             }
             attempts++
@@ -741,7 +822,7 @@ class DriveSyncRepository private constructor(context: Context) {
                 val password = store.password()
                 val deviceId = store.deviceId()
                 val checksum = kosyncStore.settings.first().checksum
-                val docs = KosyncDocument.documentIds(book, library.booksFile(book), checksum).toSet()
+                val docs = documentsFor(book, checksum).toSet()
                 val remoteRecords = loadProgressSnapshots(password, ignoreErrors = true, skipDeviceId = deviceId)
                     .flatMap { (sourceDevice, snapshot) ->
                         snapshot.records.map { record ->
@@ -867,14 +948,20 @@ class DriveSyncRepository private constructor(context: Context) {
     }
 
     private suspend fun documentMap(books: List<Book>, checksum: KosyncChecksum): Map<String, List<String>> =
-        books.associate { book ->
-            val file = library.booksFile(book)
-            book.id to if (file.exists()) {
-                runCatching { KosyncDocument.documentIds(book, file, checksum) }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-        }
+        books.associate { book -> book.id to documentsFor(book, checksum) }
+
+    /** Идентификаторы книги с кэшем: пересчёт только при смене файла или способа опознания. */
+    private fun documentsFor(book: Book, checksum: KosyncChecksum): List<String> {
+        val file = library.booksFile(book)
+        if (!file.exists()) return emptyList()
+        val key = DocumentKey(book.sourceFileName, file.length(), file.lastModified(), checksum)
+        val cached = documentCache[book.id]
+        if (cached != null && cached.first == key) return cached.second
+        val documents = runCatching { KosyncDocument.documentIds(book, file, checksum) }
+            .getOrDefault(emptyList())
+        documentCache[book.id] = key to documents
+        return documents
+    }
 
     private fun buildProgressRecords(
         books: List<Book>,
@@ -961,6 +1048,39 @@ class DriveSyncRepository private constructor(context: Context) {
             }
         }
         return result
+    }
+
+    // ---------- Статистика и достижения ----------
+
+    /**
+     * Сливает статистику активности и достижения между устройствами.
+     * Секунды по дням берутся максимумом (не суммой), достижения объединяются
+     * с самым ранним временем открытия, а сброс статистики распространяется
+     * через [ProgressData.resetAt] — подробности в [SyncMerge.mergeProgressData].
+     */
+    private suspend fun syncStats(
+        password: String?,
+        deviceId: String,
+        files: MutableMap<String, DriveSyncFile>,
+    ) {
+        val remotes = mutableListOf<ProgressData>()
+        val ownName = ownName("stats", deviceId)
+        files.keys
+            .filter { it.startsWith(PREFIX_STATS) && it.endsWith(".json") && it != ownName }
+            .forEach { name ->
+                val file = files[name] ?: return@forEach
+                val data = decryptRemoteJson(file.id, password, KIND_STATS)
+                remotes += decodeSnapshot<StatsSnapshot>(data.payload, "статистика").progress
+            }
+        val merged = stats.mergeData(remotes)
+        uploadJsonSnapshot(
+            kind = KIND_STATS,
+            name = ownName,
+            payloadJson = json.encodeToString(StatsSnapshot(merged)),
+            password = password,
+            files = files,
+            fileKind = "stats",
+        )
     }
 
     // ---------- Вспомогательные операции с Drive ----------
@@ -1123,6 +1243,7 @@ class DriveSyncRepository private constructor(context: Context) {
         private const val PREFIX_LIBRARY = "murreader.library."
         private const val PREFIX_SETTINGS = "murreader.settings."
         private const val PREFIX_PROGRESS = "murreader.progress."
+        private const val PREFIX_STATS = "murreader.stats."
         private const val PREFIX_NOTES = "murreader.notes."
         private const val PREFIX_BOOK = "murreader.book."
         private const val PREFIX_COVER = "murreader.cover."
@@ -1132,6 +1253,7 @@ class DriveSyncRepository private constructor(context: Context) {
         private const val KIND_LIBRARY = "library"
         private const val KIND_SETTINGS = "settings"
         private const val KIND_PROGRESS = "progress"
+        private const val KIND_STATS = "stats"
         private const val KIND_NOTES = "notes"
 
         private const val PROGRESS_PUSH_INTERVAL_MS = 10_000L

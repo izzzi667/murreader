@@ -121,17 +121,20 @@ class KosyncRepository private constructor(private val context: Context) {
     suspend fun pull(book: Book): KosyncProgress? = withContext(Dispatchers.IO) {
         val current = settings.first()
         if (!current.configured) return@withContext null
-        for (document in candidates(book, current)) {
-            val progress = client.getProgress(
+        // У книги может быть несколько идентификаторов (KOReader и Grimmory):
+        // берём самую свежую запись, а не первую найденную, иначе устаревшая
+        // копия прогресса будет вечно перекрывать новую.
+        val found = candidates(book, current).mapNotNull { document ->
+            client.getProgress(
                 serverUrl = current.serverUrl,
                 username = current.username,
                 userKey = current.userKey,
                 document = document,
-            ) ?: continue
-            matchedDocuments[book.id] = document
-            return@withContext progress
+            )?.let { document to it }
         }
-        null
+        val best = found.maxByOrNull { it.second.freshness() } ?: return@withContext null
+        matchedDocuments[book.id] = best.first
+        best.second
     }
 
     /**
