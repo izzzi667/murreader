@@ -68,6 +68,8 @@ class AppState(val scope: CoroutineScope) {
         private set
     var conflict by mutableStateOf<ProgressConflict?>(null)
         private set
+    var openingBook by mutableStateOf<Book?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
 
     /** Позиция, с которой нужно открыть следующую книгу (переход из заметки или поиска). */
@@ -100,6 +102,21 @@ class AppState(val scope: CoroutineScope) {
 
     fun showMessage(text: String?) {
         message = text
+    }
+
+    /** Открытие книги из библиотеки с короткой анимацией раскрытия обложки. */
+    fun openBookAnimated(book: Book, at: BookPosition? = null) {
+        if (openingBook != null) return
+        if (!settings.reader.libraryOpenAnimation || at != null) {
+            openBook(book, at)
+            return
+        }
+        openingBook = book
+        scope.launch {
+            delay(650)
+            openingBook = null
+            openBook(book)
+        }
     }
 
     fun openBook(book: Book, at: BookPosition? = null) {

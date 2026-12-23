@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +86,8 @@ private enum class LibraryFilter(val label: String) {
 fun LibraryScreen(state: AppState, authorsMode: Boolean) {
     val books by state.library.books.collectAsState()
     val progress by state.progressStore.all.collectAsState()
+    val notes by state.notesStore.data.collectAsState()
+    val bookmarkCounts = remember(notes) { notes.bookmarks.mapValues { it.value.size } }
     val viewMode = state.settings.reader.libraryViewMode
     val sort = state.settings.reader.librarySort
     var filter by remember { mutableStateOf(LibraryFilter.All) }
@@ -231,7 +235,7 @@ fun LibraryScreen(state: AppState, authorsMode: Boolean) {
                     )
                 }
             }
-            ContinueReading(state, books, progress) { state.openBook(it) }
+            ContinueReading(state, books, progress) { state.openBookAnimated(it) }
         }
 
         val filtered = books
@@ -274,7 +278,7 @@ fun LibraryScreen(state: AppState, authorsMode: Boolean) {
             else -> when (viewMode) {
                 LibraryViewMode.Grid -> BooksGrid(state, filtered, progress, onDelete = { deleteTarget = it })
                 LibraryViewMode.List -> BooksList(state, filtered, progress, onDelete = { deleteTarget = it })
-                LibraryViewMode.Shelf -> BooksShelf(state, filtered, progress, onDelete = { deleteTarget = it })
+                LibraryViewMode.Shelf -> BooksShelf(state, filtered, progress, bookmarkCounts, onDelete = { deleteTarget = it })
             }
         }
     }
@@ -346,34 +350,48 @@ private fun ContinueReading(
                 books.firstOrNull { it.id == id }?.let { listOf(it to (progress[it.id] ?: LocalProgress())) }
             }.orEmpty()
         }
+        .take(12)
     if (candidates.isEmpty()) return
-    val (book, value) = candidates.first()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .clickable { onOpen(book) }
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BookCover(
-            state.library,
-            state.library.coverFile(book),
-            book.title,
-            Modifier.size(width = 52.dp, height = 74.dp),
-        )
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text("Продолжить чтение", style = MaterialTheme.typography.labelMedium)
-            Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "${formatPercent(value.percent)} · ${book.author ?: "Без автора"}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            ProgressLine(value.percent, Modifier.padding(top = 8.dp))
+        items(candidates, key = { it.first.id }) { (book, value) ->
+            Row(
+                Modifier
+                    .width(330.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .clickable { onOpen(book) }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BookCover(
+                    state.library,
+                    state.library.coverFile(book),
+                    book.title,
+                    Modifier.size(width = 48.dp, height = 68.dp),
+                )
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text("Продолжить чтение", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        book.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${formatPercent(value.percent)} · ${book.author ?: "Без автора"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    ProgressLine(value.percent, Modifier.padding(top = 6.dp))
+                }
+                Button(onClick = { onOpen(book) }) { Text("Читать") }
+            }
         }
-        Button(onClick = { onOpen(book) }) { Text("Читать") }
     }
 }
 
@@ -405,7 +423,7 @@ private fun GridCard(state: AppState, book: Book, progress: LocalProgress?, onDe
                 state.library,
                 state.library.coverFile(book),
                 book.title,
-                Modifier.fillMaxWidth().height(214.dp).clickable { state.openBook(book) },
+                Modifier.fillMaxWidth().height(214.dp).clickable { state.openBookAnimated(book) },
             )
             if (book.liked) {
                 Icon(
@@ -470,7 +488,7 @@ private fun BooksList(
                     author = book.author,
                     progress = progress[book.id],
                     cover = state.library.coverFile(book),
-                    onClick = { state.openBook(book) },
+                    onClick = { state.openBookAnimated(book) },
                 ) {
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Outlined.MoreVert, contentDescription = "Меню")
@@ -494,12 +512,19 @@ private fun BooksShelf(
     state: AppState,
     books: List<Book>,
     progress: Map<String, LocalProgress>,
+    bookmarkCounts: Map<String, Int>,
     onDelete: (Book) -> Unit,
 ) {
+    val ribbonColors = listOf(
+        Color(0xFFC62828),
+        Color(0xFF2E7D32),
+        Color(0xFF1565C0),
+        Color(0xFF6A1B9A),
+    )
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
         items(books.chunked(7)) { row ->
             Column {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.height(220.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.height(240.dp)) {
                     items(row, key = { it.id }) { book ->
                         val color = remember(book.id) {
                             val palette = listOf(
@@ -509,46 +534,107 @@ private fun BooksShelf(
                             )
                             palette[(book.title.hashCode() and Int.MAX_VALUE) % palette.size]
                         }
-                        Box(
-                            Modifier
-                                .width((30 + (book.sizeBytes / 120_000).coerceIn(0L, 22L).toInt()).dp)
-                                .height((150 + (book.title.length * 3).coerceIn(0, 60)).dp)
-                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                                .background(color)
-                                .clickable { state.openBook(book) },
-                            contentAlignment = Alignment.Center,
+                        val spineWidth = (30 + (book.sizeBytes / 120_000).coerceIn(0L, 22L).toInt()).dp
+                        val spineHeight = (150 + (book.title.length * 3).coerceIn(0, 60)).dp
+                        val ribbonCount = (bookmarkCounts[book.id] ?: 0).coerceAtMost(4)
+                        Column(
+                            Modifier.width(spineWidth).height(240.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                book.title,
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    // Текст измеряется как горизонтальная строка высотой корешка,
-                                    // а затем поворачивается: иначе в узком корешке видны пара букв.
-                                    .layout { measurable, constraints ->
-                                        val placeable = measurable.measure(
-                                            Constraints(
-                                                maxWidth = constraints.maxHeight,
-                                                maxHeight = constraints.maxWidth,
-                                            ),
+                            if (ribbonCount > 0) {
+                                Row(
+                                    Modifier.height(22.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    repeat(ribbonCount) { index ->
+                                        Box(
+                                            Modifier
+                                                .width(5.dp)
+                                                .height(22.dp)
+                                                .background(ribbonColors[index % ribbonColors.size]),
                                         )
-                                        layout(constraints.maxWidth, constraints.maxHeight) {
-                                            placeable.place(
-                                                (constraints.maxWidth - placeable.width) / 2,
-                                                (constraints.maxHeight - placeable.height) / 2,
-                                            )
-                                        }
                                     }
-                                    .rotate(-90f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                            )
-                            if ((progress[book.id]?.percent ?: 0f) > 0f) {
+                                }
+                            } else {
+                                Spacer(Modifier.height(22.dp))
+                            }
+                            Box(
+                                Modifier
+                                    .width(spineWidth)
+                                    .height(spineHeight)
+                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                color.copy(alpha = 0.72f),
+                                                color,
+                                                color.copy(alpha = 0.62f),
+                                            ),
+                                        ),
+                                    )
+                                    .clickable { state.openBookAnimated(book) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // Бинты на корешке.
                                 Box(
-                                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
-                                        .background(MaterialTheme.colorScheme.primary),
+                                    Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 18.dp)
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(Color.Black.copy(alpha = 0.18f)),
                                 )
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 18.dp)
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(Color.Black.copy(alpha = 0.18f)),
+                                )
+                                Text(
+                                    book.title,
+                                    modifier = Modifier
+                                        .padding(4.dp)
+                                        // Текст измеряется как горизонтальная строка высотой корешка,
+                                        // а затем поворачивается: иначе в узком корешке видны пара букв.
+                                        .layout { measurable, constraints ->
+                                            val placeable = measurable.measure(
+                                                Constraints(
+                                                    maxWidth = constraints.maxHeight,
+                                                    maxHeight = constraints.maxWidth,
+                                                ),
+                                            )
+                                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                                placeable.place(
+                                                    (constraints.maxWidth - placeable.width) / 2,
+                                                    (constraints.maxHeight - placeable.height) / 2,
+                                                )
+                                            }
+                                        }
+                                        .rotate(-90f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                )
+                                if (book.liked) {
+                                    Icon(
+                                        Icons.Filled.Favorite,
+                                        contentDescription = "Понравилась",
+                                        tint = Color(0xFFFF6B8A),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(2.dp)
+                                            .size(14.dp),
+                                    )
+                                }
+                                if ((progress[book.id]?.percent ?: 0f) > 0f) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                }
                             }
                         }
                     }
@@ -576,7 +662,7 @@ private fun BookMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = { Text("Открыть") },
-            onClick = { onDismiss(); state.openBook(book) },
+            onClick = { onDismiss(); state.openBookAnimated(book) },
         )
         DropdownMenuItem(
             text = { Text(if ((progress?.percent ?: 0f) >= 1f) "Пометить непрочитанной" else "Пометить прочитанной") },
@@ -596,6 +682,28 @@ private fun BookMenu(
                 onDismiss()
                 state.library.update(book.copy(liked = !book.liked))
                 if (!book.liked) state.recordFeature("like")
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("Поделиться копией…") },
+            leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
+            onClick = {
+                onDismiss()
+                val source = state.library.booksFile(book)
+                if (!source.isFile) {
+                    state.showMessage("Файл книги не найден")
+                } else {
+                    val chooser = JFileChooser().apply {
+                        dialogTitle = "Сохранить копию книги"
+                        selectedFile = File(book.sourceFileName)
+                    }
+                    if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                        val target = chooser.selectedFile
+                        runCatching { source.copyTo(target, overwrite = true) }
+                            .onSuccess { state.showMessage("Копия сохранена: ${target.name}") }
+                            .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
+                    }
+                }
             },
         )
         DropdownMenuItem(

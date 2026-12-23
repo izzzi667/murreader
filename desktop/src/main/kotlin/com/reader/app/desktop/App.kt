@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.data.StartScreen
+import com.reader.app.desktop.ui.BookOpeningOverlay
 import com.reader.app.desktop.ui.DesktopTtsMiniPlayer
 import com.reader.app.desktop.ui.LibraryScreen
 import com.reader.app.desktop.ui.NotesScreen
@@ -160,6 +161,9 @@ fun AppRoot(state: AppState) {
                     settings = state.settings.reader,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
                 )
+            }
+            state.openingBook?.let { book ->
+                BookOpeningOverlay(state, book)
             }
             SnackbarHost(
                 snackbar,
