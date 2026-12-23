@@ -263,12 +263,14 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     }
     val mode by rememberUpdatedState(settings.mode)
     val latestPosition by rememberUpdatedState(position)
-    val tts = remember { DesktopTtsPlayer(scope) }
+    val tts = state.tts
     DisposableEffect(Unit) {
         state.statsStore.beginReading(book)
         onDispose {
-            tts.stop()
-            state.statsStore.setListening(false, book.id)
+            tts.detachFollow(book.id)
+            if (!tts.active || tts.bookId != book.id) {
+                state.statsStore.setListening(false, book.id)
+            }
             state.statsStore.endReading(book.id)
         }
     }
@@ -294,6 +296,12 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         percent = parsed.percentAt(target)
         jumpTarget = target
         jumpRequest++
+    }
+
+    LaunchedEffect(tts.active, tts.bookId) {
+        if (tts.active && tts.bookId == book.id) {
+            tts.attachFollow(book.id) { goTo(it) }
+        }
     }
 
     fun clearSelection() {

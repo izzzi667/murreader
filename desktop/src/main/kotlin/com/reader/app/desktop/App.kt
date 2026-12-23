@@ -34,7 +34,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.data.StartScreen
+import com.reader.app.desktop.ui.DesktopTtsMiniPlayer
 import com.reader.app.desktop.ui.LibraryScreen
 import com.reader.app.desktop.ui.NotesScreen
 import com.reader.app.desktop.ui.OpdsScreen
@@ -79,6 +82,16 @@ fun AppRoot(state: AppState) {
     val bookmarkCount = notes.bookmarks.values.sumOf { it.size }
 
     val book = state.readingBook
+    var lastTtsBookId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.tts.bookId) {
+        state.tts.bookId?.let { lastTtsBookId = it }
+    }
+    LaunchedEffect(state.tts.active, state.tts.playing, state.readingBook) {
+        val id = state.tts.bookId ?: lastTtsBookId
+        if (state.readingBook == null && id != null) {
+            state.statsStore.setListening(state.tts.active && state.tts.playing, id)
+        }
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             if (book != null) {
@@ -141,9 +154,20 @@ fun AppRoot(state: AppState) {
                     }
                 }
             }
+            if (state.tts.active && state.readingBook == null) {
+                DesktopTtsMiniPlayer(
+                    player = state.tts,
+                    settings = state.settings.reader,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                )
+            }
             SnackbarHost(
                 snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(
+                    bottom = if (state.tts.active && state.readingBook == null) 96.dp else 24.dp,
+                    start = 24.dp,
+                    end = 24.dp,
+                ),
             )
 
             state.conflict?.let { conflict ->

@@ -105,6 +105,15 @@ class DesktopTtsPlayer(private val scope: CoroutineScope) {
         segment?.let { play(it, settings) }
     }
 
+    /** Переподключает читалку к уже играющей озвучке после повторного открытия книги. */
+    fun attachFollow(bookId: String, follow: (BookPosition) -> Unit) {
+        if (this.bookId == bookId) this.follow = follow
+    }
+
+    fun detachFollow(bookId: String) {
+        if (this.bookId == bookId) follow = null
+    }
+
     fun pause() {
         val current = clip ?: return
         if (!playing) return

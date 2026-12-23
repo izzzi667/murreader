@@ -13,6 +13,7 @@ import com.reader.app.data.ReaderSettings
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
+import com.reader.app.desktop.ui.DesktopTtsPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ class AppState(val scope: CoroutineScope) {
     val notesStore = DesktopNotesStore()
     val quoteCardsStore = DesktopQuoteCardsStore()
     val statsStore = DesktopStatsStore(scope)
+    val tts = DesktopTtsPlayer(scope)
     val kosync = KosyncService(settingsStore, library, progressStore)
     val driveAuth = DriveAuth(settingsStore)
     val driveSync = DriveSync(settingsStore, library, progressStore, notesStore, statsStore, quoteCardsStore, driveAuth)
@@ -101,6 +103,9 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun openBook(book: Book, at: BookPosition? = null) {
+        if (tts.active && tts.bookId != null && tts.bookId != book.id) {
+            tts.stop()
+        }
         if (at != null) {
             pendingPosition = at
         }
