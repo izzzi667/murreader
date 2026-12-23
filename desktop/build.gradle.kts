@@ -96,8 +96,8 @@ dependencies {
 }
 
 val appVersion = providers.gradleProperty("appVersion").get()
-// jpackage для macOS требует, чтобы старшая версия была больше нуля.
-val macOSPackageVersion = if (appVersion.startsWith("0.")) "1.${appVersion.drop(2)}" else appVersion
+// jpackage для macOS/Windows требует, чтобы старшая версия была больше нуля.
+val jpackageVersion = if (appVersion.startsWith("0.")) "1.${appVersion.drop(2)}" else appVersion
 
 compose.desktop {
     application {
@@ -108,8 +108,11 @@ compose.desktop {
             packageName = "MurReader"
             packageVersion = appVersion
             macOS {
-                packageVersion = macOSPackageVersion
-                dmgPackageVersion = macOSPackageVersion
+                packageVersion = jpackageVersion
+                dmgPackageVersion = jpackageVersion
+            }
+            windows {
+                msiPackageVersion = jpackageVersion
             }
             description = "Мурридер — уютная читалка книг"
             vendor = "MurReader"
