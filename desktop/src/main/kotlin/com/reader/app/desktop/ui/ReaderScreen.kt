@@ -23,13 +23,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -37,22 +37,25 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,7 +63,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -74,8 +76,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -86,7 +90,11 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -117,12 +125,14 @@ import com.reader.app.data.ReaderAlign
 import com.reader.app.data.PageTurn
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ProgressDisplay
-import com.reader.app.data.ReadingMode
 import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.TtsSegment
 import com.reader.app.data.positionAtPercent
 import com.reader.app.data.translationConfig
 import com.reader.app.desktop.AppState
+import com.reader.app.desktop.DesktopReaderMode
+import com.reader.app.desktop.readerMode
+import com.reader.app.desktop.usesPages
 import com.reader.app.desktop.percentAt
 import com.reader.app.parser.BookImages
 import com.reader.app.parser.BookNotes
@@ -193,7 +203,12 @@ internal data class TranslationData(
 private const val NOTE_TAG = "mur_note"
 
 @Composable
-fun ReaderScreen(state: AppState, book: Book) {
+fun ReaderScreen(
+    state: AppState,
+    book: Book,
+    windowFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+) {
     var parsed by remember(book.id) { mutableStateOf<ParsedBook?>(null) }
     var error by remember(book.id) { mutableStateOf<String?>(null) }
 
@@ -214,13 +229,28 @@ fun ReaderScreen(state: AppState, book: Book) {
             androidx.compose.material3.Button(onClick = { state.closeBook() }) { Text("Назад в библиотеку") }
         }
         parsed == null -> LoadingState("Открываем «${book.title}»…")
-        else -> ReaderContent(state, book, parsed!!)
+        else -> ReaderContent(
+            state = state,
+            book = book,
+            parsed = parsed!!,
+            windowFullscreen = windowFullscreen,
+            onToggleFullscreen = onToggleFullscreen,
+        )
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
+private fun ReaderContent(
+    state: AppState,
+    book: Book,
+    parsed: ParsedBook,
+    windowFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+) {
     val settings = state.settings.reader
+    val readerMode = state.settings.readerMode
+    val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val bookFile = remember(book.id) { state.library.booksFile(book) }
@@ -229,7 +259,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     val initialPosition = remember(book.id) {
         val pending = state.pendingPosition
         pending
-            ?: (if (settings.mode == ReadingMode.Pages) initialProgress?.page else initialProgress?.scroll)
+            ?: (if (state.settings.readerMode.usesPages) initialProgress?.page else initialProgress?.scroll)
             ?: initialProgress?.page
             ?: initialProgress?.scroll
             ?: initialProgress?.percent?.takeIf { it > 0f }?.let { parsed.positionAtPercent(it) }
@@ -248,6 +278,10 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     var fullSettings by remember { mutableStateOf(false) }
     var quickSettings by remember { mutableStateOf(false) }
     var chromeVisible by remember(book.id) { mutableStateOf(true) }
+    // Вход в оконный полноэкранный режим сразу скрывает панели читалки.
+    LaunchedEffect(windowFullscreen) {
+        if (windowFullscreen) chromeVisible = false
+    }
     val displayParsed = remember(parsed, settings.noteDisplay) { parsed.withNoteDisplay(settings.noteDisplay) }
     var noteDialog by remember { mutableStateOf<NoteDialogData?>(null) }
     var translation by remember { mutableStateOf<TranslationData?>(null) }
@@ -267,7 +301,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     val selectedText = remember(selection, displayParsed) {
         selection?.let { displayParsed.selectionText(it) }.orEmpty()
     }
-    val mode by rememberUpdatedState(settings.mode)
+    val mode by rememberUpdatedState(readerMode)
     val latestPosition by rememberUpdatedState(position)
     val tts = state.tts
     DisposableEffect(Unit) {
@@ -284,6 +318,18 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     LaunchedEffect(modalOpen) {
         if (modalOpen) state.statsStore.pauseReading(book.id) else state.statsStore.resumeReading(book.id)
     }
+    // После закрытия шторки или диалога возвращаем клавиатурный фокус читалке,
+    // чтобы стрелки и PgUp/PgDn снова листали страницы.
+    LaunchedEffect(modalOpen, viewerImage) {
+        if (!modalOpen && viewerImage == null) runCatching { focusRequester.requestFocus() }
+    }
+    // Скрытие панелей (например, после кнопки полноэкранного режима) не должно
+    // оставлять фокус на скрывшейся кнопке: клавиши листания должны работать сразу.
+    LaunchedEffect(chromeVisible, modalOpen, viewerImage) {
+        if (!chromeVisible && !modalOpen && viewerImage == null) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
     LaunchedEffect(position) {
         state.statsStore.touchReading()
         tts.noteActivity()
@@ -293,7 +339,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         if (tts.active && tts.playing) state.statsStore.touchReading()
     }
 
-    fun persist(pos: BookPosition, pageMode: Boolean = mode == ReadingMode.Pages) {
+    fun persist(pos: BookPosition, pageMode: Boolean = mode.usesPages) {
         state.saveProgress(book, pos, pageMode, parsed.percentAt(pos))
     }
 
@@ -314,6 +360,13 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         selection = null
         selectionAnchor = null
         selectionBaseEnd = null
+    }
+
+    /** Щелчок по чтению сбрасывает выделение и убирает панели. */
+    fun handleReaderTap() {
+        clearSelection()
+        chromeVisible = false
+        runCatching { focusRequester.requestFocus() }
     }
 
     fun seek(target: Float) {
@@ -369,25 +422,25 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     }
 
     // Позиция сохраняется с задержкой, а при закрытии книги — сразу.
-    LaunchedEffect(position, settings.mode) {
+    LaunchedEffect(position, readerMode) {
         delay(700)
-        persist(position, settings.mode == ReadingMode.Pages)
+        persist(position, readerMode.usesPages)
     }
-    // Смена режима из любого места (кнопка в шапке или полноценные настройки)
+    // Смена режима из любого места (меню в шапке или полноценные настройки)
     // переводит новое представление на текущую позицию, а не на начало книги.
-    var lastMode by remember(book.id) { mutableStateOf(settings.mode) }
-    LaunchedEffect(settings.mode) {
-        if (settings.mode != lastMode) {
-            lastMode = settings.mode
+    var lastMode by remember(book.id) { mutableStateOf(readerMode) }
+    LaunchedEffect(readerMode) {
+        if (readerMode != lastMode) {
+            lastMode = readerMode
             jumpTarget = latestPosition
             jumpRequest++
         }
     }
-    LaunchedEffect(settings.mode) {
-        if (settings.mode == ReadingMode.Scroll) pageLabel = null
+    LaunchedEffect(readerMode) {
+        if (readerMode == DesktopReaderMode.Scroll) pageLabel = null
     }
     DisposableEffect(Unit) {
-        onDispose { persist(latestPosition, mode == ReadingMode.Pages) }
+        onDispose { persist(latestPosition, mode.usesPages) }
     }
 
     fun chapterTitle(index: Int): String =
@@ -469,9 +522,18 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         }
     }
 
-    fun toggleMode() {
-        val next = if (settings.mode == ReadingMode.Scroll) ReadingMode.Pages else ReadingMode.Scroll
-        state.updateReader { it.copy(mode = next) }
+    fun setMode(target: DesktopReaderMode) {
+        if (target != readerMode) state.setReaderMode(target)
+    }
+
+    fun cycleMode() {
+        setMode(
+            when (readerMode) {
+                DesktopReaderMode.Scroll -> DesktopReaderMode.Pages
+                DesktopReaderMode.Pages -> DesktopReaderMode.Book
+                DesktopReaderMode.Book -> DesktopReaderMode.Scroll
+            },
+        )
     }
 
     fun translateTo(text: String, target: TranslationLanguage) {
@@ -507,15 +569,150 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
 
     fun translate(text: String) = translateTo(text, settings.translationTarget)
 
-    val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     val pageStep = remember { mutableStateOf<(Int) -> Unit>({}) }
+    val density = LocalDensity.current
+    val showChromeBlocked by rememberUpdatedState(modalOpen || viewerImage != null)
+    val currentOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val dblChromeVisible by rememberUpdatedState(chromeVisible)
+    val dblTtsActive by rememberUpdatedState(tts.active)
+    val dblSelectionActive by rememberUpdatedState(selection != null)
+    val dblFullscreenClock by rememberUpdatedState(settings.fullscreenClock)
+    val dblFullscreenProgress by rememberUpdatedState(settings.fullscreenProgress)
+    val dblBookMode by rememberUpdatedState(readerMode == DesktopReaderMode.Book)
+    val hoverTopPx = with(density) { 56.dp.toPx() }
+    val hoverBottomPx = with(density) { 96.dp.toPx() }
+    val edgeZonePx = with(density) { (settings.pageMarginHorizontal.dp + 48.dp).toPx() }
+    val topBarPx = with(density) { 56.dp.toPx() }
+    val bottomBarPx = with(density) { 60.dp.toPx() }
+    val ttsBarPx = with(density) { 56.dp.toPx() }
+    val ttsBottomShownPx = with(density) { 64.dp.toPx() }
+    val ttsBottomHiddenPx = with(density) { 8.dp.toPx() }
+    val selectionBarPx = with(density) { 56.dp.toPx() }
+    val selectionBottomShownPx = with(density) { 96.dp.toPx() }
+    val selectionBottomHiddenPx = with(density) { 16.dp.toPx() }
+    val fullscreenOverlayPx = with(density) { 72.dp.toPx() }
+    val doubleTapDistancePx = with(density) { 24.dp.toPx() }
 
     Box(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
+            // В книжном режиме фон рисует сам разворот (стол, тени, бумага).
+            .then(
+                if (readerMode == DesktopReaderMode.Book) Modifier
+                else Modifier.paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground),
+            )
+            // Панели появляются, когда мышь подведена к верхнему или нижнему краю окна.
+            .pointerInput(hoverTopPx, hoverBottomPx) {
+                awaitPointerEventScope {
+                    var inEdge = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Exit) {
+                            inEdge = false
+                            continue
+                        }
+                        if (event.type != PointerEventType.Move && event.type != PointerEventType.Enter) continue
+                        val y = event.changes.firstOrNull()?.position?.y ?: continue
+                        val nextInEdge = y <= hoverTopPx || y >= size.height - hoverBottomPx
+                        if (nextInEdge && !inEdge && !showChromeBlocked) {
+                            chromeVisible = true
+                        }
+                        inEdge = nextInEdge
+                    }
+                }
+            }
+            // Двойной щелчок в центре переключает оконный и полноэкранный режим.
+            .pointerInput(
+                edgeZonePx, doubleTapDistancePx, topBarPx, bottomBarPx, ttsBarPx,
+                ttsBottomShownPx, ttsBottomHiddenPx, selectionBarPx,
+                selectionBottomShownPx, selectionBottomHiddenPx, fullscreenOverlayPx,
+            ) {
+                awaitPointerEventScope {
+                    var tracking = false
+                    var moved = false
+                    var downPosition = Offset.Zero
+                    var lastTapTime = 0L
+                    var lastTapPosition = Offset.Zero
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val changes = event.changes
+                        if (changes.size != 1) {
+                            tracking = false
+                            continue
+                        }
+                        val change = changes[0]
+                        when (event.type) {
+                            PointerEventType.Press -> {
+                                if (event.button == PointerButton.Primary) {
+                                    tracking = true
+                                    moved = false
+                                    downPosition = change.position
+                                } else {
+                                    tracking = false
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                if (tracking &&
+                                    (change.position - downPosition).getDistance() >
+                                    viewConfiguration.touchSlop
+                                ) {
+                                    moved = true
+                                }
+                            }
+                            PointerEventType.Release -> {
+                                if (!tracking) continue
+                                tracking = false
+                                val position = change.position
+                                val now = change.uptimeMillis
+                                val chrome = dblChromeVisible
+                                var topSkip = if (chrome) topBarPx else 0f
+                                if (!chrome && dblFullscreenClock) {
+                                    topSkip = maxOf(topSkip, topBarPx)
+                                }
+                                var bottomSkip = if (chrome) bottomBarPx else 0f
+                                if (dblTtsActive) {
+                                    val bar = ttsBarPx + if (chrome) ttsBottomShownPx else ttsBottomHiddenPx
+                                    bottomSkip = maxOf(bottomSkip, bar)
+                                }
+                                if (dblSelectionActive) {
+                                    val bar = selectionBarPx +
+                                        if (chrome) selectionBottomShownPx else selectionBottomHiddenPx
+                                    bottomSkip = maxOf(bottomSkip, bar)
+                                }
+                                if (!chrome && dblFullscreenProgress) {
+                                    bottomSkip = maxOf(bottomSkip, fullscreenOverlayPx)
+                                }
+                                val inCenter = position.x > edgeZonePx &&
+                                    position.x < size.width - edgeZonePx &&
+                                    position.y > topSkip &&
+                                    position.y < size.height - bottomSkip
+                                if (moved || !inCenter || showChromeBlocked) {
+                                    lastTapTime = 0L
+                                    continue
+                                }
+                                // В книжном режиме двойной щелчок обрабатывает сама книга:
+                                // у неё другие границы страниц и зоны перелистывания.
+                                if (dblBookMode) {
+                                    lastTapTime = 0L
+                                    continue
+                                }
+                                val doubleTap = lastTapTime != 0L &&
+                                    now - lastTapTime <= viewConfiguration.doubleTapTimeoutMillis &&
+                                    (position - lastTapPosition).getDistance() <= doubleTapDistancePx
+                                if (doubleTap) {
+                                    lastTapTime = 0L
+                                    currentOnToggleFullscreen()
+                                } else {
+                                    lastTapTime = now
+                                    lastTapPosition = position
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -528,15 +725,16 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     event.key == Key.Escape && viewerImage != null -> { viewerImage = null; true }
                     event.key == Key.Escape && !chromeVisible -> { chromeVisible = true; true }
                     event.key == Key.Escape -> { state.closeBook(); true }
-                    event.key == Key.F11 -> { chromeVisible = !chromeVisible; true }
                     event.key == Key.F && event.isCtrlPressed -> { panel = ReaderPanel.Search; true }
                     event.key == Key.B && event.isCtrlPressed -> { requestAddBookmark(); true }
-                    event.key == Key.M && event.isCtrlPressed -> { toggleMode(); true }
+                    event.key == Key.M && event.isCtrlPressed -> { cycleMode(); true }
                     event.key == Key.Comma && event.isCtrlPressed -> { fullSettings = true; true }
-                    settings.mode == ReadingMode.Pages && event.key in setOf(Key.DirectionRight, Key.PageDown, Key.Spacebar) -> {
+                    readerMode.usesPages && !showChromeBlocked &&
+                        event.key in setOf(Key.DirectionRight, Key.PageDown, Key.Spacebar) -> {
                         pageStep.value(1); true
                     }
-                    settings.mode == ReadingMode.Pages && event.key in setOf(Key.DirectionLeft, Key.PageUp) -> {
+                    readerMode.usesPages && !showChromeBlocked &&
+                        event.key in setOf(Key.DirectionLeft, Key.PageUp) -> {
                         pageStep.value(-1); true
                     }
                     else -> false
@@ -544,7 +742,8 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
             },
     ) {
         Box(Modifier.fillMaxSize()) {
-            if (settings.mode == ReadingMode.Scroll) {
+            when (readerMode) {
+            DesktopReaderMode.Scroll -> {
                 ScrollReader(
                     book = book,
                     parsed = displayParsed,
@@ -574,10 +773,11 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onSelectionChange = { selection = it },
                     onGlobalSelectionDrag = ::updateFreeSelection,
                     onGlobalSelectionDragEnd = {},
-                    onClearSelection = ::clearSelection,
+                    onClearSelection = ::handleReaderTap,
                     onImageOpen = { viewerImage = it },
                 )
-            } else {
+            }
+            DesktopReaderMode.Pages -> {
                 PageReader(
                     book = book,
                     parsed = displayParsed,
@@ -608,9 +808,56 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onSelectionChange = { selection = it },
                     onGlobalSelectionDrag = ::updateFreeSelection,
                     onGlobalSelectionDragEnd = {},
-                    onClearSelection = ::clearSelection,
+                    onClearSelection = ::handleReaderTap,
+                    onPageTurn = {
+                        chromeVisible = false
+                        runCatching { focusRequester.requestFocus() }
+                    },
                     onImageOpen = { viewerImage = it },
                 )
+            }
+            DesktopReaderMode.Book -> {
+                BookReader(
+                    book = book,
+                    parsed = displayParsed,
+                    settings = settings,
+                    bookFile = bookFile,
+                    position = position,
+                    jumpRequest = jumpRequest,
+                    jumpTarget = jumpTarget,
+                    bookmarks = bookBookmarks,
+                    onPosition = {
+                        position = it
+                        percent = parsed.percentAt(it)
+                        jumpTarget = it
+                    },
+                    onNote = ::openNote,
+                    registerStep = { pageStep.value = it },
+                    onPageLabel = { pageLabel = it },
+                    onQuote = { pos, text -> addQuote(pos, text) },
+                    onPhotoQuote = ::openPhotoQuote,
+                    onBookmark = { pos -> requestAddBookmark(pos) },
+                    onBookmarkRibbon = { panel = ReaderPanel.Bookmarks },
+                    onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                    onTranslate = ::translate,
+                    selection = selection,
+                    selectionRegistry = selectionRegistry,
+                    searchQuery = searchQuery,
+                    quotes = bookQuotes,
+                    ttsSegment = tts.segment,
+                    onSelectionStart = ::startSelection,
+                    onSelectionChange = { selection = it },
+                    onGlobalSelectionDrag = ::updateFreeSelection,
+                    onGlobalSelectionDragEnd = {},
+                    onClearSelection = ::handleReaderTap,
+                    onPageTurn = {
+                        chromeVisible = false
+                        runCatching { focusRequester.requestFocus() }
+                    },
+                    onToggleFullscreen = onToggleFullscreen,
+                    onImageOpen = { viewerImage = it },
+                )
+            }
             }
 
             if (!chromeVisible && (settings.fullscreenClock || settings.fullscreenProgress)) {
@@ -618,6 +865,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     settings = settings,
                     percent = percent,
                     onSeek = ::seek,
+                    onDesk = readerMode == DesktopReaderMode.Book,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -659,7 +907,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     state = state,
                     book = book,
                     chapter = chapterTitle(position.chapterIndex),
-                    mode = settings.mode,
+                    mode = readerMode,
                     bookmarked = bookBookmarks.any {
                         it.position.chapterIndex == position.chapterIndex &&
                             it.position.paragraphIndex == position.paragraphIndex
@@ -667,9 +915,10 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onPanel = { panel = it },
                     onSettings = { fullSettings = true },
                     onQuickSettings = { quickSettings = true },
-                    onHideChrome = { chromeVisible = false },
+                    fullscreen = windowFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
                     onSync = { state.syncNow(book) },
-                    onToggleMode = ::toggleMode,
+                    onSetMode = ::setMode,
                     onTts = { tts.toggle(book.id, displayParsed, position, settings) { goTo(it) } },
                     ttsActive = tts.active,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -677,27 +926,12 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                 ReaderBottomBar(
                     chapter = chapterTitle(position.chapterIndex),
                     percent = percent,
-                    mode = settings.mode,
+                    mode = readerMode,
                     pageLabel = pageLabel,
                     settings = settings,
                     onSeek = ::seek,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
-            } else {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-                ) {
-                    TextButton(onClick = { chromeVisible = true }) {
-                        Icon(
-                            Icons.Outlined.Visibility,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text("Панели", modifier = Modifier.padding(start = 6.dp))
-                    }
-                }
             }
         }
 
@@ -818,14 +1052,15 @@ private fun ReaderTopBar(
     state: AppState,
     book: Book,
     chapter: String,
-    mode: ReadingMode,
+    mode: DesktopReaderMode,
     bookmarked: Boolean,
     onPanel: (ReaderPanel) -> Unit,
     onSettings: () -> Unit,
     onQuickSettings: () -> Unit,
-    onHideChrome: () -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     onSync: () -> Unit,
-    onToggleMode: () -> Unit,
+    onSetMode: (DesktopReaderMode) -> Unit,
     onTts: () -> Unit,
     ttsActive: Boolean,
     modifier: Modifier = Modifier,
@@ -876,8 +1111,33 @@ private fun ReaderTopBar(
         IconButton(onClick = onSync) {
             Icon(Icons.Outlined.Sync, contentDescription = "Синхронизировать прогресс")
         }
-        IconButton(onClick = onToggleMode) {
-            Icon(Icons.Outlined.AutoStories, contentDescription = if (mode == ReadingMode.Scroll) "Постранично" else "Прокрутка")
+        Box {
+            var modeMenu by remember { mutableStateOf(false) }
+            IconButton(onClick = { modeMenu = true }) {
+                Icon(
+                    Icons.Outlined.AutoStories,
+                    contentDescription = "Режим чтения: ${mode.label}",
+                )
+            }
+            DropdownMenu(
+                expanded = modeMenu,
+                onDismissRequest = { modeMenu = false },
+            ) {
+                DesktopReaderMode.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = {
+                            modeMenu = false
+                            onSetMode(option)
+                        },
+                        trailingIcon = {
+                            if (option == mode) {
+                                Icon(Icons.Outlined.Check, contentDescription = "Выбрано")
+                            }
+                        },
+                    )
+                }
+            }
         }
         IconButton(onClick = onQuickSettings) {
             Icon(Icons.Outlined.FormatSize, contentDescription = "Шрифт и оформление")
@@ -885,8 +1145,11 @@ private fun ReaderTopBar(
         IconButton(onClick = onSettings) {
             Icon(Icons.Outlined.Tune, contentDescription = "Настройки")
         }
-        IconButton(onClick = onHideChrome) {
-            Icon(Icons.Outlined.VisibilityOff, contentDescription = "Скрыть панели")
+        IconButton(onClick = onToggleFullscreen) {
+            Icon(
+                if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                contentDescription = if (fullscreen) "Выйти из полноэкранного режима" else "Полноэкранный режим",
+            )
         }
     }
 }
@@ -895,7 +1158,7 @@ private fun ReaderTopBar(
 private fun ReaderBottomBar(
     chapter: String,
     percent: Float,
-    mode: ReadingMode,
+    mode: DesktopReaderMode,
     pageLabel: String? = null,
     settings: ReaderSettings,
     onSeek: (Float) -> Unit,
@@ -951,7 +1214,7 @@ private fun ReaderBottomBar(
                     formatPercent(percent)
                 }
                 Text(
-                    "$progressText · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
+                    "$progressText · ${mode.label.lowercase()}",
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -985,16 +1248,20 @@ private fun ReaderFullscreenOverlay(
     settings: ReaderSettings,
     percent: Float,
     onSeek: (Float) -> Unit,
+    onDesk: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val clock = rememberClock()
+    val overlayText = if (onDesk) Color(0xFFF0E2CD).copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val barTrack = if (onDesk) Color.White.copy(alpha = 0.20f) else null
+    val barProgress = if (onDesk) Color(0xFFD8B783) else null
     Box(modifier) {
         if (settings.fullscreenClock) {
             Text(
                 clock,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp),
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = overlayText,
             )
         }
         if (settings.fullscreenProgress) {
@@ -1008,9 +1275,15 @@ private fun ReaderFullscreenOverlay(
                 Text(
                     formatPercent(percent),
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = overlayText,
                 )
-                SeekableProgressBar(percent, onSeek, Modifier.padding(top = 6.dp))
+                SeekableProgressBar(
+                    percent,
+                    onSeek,
+                    Modifier.padding(top = 6.dp),
+                    trackColor = barTrack,
+                    progressColor = barProgress,
+                )
             }
         }
     }
@@ -1109,8 +1382,16 @@ private fun ScrollReader(
     val bodyStyle = readerTextStyle(settings)
     val headingColor = MaterialTheme.colorScheme.primary
     val containerWidth = 760.dp
+    val currentOnClearSelection by rememberUpdatedState(onClearSelection)
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { currentOnClearSelection() })
+            },
+        contentAlignment = Alignment.TopCenter,
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.widthIn(max = containerWidth).fillMaxHeight(),
@@ -1290,7 +1571,7 @@ private fun buildParagraphText(text: String, links: List<NoteLink>, display: Not
                 addStringAnnotation(NOTE_TAG, encodeNoteForUi(link), start, end)
                 addStyle(
                     SpanStyle(
-                        color = Color(0xFF7C6BD6),
+                        color = NoteLinkColor,
                         baselineShift = if (superscript) BaselineShift.Superscript else null,
                         textDecoration = TextDecoration.Underline,
                         fontWeight = FontWeight.Medium,
@@ -1385,6 +1666,7 @@ private fun PageReader(
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
     onClearSelection: () -> Unit,
+    onPageTurn: () -> Unit,
     onImageOpen: (ChapterImage) -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
@@ -1392,12 +1674,25 @@ private fun PageReader(
     val headingSize = (settings.fontSizeSp * 1.3f).sp
     val bodyStyle = readerTextStyle(settings)
     val currentPosition by rememberUpdatedState(position)
+    val currentOnClearSelection by rememberUpdatedState(onClearSelection)
+    val currentOnPageTurn by rememberUpdatedState(onPageTurn)
 
     val layouts = remember(parsed, settings.paragraphGap, settings.firstLineIndent) {
         layoutBook(parsed, indent = if (settings.firstLineIndent) "\u2003\u2003" else "", paragraphGap = settings.paragraphGap)
     }
     val texts = remember(layouts, headingSize, headingColor) {
         layouts.map { it.toAnnotatedString(headingSize, headingColor) }
+    }
+    // Для измерения строк важны стили ссылок на примечания: верхний индекс
+    // делает строку выше, и без него текст на странице вылезал за нижнее поле.
+    val measureTexts = remember(texts, parsed, layouts, settings.noteDisplay) {
+        texts.mapIndexed { index, text ->
+            text.withNoteLinkStyles(
+                parsed.chapters.getOrNull(index),
+                layouts.getOrNull(index),
+                settings.noteDisplay,
+            )
+        }
     }
     val pageCache = remember { com.reader.app.ui.PageCache(com.reader.app.desktop.AppDirs.cachePages) }
     val lineCache = remember(settings.fontSizeSp, settings.lineHeight, settings.font, settings.fontWeight, settings.align) {
@@ -1471,7 +1766,7 @@ private fun PageReader(
             outgoingIndex = null
         }
 
-        LaunchedEffect(widthPx, heightPx, texts, bodyStyle) {
+        LaunchedEffect(widthPx, heightPx, texts, measureTexts, bodyStyle) {
             paginating = true
             pages = emptyList()
             val anchorPosition = currentPosition
@@ -1501,7 +1796,7 @@ private fun PageReader(
                         height = heightPx,
                         lineCache = lineCache,
                         measureLines = { index, text ->
-                            measureChapterLines(text, measurer, widthPx, bodyStyle)
+                            measureChapterLines(measureTexts.getOrNull(index) ?: text, measurer, widthPx, bodyStyle)
                         },
                         anchor = anchorPosition.chapterIndex to anchorOffset,
                         hyphenate = settings.hyphenation,
@@ -1552,8 +1847,10 @@ private fun PageReader(
             if (pages.isEmpty() || spreads.isEmpty()) return
             val current = pageToSpreadIndex(pages, spreads).getOrElse(pageIndex) { 0 }
             val next = (current + delta).coerceIn(0, spreads.lastIndex)
+            if (next == current) return
             pageIndex = spreads[next].startIndex
             onPosition(pages[pageIndex].toPosition(layouts))
+            currentOnPageTurn()
         }
 
         LaunchedEffect(layouts, onPosition, spreads) {
@@ -1561,13 +1858,21 @@ private fun PageReader(
                 if (pages.isNotEmpty() && spreads.isNotEmpty()) {
                     val current = pageToSpreadIndex(pages, spreads).getOrElse(pageIndex) { 0 }
                     val next = (current + delta).coerceIn(0, spreads.lastIndex)
+                    if (next == current) return@registerStep
                     pageIndex = spreads[next].startIndex
                     onPosition(pages[pageIndex].toPosition(layouts))
+                    currentOnPageTurn()
                 }
             }
         }
 
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { currentOnClearSelection() })
+                },
+        ) {
             if (paginating && pages.isEmpty()) {
                 Column(
                     Modifier.align(Alignment.Center),
@@ -1577,19 +1882,23 @@ private fun PageReader(
                     Text("Разбиваем на страницы…", modifier = Modifier.padding(top = 10.dp))
                 }
             } else {
+                val edgeWidth = settings.pageMarginHorizontal.dp + 48.dp
                 Row(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(
-                            horizontal = settings.pageMarginHorizontal.dp,
-                            vertical = settings.pageMarginVertical.dp,
-                        ),
+                    Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { step(-1) }, enabled = currentSpreadIndex > 0) {
-                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "Назад")
-                    }
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxSize()) {
+                    PageTurnEdge(
+                        direction = -1,
+                        enabled = currentSpreadIndex > 0,
+                        onClick = { step(-1) },
+                        modifier = Modifier.width(edgeWidth).fillMaxHeight(),
+                    )
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(vertical = settings.pageMarginVertical.dp),
+                    ) {
                         if (columns > 1) {
                             val spread = spreads.getOrNull(currentSpreadIndex)
                             if (spread != null) {
@@ -1724,17 +2033,46 @@ private fun PageReader(
                         }
                         }
                     }
-                    IconButton(onClick = { step(1) }, enabled = currentSpreadIndex < spreads.lastIndex) {
-                        Icon(Icons.Outlined.ChevronRight, contentDescription = "Вперёд")
-                    }
+                    PageTurnEdge(
+                        direction = 1,
+                        enabled = currentSpreadIndex < spreads.lastIndex,
+                        onClick = { step(1) },
+                        modifier = Modifier.width(edgeWidth).fillMaxHeight(),
+                    )
                 }
             }
         }
     }
 }
 
+/** Полоса у края страницы: тап в любом её месте перелистывает книгу. */
 @Composable
-private fun PageLeaf(
+private fun PageTurnEdge(
+    direction: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = if (enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+    }
+    Box(
+        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (direction < 0) Icons.Outlined.ChevronLeft else Icons.Outlined.ChevronRight,
+            contentDescription = if (direction < 0) "Назад" else "Вперёд",
+            tint = tint,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@Composable
+internal fun PageLeaf(
     page: ReaderPage,
     pagePosition: BookPosition,
     book: Book,
@@ -1946,7 +2284,7 @@ private fun PageText(
                     addStringAnnotation(NOTE_TAG, encodeNoteForUi(link), start, end)
                     addStyle(
                         SpanStyle(
-                            color = Color(0xFF7C6BD6),
+                            color = NoteLinkColor,
                             baselineShift = if (superscript) BaselineShift.Superscript else null,
                             textDecoration = TextDecoration.Underline,
                             fontWeight = FontWeight.Medium,
@@ -2044,6 +2382,14 @@ private fun TtsBar(
         )
     }
 }
+
+/** Название режима для меню и строки состояния. */
+internal val DesktopReaderMode.label: String
+    get() = when (this) {
+        DesktopReaderMode.Scroll -> "Прокрутка"
+        DesktopReaderMode.Pages -> "Страницы"
+        DesktopReaderMode.Book -> "Книга"
+    }
 
 /** Имя закладки по умолчанию: глава, а если её нет — короткий фрагмент. */
 private fun bookmarkDefaultName(chapterTitle: String?, text: String, limit: Int = 60): String {

@@ -258,7 +258,7 @@ internal fun DesktopSelectionActionBar(
     }
 }
 
-/** Выбор цветов-меток для новой или существующей цитаты. */
+/** Выбор цвета-метки для новой или существующей цитаты. */
 @Composable
 internal fun QuoteColorsDialog(
     colorNames: Map<QuoteColor, String>,
@@ -266,18 +266,16 @@ internal fun QuoteColorsDialog(
     onConfirm: (List<QuoteColor>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var picked by remember { mutableStateOf(initial.toSet()) }
+    var picked by remember { mutableStateOf(initial.firstOrNull() ?: QuoteColor.Default) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Цвета цитаты") },
+        title = { Text("Цвет цитаты") },
         text = {
             Column {
                 QuoteColor.entries.forEach { color ->
                     FilterChip(
-                        selected = color in picked,
-                        onClick = {
-                            picked = if (color in picked) picked - color else picked + color
-                        },
+                        selected = picked == color,
+                        onClick = { picked = color },
                         label = { Text(colorNames[color] ?: color.name) },
                         leadingIcon = {
                             Box(
@@ -293,8 +291,7 @@ internal fun QuoteColorsDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = picked.isNotEmpty(),
-                onClick = { onConfirm(picked.toList()) },
+                onClick = { onConfirm(listOf(picked)) },
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },

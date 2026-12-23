@@ -58,6 +58,27 @@ class DesktopStatsTest {
     }
 
     @Test
+    fun `display order puts unlocked first and then started locked`() {
+        val today = LocalDate.of(2026, 5, 10)
+        val data = ProgressData(
+            days = mapOf(today.toString() to DayStats(readSeconds = 3700)),
+            unlocked = mapOf("read_first" to 200L, "streak_3" to 100L),
+        )
+        val ordered = DesktopGamification.sortForDisplay(DesktopGamification.evaluate(data, today))
+        val firstLocked = ordered.indexOfFirst { !it.unlocked }
+        assertTrue(firstLocked > 0)
+        assertTrue(ordered.take(firstLocked).all { it.unlocked })
+        assertTrue(ordered.drop(firstLocked).none { it.unlocked })
+        assertEquals(listOf("read_first", "streak_3"), ordered.take(2).map { it.def.id })
+        val locked = ordered.drop(firstLocked)
+        val expectedLocked = locked.sortedWith(
+            compareByDescending<DesktopAchievementState> { it.progress > 0f }
+                .thenByDescending { it.progress },
+        )
+        assertEquals(expectedLocked.map { it.def.id }, locked.map { it.def.id })
+    }
+
+    @Test
     fun `year heatmap covers count of days`() {
         val today = LocalDate.of(2026, 5, 10)
         val cells = DesktopGamification.yearHeatmapCells(ProgressData(), today)

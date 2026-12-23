@@ -67,9 +67,10 @@ import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderTheme
-import com.reader.app.data.ReadingMode
 import com.reader.app.data.TranslationLanguage
 import com.reader.app.desktop.AppState
+import com.reader.app.desktop.DesktopReaderMode
+import com.reader.app.desktop.readerMode
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.TocEntry
 import com.reader.app.ui.SearchMatch
@@ -556,16 +557,14 @@ fun ReaderSettingsPanel(state: AppState, onDismiss: () -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Text("Режим", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                FilterChip(
-                    selected = settings.mode == ReadingMode.Scroll,
-                    onClick = { state.updateReader { it.copy(mode = ReadingMode.Scroll) } },
-                    label = { Text("Прокрутка") },
-                )
-                FilterChip(
-                    selected = settings.mode == ReadingMode.Pages,
-                    onClick = { state.updateReader { it.copy(mode = ReadingMode.Pages) } },
-                    label = { Text("Страницы") },
-                )
+                val mode = state.settings.readerMode
+                DesktopReaderMode.entries.forEach { option ->
+                    FilterChip(
+                        selected = mode == option,
+                        onClick = { state.setReaderMode(option) },
+                        label = { Text(option.label) },
+                    )
+                }
             }
 
             SettingRow("Тема") {

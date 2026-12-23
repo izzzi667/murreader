@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,7 +58,6 @@ import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderTheme
-import com.reader.app.data.ReadingMode
 import com.reader.app.data.StartScreen
 import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.TranslationEngine
@@ -67,6 +68,8 @@ import com.reader.app.data.formatSpeechDictionaryRows
 import com.reader.app.data.parseSpeechDictionaryRows
 import com.reader.app.desktop.AppDirs
 import com.reader.app.desktop.AppState
+import com.reader.app.desktop.DesktopReaderMode
+import com.reader.app.desktop.readerMode
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -92,40 +95,49 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
         "Копия",
         "О программе",
     )
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "К чтению")
-                }
-            }
-            Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        }
-        ScrollableTabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
-            tabs.forEachIndexed { index, title ->
-                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
-            }
-        }
+    // На широком мониторе настройки не растягиваются на всю ширину: колонка
+    // ограничена 760 dp и центрируется, как на планшете в Android-версии.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .fillMaxHeight(),
         ) {
-            when (tab) {
-                0 -> ReadingSettings(state)
-                1 -> ScreenSettings(state)
-                2 -> LibrarySettings(state)
-                3 -> ProgressSettings(state)
-                4 -> TtsSettings(state)
-                5 -> NotesSettings(state)
-                6 -> ServicesSettings(state)
-                7 -> SyncSettings(state)
-                8 -> BackupSettings(state)
-                9 -> AboutSettings(state)
+            Row(
+                Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "К чтению")
+                    }
+                }
+                Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            }
+            ScrollableTabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
+                }
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+            ) {
+                when (tab) {
+                    0 -> ReadingSettings(state)
+                    1 -> ScreenSettings(state)
+                    2 -> LibrarySettings(state)
+                    3 -> ProgressSettings(state)
+                    4 -> TtsSettings(state)
+                    5 -> NotesSettings(state)
+                    6 -> ServicesSettings(state)
+                    7 -> SyncSettings(state)
+                    8 -> BackupSettings(state)
+                    9 -> AboutSettings(state)
+                }
             }
         }
     }
@@ -151,17 +163,15 @@ private fun ReadingSettings(state: AppState) {
         }
     }
     SettingRow("Режим чтения") {
+        val mode = state.settings.readerMode
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-                selected = settings.mode == ReadingMode.Scroll,
-                onClick = { state.updateReader { it.copy(mode = ReadingMode.Scroll) } },
-                label = { Text("Прокрутка") },
-            )
-            FilterChip(
-                selected = settings.mode == ReadingMode.Pages,
-                onClick = { state.updateReader { it.copy(mode = ReadingMode.Pages) } },
-                label = { Text("Страницы") },
-            )
+            DesktopReaderMode.entries.forEach { option ->
+                FilterChip(
+                    selected = mode == option,
+                    onClick = { state.setReaderMode(option) },
+                    label = { Text(option.label) },
+                )
+            }
         }
     }
     SettingRow("Размер шрифта") {

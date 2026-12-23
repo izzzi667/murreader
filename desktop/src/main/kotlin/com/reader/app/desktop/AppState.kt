@@ -10,6 +10,7 @@ import com.reader.app.data.QuoteCard
 import com.reader.app.data.DriveAuthManager
 import com.reader.app.data.KosyncConflict
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingMode
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
@@ -100,6 +101,24 @@ class AppState(val scope: CoroutineScope) {
 
     fun updateReader(transform: (ReaderSettings) -> ReaderSettings) {
         settingsStore.update { it.copy(reader = transform(it.reader)) }
+        settings = settingsStore.current
+    }
+
+    /** Переключает режим чтения на десктопе, включая книжный разворот. */
+    fun setReaderMode(mode: DesktopReaderMode) {
+        settingsStore.update { current ->
+            when (mode) {
+                DesktopReaderMode.Book -> current.copy(bookMode = true)
+                DesktopReaderMode.Pages -> current.copy(
+                    bookMode = false,
+                    reader = current.reader.copy(mode = ReadingMode.Pages),
+                )
+                DesktopReaderMode.Scroll -> current.copy(
+                    bookMode = false,
+                    reader = current.reader.copy(mode = ReadingMode.Scroll),
+                )
+            }
+        }
         settings = settingsStore.current
     }
 

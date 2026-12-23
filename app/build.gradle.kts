@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val appVersion = providers.gradleProperty("appVersion").get()
+
 // Параметры release-подписи берутся из переменных окружения или локального
 // keystore.properties (не коммитится). В репозитории нет ключей и паролей.
 val signingProperties = Properties().apply {
@@ -37,7 +39,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 31
-        versionName = "0.5.9"
+        versionName = appVersion
     }
 
     signingConfigs {

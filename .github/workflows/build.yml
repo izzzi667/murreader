@@ -1,0 +1,264 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+env:
+  JAVA_VERSION: '21'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform 35
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^appVersion=//p' gradle.properties | tr -d '\r')"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Тег ${GITHUB_REF_NAME} не совпадает с appVersion=${version} в gradle.properties"
+            exit 1
+          fi
+
+      - name: Run Android unit tests
+        run: ./gradlew testDebugUnitTest
+
+      # Подпись релиза должна быть стабильной между версиями, иначе Android
+      # не даёт установить новый APK поверх старого. Ключ хранится в секретах
+      # репозитория (base64 PKCS12) и не попадает в исходники.
+      - name: Prepare release signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_STORE_BASE64: ${{ secrets.MURREADER_RELEASE_STORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.MURREADER_RELEASE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_STORE_BASE64}" ] || [ -z "${RELEASE_STORE_PASSWORD}" ]; then
+            echo "::error::Не заданы секреты MURREADER_RELEASE_STORE_BASE64 и/или MURREADER_RELEASE_STORE_PASSWORD"
+            exit 1
+          fi
+          echo "${RELEASE_STORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/murreader-release.jks"
+          chmod 600 "${RUNNER_TEMP}/murreader-release.jks"
+          {
+            echo "MURREADER_RELEASE_STORE_FILE=${RUNNER_TEMP}/murreader-release.jks"
+            echo "MURREADER_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
+            echo "MURREADER_RELEASE_KEY_ALIAS=murreader"
+            echo "MURREADER_RELEASE_KEY_PASSWORD=${RELEASE_STORE_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: ./gradlew assembleDebug
+
+      - name: Build signed release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./gradlew assembleRelease
+
+      - name: Verify release signature
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
+            app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "MurReader-${GITHUB_REF_NAME}.apk"
+
+      - name: Upload debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: murreader-android-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: murreader-android-release
+          path: MurReader-*.apk
+          if-no-files-found: error
+
+  desktop-linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Install DEB packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev fakeroot
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run desktop tests and build DEB
+        run: ./gradlew :desktop:test :desktop:packageDeb
+
+      - name: Collect Linux packages
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          files=(desktop/build/compose/binaries/main/deb/*.deb)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::DEB-пакет не собран"
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            name="MurReader-${GITHUB_REF_NAME}"
+          else
+            name="MurReader"
+          fi
+          cp "${files[0]}" "dist/${name}-linux-amd64.deb"
+          tar -C desktop/build/compose/binaries/main/app -czf "dist/${name}-linux-x64.tar.gz" MurReader
+          ls -lh dist
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: murreader-desktop-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop-platforms:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            task: ':desktop:packageMsi'
+            glob: desktop/build/compose/binaries/main/msi/*.msi
+            ext: msi
+            artifact: murreader-desktop-windows
+          - os: macos-latest
+            platform: macos
+            task: ':desktop:packageDmg'
+            glob: desktop/build/compose/binaries/main/dmg/*.dmg
+            ext: dmg
+            artifact: murreader-desktop-macos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Make gradlew executable
+        shell: bash
+        run: chmod +x ./gradlew
+
+      - name: Package application
+        shell: bash
+        run: ./gradlew ${{ matrix.task }}
+
+      - name: Collect package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          files=(${{ matrix.glob }})
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::Пакет для ${{ matrix.platform }} не собран"
+            exit 1
+          fi
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            suffix="macos-$(uname -m)"
+          else
+            suffix="windows-x64"
+          fi
+          cp "${files[0]}" "dist/MurReader-${GITHUB_REF_NAME}-${suffix}.${{ matrix.ext }}"
+          ls -lh dist
+
+      - name: Upload desktop package
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ android, desktop-linux, desktop-platforms ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: murreader-*
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh dist
+
+      - name: Remove legacy debug asset from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release delete-asset "${GITHUB_REF_NAME}" app-debug.apk --yes || true
+          fi
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true

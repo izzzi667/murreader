@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.reader.app.data.ProgressData
 import com.reader.app.desktop.AchievementCategory
 import com.reader.app.desktop.AppState
@@ -64,6 +67,7 @@ fun StatsScreen(state: AppState) {
     val today = remember { LocalDate.now() }
     val derived = remember(data, today) { DesktopGamification.derive(data, today) }
     val achievements = remember(data, today) { DesktopGamification.evaluate(data, today) }
+    val orderedAchievements = remember(achievements) { DesktopGamification.sortForDisplay(achievements) }
     val yearCells = remember(data, today) { DesktopGamification.yearHeatmapCells(data, today) }
     var selected by remember { mutableStateOf<DesktopAchievementState?>(null) }
     var category by remember { mutableStateOf<AchievementCategory?>(null) }
@@ -162,12 +166,42 @@ fun StatsScreen(state: AppState) {
                     }
                 }
                 val columns = yearCells.chunked(7)
+                val monthLabels = listOf(
+                    "янв.", "февр.", "март", "апр.", "май", "июнь",
+                    "июль", "авг.", "сент.", "окт.", "нояб.", "дек.",
+                )
+                val weekLabels = remember(columns, monthLabels) {
+                    var lastMonth = -1
+                    columns.mapIndexed { index, week ->
+                        val marker = week.firstOrNull { it.inYear && it.date.dayOfMonth == 1 }?.date
+                            ?: if (index == 0) week.firstOrNull { it.inYear }?.date else null
+                        val month = marker?.monthValue
+                        if (month != null && month != lastMonth) {
+                            lastMonth = month
+                            monthLabels.getOrElse(month - 1) { "" }
+                        } else {
+                            ""
+                        }
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    columns.forEach { week ->
+                    columns.forEachIndexed { weekIndex, week ->
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                weekLabels.getOrElse(weekIndex) { "" },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 8.sp,
+                                lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .height(12.dp)
+                                    .wrapContentWidth(Alignment.Start, unbounded = true),
+                            )
                             week.forEach { cell ->
                                 Box(
                                     Modifier
@@ -234,7 +268,7 @@ fun StatsScreen(state: AppState) {
                 }
             }
         }
-        val visible = achievements.filter { category == null || it.def.category == category }
+        val visible = orderedAchievements.filter { category == null || it.def.category == category }
         visible.chunked(3).forEach { rowItems ->
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -242,7 +276,7 @@ fun StatsScreen(state: AppState) {
                         AchievementCard(
                             achievement = achievement,
                             modifier = Modifier.weight(1f),
-                            onClick = { selected = achievement },
+                            onClick = { if (achievement.unlocked) selected = achievement },
                         )
                     }
                     repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
@@ -252,38 +286,38 @@ fun StatsScreen(state: AppState) {
         item { Spacer(Modifier.height(8.dp)) }
     }
 
-    selected?.let { achievement ->
+    selected?.takeIf { it.unlocked }?.let { achievement ->
         AlertDialog(
             onDismissRequest = { selected = null },
-            title = { Text(achievement.def.title) },
+            title = { Text(achievement.def.title, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ResourceImage(
-                            "ach/${achievement.def.artName}.webp",
-                            achievement.def.title,
-                            Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)),
-                        )
-                        Column {
-                            Text(achievement.def.desc)
-                            Text(
-                                "${achievement.def.category.label} · ${achievement.def.tier.label}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Text(
-                        if (achievement.unlocked) "Получено" else "Прогресс: ${(achievement.progress * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (achievement.unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ResourceImage(
+                        "ach/${achievement.def.artName}.webp",
+                        achievement.def.title,
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(18.dp)),
                     )
-                    if (!achievement.unlocked) {
-                        LinearProgressIndicator(
-                            progress = { achievement.progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    Text(
+                        achievement.def.desc,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        "${achievement.def.category.label} · ${achievement.def.tier.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Получено",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             },
             confirmButton = {
@@ -402,10 +436,17 @@ private fun AchievementCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val notStarted = achievement.progress <= 0f
     Surface(
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = achievement.unlocked, onClick = onClick),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (achievement.unlocked) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
         border = if (achievement.unlocked) {
             androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
         } else null,
@@ -420,12 +461,21 @@ private fun AchievementCard(
                     .size(54.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
             ) {
-                ResourceImage(
-                    "ach/${achievement.def.artName}.webp",
-                    achievement.def.title,
-                    Modifier.fillMaxSize().alpha(if (achievement.unlocked) 1f else 0.35f),
-                )
+                if (achievement.unlocked) {
+                    ResourceImage(
+                        "ach/${achievement.def.artName}.webp",
+                        achievement.def.title,
+                        Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        achievement.def.icon,
+                        fontSize = 26.sp,
+                        modifier = Modifier.alpha(if (notStarted) 0.38f else 0.65f),
+                    )
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -434,7 +484,11 @@ private fun AchievementCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (achievement.unlocked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (achievement.unlocked) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (notStarted) 0.38f else 0.65f)
+                    },
                 )
                 Text(
                     achievement.def.desc,
@@ -443,16 +497,15 @@ private fun AchievementCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!achievement.unlocked) {
-                    LinearProgressIndicator(
-                        progress = { achievement.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(4.dp),
-                    )
-                } else {
-                    Text(
+                when {
+                    achievement.unlocked -> Text(
                         "Получено",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                    !notStarted -> LinearProgressIndicator(
+                        progress = { achievement.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(4.dp),
                     )
                 }
             }

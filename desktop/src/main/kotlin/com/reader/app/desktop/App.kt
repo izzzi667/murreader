@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -65,7 +68,11 @@ import kotlinx.coroutines.withContext
 
 /** Корневой экран: боковая навигация или открытая книга поверх неё. */
 @Composable
-fun AppRoot(state: AppState) {
+fun AppRoot(
+    state: AppState,
+    windowFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         val text = state.message ?: return@LaunchedEffect
@@ -136,7 +143,12 @@ fun AppRoot(state: AppState) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             if (book != null) {
-                ReaderScreen(state, book)
+                ReaderScreen(
+                    state = state,
+                    book = book,
+                    windowFullscreen = windowFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                )
             } else {
                 Row(Modifier.fillMaxSize()) {
                     Column(
@@ -285,14 +297,17 @@ private fun NavItem(
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(start = 14.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(16.dp)
+                        .widthIn(min = 16.dp)
+                        .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         badge,
-                        fontSize = 8.sp,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimary,
                         maxLines = 1,

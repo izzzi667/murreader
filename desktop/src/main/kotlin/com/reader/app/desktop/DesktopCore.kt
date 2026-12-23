@@ -73,6 +73,9 @@ fun restrictToOwner(file: File) {
     }
 }
 
+/** Режим чтения на десктопе: к двум общим режимам добавлен книжный разворот. */
+enum class DesktopReaderMode { Scroll, Pages, Book }
+
 /** Настройки десктопного приложения: общая модель чтения плюс десктопные разделы. */
 @Serializable
 data class DesktopSettings(
@@ -80,6 +83,11 @@ data class DesktopSettings(
         ttsEngine = TtsEngine.Silero,
         progressBlockEnabled = true,
     ),
+    /**
+     * Книжный разворот — только десктопный режим. Базовый режим из [reader]
+     * при этом сохраняется для Android и возвращается при выходе из книги.
+     */
+    val bookMode: Boolean = false,
     val opdsCatalogs: List<OpdsCatalog> = listOf(
         OpdsCatalog(
             id = "lib-ru-moshkov",
@@ -96,6 +104,16 @@ data class DesktopSettings(
     val updatesSkippedVersion: String = "",
     val drive: DriveSettings = DriveSettings(),
 )
+
+/** Действующий режим чтения с учётом книжного разворота. */
+val DesktopSettings.readerMode: DesktopReaderMode
+    get() = if (bookMode) DesktopReaderMode.Book else when (reader.mode) {
+        com.reader.app.data.ReadingMode.Scroll -> DesktopReaderMode.Scroll
+        com.reader.app.data.ReadingMode.Pages -> DesktopReaderMode.Pages
+    }
+
+/** Оба постраничных режима хранят одну и ту же позицию страницы. */
+val DesktopReaderMode.usesPages: Boolean get() = this != DesktopReaderMode.Scroll
 
 /** Настройки синхронизации через Google Drive (OAuth и выбор данных). */
 @Serializable

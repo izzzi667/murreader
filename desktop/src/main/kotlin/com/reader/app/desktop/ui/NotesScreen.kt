@@ -87,7 +87,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(NotesSort.Newest) }
     var cardSort by remember { mutableStateOf(QuoteCardsSort.Newest) }
-    var colorFilter by remember { mutableStateOf<Set<QuoteColor>>(emptySet()) }
+    var colorFilter by remember { mutableStateOf<QuoteColor?>(null) }
     var exportMenu by remember { mutableStateOf(false) }
     var deleteQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var editingQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
@@ -118,7 +118,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
 
     val quotes = notes.quotes.flatMap { (bookId, list) -> list.map { bookId to it } }
         .filter { (_, quote) ->
-            (colorFilter.isEmpty() || quote.displayColors.any { it in colorFilter }) &&
+            (colorFilter == null || colorFilter in quote.displayColors) &&
                 (query.isBlank() || quote.text.contains(query, true) || quote.bookTitle.contains(query, true))
         }
         .sortedWith(
@@ -241,9 +241,9 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
             Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 QuoteColor.entries.forEach { color ->
                     FilterChip(
-                        selected = color in colorFilter,
+                        selected = colorFilter == color,
                         onClick = {
-                            colorFilter = if (color in colorFilter) colorFilter - color else colorFilter + color
+                            colorFilter = if (colorFilter == color) null else color
                         },
                         label = { Text(quoteColorNames(state)[color] ?: color.name) },
                         leadingIcon = {
@@ -251,8 +251,8 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                         },
                     )
                 }
-                if (colorFilter.isNotEmpty()) {
-                    TextButton(onClick = { colorFilter = emptySet() }) { Text("Сбросить") }
+                if (colorFilter != null) {
+                    TextButton(onClick = { colorFilter = null }) { Text("Сбросить") }
                 }
             }
             if (quotes.isEmpty()) {
@@ -799,7 +799,7 @@ private fun QuoteEditDialog(
 ) {
     var text by remember(quote.id) { mutableStateOf(quote.text) }
     var comment by remember(quote.id) { mutableStateOf(quote.comment) }
-    var picked by remember(quote.id) { mutableStateOf(quote.displayColors.toSet()) }
+    var picked by remember(quote.id) { mutableStateOf(quote.displayColors.firstOrNull() ?: QuoteColor.Default) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Изменить цитату") },
@@ -823,10 +823,8 @@ private fun QuoteEditDialog(
                 )
                 QuoteColor.entries.forEach { color ->
                     FilterChip(
-                        selected = color in picked,
-                        onClick = {
-                            picked = if (color in picked) picked - color else picked + color
-                        },
+                        selected = picked == color,
+                        onClick = { picked = color },
                         label = { Text(colorNames[color] ?: color.name) },
                         leadingIcon = {
                             Box(
@@ -846,7 +844,7 @@ private fun QuoteEditDialog(
                 onClick = {
                     onSave(
                         text.trim(),
-                        picked.toList().ifEmpty { listOf(QuoteColor.Default) },
+                        listOf(picked),
                         comment.trim(),
                     )
                 },

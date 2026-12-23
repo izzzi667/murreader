@@ -1,9 +1,12 @@
 package com.reader.app.desktop.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,13 +56,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.data.Book
@@ -70,8 +85,58 @@ import com.reader.app.desktop.AppState
 import com.reader.app.desktop.LocalProgress
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.ln
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+
+/** Тёплая библиотечная палитра корешков, не зависящая от темы. */
+private val SpinePalette = listOf(
+    Color(0xFF7A5A3A),
+    Color(0xFF5B6B4A),
+    Color(0xFF6B4A5A),
+    Color(0xFF3F5A6B),
+    Color(0xFF8B5E34),
+    Color(0xFF4F5A3A),
+    Color(0xFF5A4A6B),
+    Color(0xFF7B4A3A),
+)
+
+private val BookmarkRibbonColors = listOf(
+    Color(0xFFC94C4C),
+    Color(0xFFD9A441),
+    Color(0xFF4C8C8C),
+    Color(0xFFB05A8A),
+)
+
+private fun bookColorIndex(book: Book): Int =
+    (book.id + book.title).hashCode() and 0x7fffffff
+
+/** Толщина корешка растёт с объёмом книги (по размеру файла). */
+private fun spineWidthFor(book: Book): Dp {
+    val kb = (book.sizeBytes.coerceAtLeast(1024L) / 1024.0).toFloat()
+    val ratio = (ln(kb.toDouble()).toFloat() / ln(6000f)).coerceIn(0f, 1f)
+    return (26f + 32f * ratio).dp
+}
+
+private fun packShelfRows(books: List<Book>, available: Dp, gap: Dp): List<List<Book>> {
+    val rows = mutableListOf<List<Book>>()
+    var current = mutableListOf<Book>()
+    var used = 0.dp
+    books.forEach { book ->
+        val width = spineWidthFor(book)
+        val addition = if (current.isEmpty()) width else width + gap
+        if (current.isNotEmpty() && used + addition > available) {
+            rows += current
+            current = mutableListOf(book)
+            used = width
+        } else {
+            current += book
+            used += addition
+        }
+    }
+    if (current.isNotEmpty()) rows += current
+    return rows
+}
 
 /** Фильтр библиотеки по статусу чтения. */
 private enum class LibraryFilter(val label: String) {
@@ -515,135 +580,385 @@ private fun BooksShelf(
     bookmarkCounts: Map<String, Int>,
     onDelete: (Book) -> Unit,
 ) {
-    val ribbonColors = listOf(
-        Color(0xFFC62828),
-        Color(0xFF2E7D32),
-        Color(0xFF1565C0),
-        Color(0xFF6A1B9A),
-    )
-    LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
-        items(books.chunked(7)) { row ->
-            Column {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.height(240.dp)) {
-                    items(row, key = { it.id }) { book ->
-                        val color = remember(book.id) {
-                            val palette = listOf(
-                                Color(0xFF6D4C41), Color(0xFF5D4037), Color(0xFF455A64), Color(0xFF4E342E),
-                                Color(0xFF37474F), Color(0xFF7B1FA2), Color(0xFF00695C), Color(0xFFC62828),
-                                Color(0xFF283593), Color(0xFFEF6C00),
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val gap = 4.dp
+        val available = (maxWidth - 48.dp).coerceAtLeast(120.dp)
+        val rows = remember(books, available, gap) { packShelfRows(books, available, gap) }
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            items(rows, key = { it.first().id }) { row ->
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        row.forEach { book ->
+                            BookSpine(
+                                book = book,
+                                width = spineWidthFor(book),
+                                progress = progress[book.id],
+                                bookmarkCount = bookmarkCounts[book.id] ?: 0,
+                                onClick = { state.openBookAnimated(book) },
+                                onToggleLiked = {
+                                    state.library.update(book.copy(liked = !book.liked))
+                                    if (!book.liked) state.recordFeature("like")
+                                },
                             )
-                            palette[(book.title.hashCode() and Int.MAX_VALUE) % palette.size]
-                        }
-                        val spineWidth = (30 + (book.sizeBytes / 120_000).coerceIn(0L, 22L).toInt()).dp
-                        val spineHeight = (150 + (book.title.length * 3).coerceIn(0, 60)).dp
-                        val ribbonCount = (bookmarkCounts[book.id] ?: 0).coerceAtMost(4)
-                        Column(
-                            Modifier.width(spineWidth).height(240.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            if (ribbonCount > 0) {
-                                Row(
-                                    Modifier.height(22.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    repeat(ribbonCount) { index ->
-                                        Box(
-                                            Modifier
-                                                .width(5.dp)
-                                                .height(22.dp)
-                                                .background(ribbonColors[index % ribbonColors.size]),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Spacer(Modifier.height(22.dp))
-                            }
-                            Box(
-                                Modifier
-                                    .width(spineWidth)
-                                    .height(spineHeight)
-                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                color.copy(alpha = 0.72f),
-                                                color,
-                                                color.copy(alpha = 0.62f),
-                                            ),
-                                        ),
-                                    )
-                                    .clickable { state.openBookAnimated(book) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // Бинты на корешке.
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(top = 18.dp)
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(Color.Black.copy(alpha = 0.18f)),
-                                )
-                                Box(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 18.dp)
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(Color.Black.copy(alpha = 0.18f)),
-                                )
-                                Text(
-                                    book.title,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        // Текст измеряется как горизонтальная строка высотой корешка,
-                                        // а затем поворачивается: иначе в узком корешке видны пара букв.
-                                        .layout { measurable, constraints ->
-                                            val placeable = measurable.measure(
-                                                Constraints(
-                                                    maxWidth = constraints.maxHeight,
-                                                    maxHeight = constraints.maxWidth,
-                                                ),
-                                            )
-                                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                                placeable.place(
-                                                    (constraints.maxWidth - placeable.width) / 2,
-                                                    (constraints.maxHeight - placeable.height) / 2,
-                                                )
-                                            }
-                                        }
-                                        .rotate(-90f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                )
-                                if (book.liked) {
-                                    Icon(
-                                        Icons.Filled.Favorite,
-                                        contentDescription = "Понравилась",
-                                        tint = Color(0xFFFF6B8A),
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(2.dp)
-                                            .size(14.dp),
-                                    )
-                                }
-                                if ((progress[book.id]?.percent ?: 0f) > 0f) {
-                                    Box(
-                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                    )
-                                }
-                            }
                         }
                     }
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                ),
+                            ),
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookSpine(
+    book: Book,
+    width: Dp,
+    progress: LocalProgress?,
+    bookmarkCount: Int,
+    onClick: () -> Unit,
+    onToggleLiked: () -> Unit,
+) {
+    val hash = remember(book.id, book.title) { bookColorIndex(book) }
+    val title = book.title.ifBlank { "Без названия" }
+    val compactTitle = title.length > 34
+    val titleStyle = (if (compactTitle) {
+        MaterialTheme.typography.labelSmall
+    } else {
+        MaterialTheme.typography.labelMedium
+    }).copy(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Medium,
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.55f),
+            offset = Offset(0.8f, 0.8f),
+            blurRadius = 1.5f,
+        ),
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val textWidth = with(density) {
+        measurer.measure(title, style = titleStyle, maxLines = 1, softWrap = false)
+            .size.width.toDp()
+    }
+    val neededHeight = textWidth + 76.dp
+    // Высота ограничена, чтобы длинные названия не вытягивали полку.
+    val height = maxOf((112 + hash % 44).dp, neededHeight).coerceAtMost(300.dp)
+    val base = SpinePalette[hash % SpinePalette.size]
+    val textColor = Color(0xFFFFE7B5)
+    val ribbonHeight = if (bookmarkCount > 0) 22.dp else 0.dp
+    val heartHeight = if (book.liked) 22.dp else 0.dp
+    val topExtra = maxOf(ribbonHeight, heartHeight)
+    val spineShape = RoundedCornerShape(
+        topStart = 6.dp,
+        topEnd = 6.dp,
+        bottomStart = 3.dp,
+        bottomEnd = 3.dp,
+    )
+
+    Box(
+        Modifier
+            .width(width)
+            .height(height + topExtra),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (bookmarkCount > 0) {
+            val shown = minOf(bookmarkCount, 3)
+            val ribbonGap = 2.dp
+            val ribbonWidth = ((width - 6.dp - ribbonGap * (shown - 1).toFloat()) / shown.toFloat())
+                .coerceIn(4.dp, 9.dp)
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .height(ribbonHeight),
+                horizontalArrangement = Arrangement.spacedBy(ribbonGap),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                repeat(shown) { index ->
+                    val ribbonColor = BookmarkRibbonColors[(index + hash) % BookmarkRibbonColors.size]
+                    Canvas(
+                        Modifier
+                            .width(ribbonWidth)
+                            .height(ribbonHeight),
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val ribbon = Path().apply {
+                            moveTo(0f, h)
+                            lineTo(0f, h * 0.08f)
+                            lineTo(w * 0.5f, h * 0.28f)
+                            lineTo(w, h * 0.08f)
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(ribbon, ribbonColor)
+                        drawLine(
+                            Color.White.copy(alpha = 0.25f),
+                            Offset(w * 0.25f, h * 0.2f),
+                            Offset(w * 0.25f, h),
+                            strokeWidth = w * 0.14f,
+                        )
+                        drawLine(
+                            Color.Black.copy(alpha = 0.18f),
+                            Offset(w * 0.78f, h * 0.2f),
+                            Offset(w * 0.78f, h),
+                            strokeWidth = w * 0.12f,
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .width(width)
+                .height(height)
+                .shadow(4.dp, spineShape)
+                .clip(spineShape)
+                .clipToBounds()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to lerp(base, Color.Black, 0.48f),
+                        0.14f to lerp(base, Color.Black, 0.18f),
+                        0.34f to lerp(base, Color.White, 0.22f),
+                        0.68f to base,
+                        1f to lerp(base, Color.Black, 0.45f),
+                    ),
+                )
+                .border(0.8.dp, Color.Black.copy(alpha = 0.18f), spineShape)
+                .clickable(onClick = onClick),
+        ) {
+            // Тонкая полотняная фактура обложки.
+            Canvas(Modifier.fillMaxSize()) {
+                val verticalStep = 2.4f * this.density
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(
+                        Color.White.copy(alpha = 0.026f),
+                        Offset(x, 0f),
+                        Offset(x, size.height),
+                        strokeWidth = 1f,
+                    )
+                    x += verticalStep
+                }
+                val horizontalStep = 5.2f * this.density
+                var y = 0f
+                while (y < size.height) {
+                    drawLine(
+                        Color.Black.copy(alpha = 0.018f),
+                        Offset(0f, y),
+                        Offset(size.width, y),
+                        strokeWidth = 1f,
+                    )
+                    y += horizontalStep
+                }
+            }
+            // Объёмная светотень по высоте корешка.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.14f),
+                            ),
+                        ),
+                    ),
+            )
+            // Каптал сверху.
+            Canvas(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(5.dp),
+            ) {
+                val segment = size.width / 5f
+                for (index in 0 until 5) {
+                    drawRect(
+                        if (index % 2 == 0) Color(0xFFE8D2AC) else lerp(base, Color.Black, 0.35f),
+                        topLeft = Offset(index * segment, 0f),
+                        size = Size(segment, size.height),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 5.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
+            // Каптал снизу.
+            Canvas(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(4.dp),
+            ) {
+                val segment = size.width / 4f
+                for (index in 0 until 4) {
+                    drawRect(
+                        if (index % 2 == 0) Color(0xFFDCC49C) else lerp(base, Color.Black, 0.38f),
+                        topLeft = Offset(index * segment, 0f),
+                        size = Size(segment, size.height),
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.Black.copy(alpha = 0.24f)),
+            )
+            // Бинты сверху и снизу.
+            listOf(13.dp, 20.dp).forEach { offset ->
                 Box(
                     Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = offset)
                         .fillMaxWidth()
-                        .height(10.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .height(2.dp)
+                        .background(Color.White.copy(alpha = 0.18f)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = offset + 2.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.Black.copy(alpha = 0.26f)),
+                )
+            }
+            listOf(13.dp, 20.dp).forEach { offset ->
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = offset)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = offset + 2.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.Black.copy(alpha = 0.22f)),
+                )
+            }
+            // Тонкие золотые линии.
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 30.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.65f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 33.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.32f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 30.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.65f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 33.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color(0xFFE3BD78).copy(alpha = 0.32f)),
+            )
+            Text(
+                text = title,
+                color = textColor,
+                style = titleStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(4.dp)
+                    // Сначала измеряем строку вдоль корешка и лишь потом поворачиваем:
+                    // иначе широкий слой текста обрезается границами корешка на десктопе.
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            Constraints(
+                                maxWidth = constraints.maxHeight,
+                                maxHeight = constraints.maxWidth,
+                            ),
+                        )
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.place(
+                                (constraints.maxWidth - placeable.width) / 2,
+                                (constraints.maxHeight - placeable.height) / 2,
+                            )
+                        }
+                    }
+                    .rotate(-90f),
+            )
+            val percent = progress?.percent ?: 0f
+            if (percent > 0f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+        if (book.liked) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .size(22.dp)
+                    .clickable(onClick = onToggleLiked),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Favorite,
+                    contentDescription = "Убрать из избранного",
+                    tint = Color(0xFFFF6B8A),
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }

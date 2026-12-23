@@ -311,14 +311,21 @@ fun BookCover(
 
 /** Тонкая полоска прогресса чтения. */
 @Composable
-fun ProgressLine(percent: Float, modifier: Modifier = Modifier) {
+fun ProgressLine(
+    percent: Float,
+    modifier: Modifier = Modifier,
+    trackColor: Color? = null,
+    progressColor: Color? = null,
+) {
+    val track = trackColor ?: MaterialTheme.colorScheme.surfaceVariant
+    val progress = progressColor ?: MaterialTheme.colorScheme.primary
     Box(modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
+        Box(Modifier.fillMaxSize().background(track))
         Box(
             Modifier
                 .fillMaxWidth(percent.coerceIn(0f, 1f))
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.primary),
+                .background(progress),
         )
     }
 }
@@ -329,6 +336,8 @@ fun SeekableProgressBar(
     percent: Float,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    trackColor: Color? = null,
+    progressColor: Color? = null,
 ) {
     Box(
         modifier
@@ -347,7 +356,12 @@ fun SeekableProgressBar(
             },
         contentAlignment = Alignment.Center,
     ) {
-        ProgressLine(percent, Modifier.fillMaxWidth())
+        ProgressLine(
+            percent,
+            Modifier.fillMaxWidth(),
+            trackColor = trackColor,
+            progressColor = progressColor,
+        )
     }
 }
 

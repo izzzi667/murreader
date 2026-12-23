@@ -271,6 +271,16 @@ object DesktopGamification {
         }
     }
 
+    /** Порядок достижений в интерфейсе: полученные первыми (свежие выше), затем начатые. */
+    fun sortForDisplay(states: List<DesktopAchievementState>): List<DesktopAchievementState> {
+        val unlocked = states.filter { it.unlocked }.sortedByDescending { it.unlockedAt }
+        val locked = states.filter { !it.unlocked }.sortedWith(
+            compareByDescending<DesktopAchievementState> { it.progress > 0f }
+                .thenByDescending { it.progress },
+        )
+        return unlocked + locked
+    }
+
     fun newlyUnlocked(data: ProgressData, today: LocalDate = LocalDate.now()): List<String> {
         val derived = derive(data, today)
         return achievements

@@ -130,6 +130,8 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
 Тот же код парсеров и чистой JVM-логики собирается в кроссплатформенное приложение
 на Compose Desktop для Linux, Windows и macOS (модуль `desktop`).
 
+![Книжный режим на десктопе](docs/screenshots/desktop-book.webp)
+
 ```bash
 # Запуск
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:run
@@ -142,12 +144,22 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:createDistributable
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:packageDeb   # нужен dpkg-deb
 ```
 
+В GitHub Actions (`.github/workflows/build.yml`) на push/PR собираются тесты Android и
+десктопа, debug APK и Linux-пакеты (`.deb` и `.tar.gz`); на тег `vX.Y.Z` — подписанный
+release APK и пакеты Windows MSI/macOS DMG в GitHub Release. Версия задаётся в
+`gradle.properties` (`appVersion`) и должна совпадать с тегом.
+
 Данные лежат в `~/.local/share/MurReader` (Linux), `%APPDATA%\MurReader` (Windows) или
 `~/Library/Application Support/MurReader` (macOS); путь можно переопределить переменной
 `MURREADER_HOME`. Индекс библиотеки совместим с Android-версией. В десктопной версии есть
 библиотека (включая полку, анимацию открытия и ленту «Продолжить чтение»), читалка с
-выделением текста мышью, цитатами, полноэкранным режимом, двумя колонками, перемоткой по
-прогрессу и просмотром иллюстраций, заметки с редактированием и шарингом,
+выделением текста мышью, цитатами, полноэкранным режимом (кнопка в верхней панели или
+F11 или двойной щелчок в центре), панелями, которые скрываются при перелистывании или
+щелчке по центру и появляются при наведении мыши на верхний/нижний край, листанием кликом по
+левому/правому краю, двумя колонками, **книжным разворотом** (третий режим: переплёт,
+бумага, 3D-перелистывание листа и ленты закладок; на ультрашироком экране разворот не
+растягивается, окно не сжимается ниже 1060×720 dp), перемоткой по прогрессу и просмотром
+иллюстраций, заметки с редактированием и шарингом,
 редактор фотоцитат, статистика с достижениями и картинками для шаринга, обновления на
 GitHub, ручная резервная копия, OPDS с обложками и крошками, системный TTS (при наличии
 `espeak-ng`/`espeak`, `say` или PowerShell) и Silero, KOSync и Google Drive (с

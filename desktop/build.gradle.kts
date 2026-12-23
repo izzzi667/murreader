@@ -95,6 +95,10 @@ dependencies {
     testImplementation(libs.kxml2)
 }
 
+val appVersion = providers.gradleProperty("appVersion").get()
+// jpackage для macOS требует, чтобы старшая версия была больше нуля.
+val macOSPackageVersion = if (appVersion.startsWith("0.")) "1.${appVersion.drop(2)}" else appVersion
+
 compose.desktop {
     application {
         mainClass = "com.reader.app.desktop.MainKt"
@@ -102,7 +106,11 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "MurReader"
-            packageVersion = "1.0.0"
+            packageVersion = appVersion
+            macOS {
+                packageVersion = macOSPackageVersion
+                dmgPackageVersion = macOSPackageVersion
+            }
             description = "Мурридер — уютная читалка книг"
             vendor = "MurReader"
         }

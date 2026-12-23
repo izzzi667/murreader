@@ -1,0 +1,12 @@
+Фоновые текстуры книжного режима сгенерированы локально в ComfyUI
+(модель Z-Image-Turbo, 23.12.2026) и распространяются вместе с приложением.
+
+desk_wood.webp — тёмный ореховый стол, вид сверху, мягкий свет.
+  Промпт: top-down photograph of an empty dark walnut wood tabletop, rich deep brown
+  wood grain, smooth polished surface, soft warm low-key ambient light from the upper
+  left, gentle shadows, moody cozy library atmosphere, no objects, no text.
+
+leather_cover.webp — тёмная кожа переплёта.
+  Промпт: dark espresso brown aged leather book cover texture, natural fine grain,
+  subtle creases and patina, antique bookbinding, flat top-down macro photograph,
+  soft even lighting, no text, no objects.
