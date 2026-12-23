@@ -46,6 +46,7 @@ object AppDirs {
     val books: File get() = dir("books")
     val covers: File get() = dir("covers")
     val cacheText: File get() = dir("cache/text")
+    val cachePages: File get() = dir("cache/pages")
     val quoteCards: File get() = dir("quote_cards")
     val quoteCardsMeta: File get() = File(data, "quote_cards.json")
     val stats: File get() = dir("stats")

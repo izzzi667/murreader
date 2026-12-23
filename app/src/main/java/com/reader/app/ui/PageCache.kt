@@ -1,6 +1,5 @@
 package com.reader.app.ui
 
-import android.util.LruCache
 import androidx.compose.ui.text.AnnotatedString
 import com.reader.app.data.ReaderSettings
 import com.reader.app.parser.ParsedBook
@@ -109,12 +108,15 @@ internal class PageCache(private val dir: File) {
 
 /** Разбивка в памяти на время сессии: переключение полноэкранного режима не пересчитывает её заново. */
 internal object PageMemoryCache {
-    private val cache = object : LruCache<String, List<ReaderPage>>(6) {}
+    private val cache = object : LinkedHashMap<String, List<ReaderPage>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ReaderPage>>?): Boolean =
+            size > 6
+    }
 
-    fun get(key: String): List<ReaderPage>? = cache.get(key)
+    fun get(key: String): List<ReaderPage>? = synchronized(cache) { cache[key] }
 
     fun put(key: String, pages: List<ReaderPage>) {
-        cache.put(key, pages)
+        synchronized(cache) { cache[key] = pages }
     }
 }
 

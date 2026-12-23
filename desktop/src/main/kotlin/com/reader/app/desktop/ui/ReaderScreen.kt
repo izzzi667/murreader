@@ -132,6 +132,7 @@ import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.withNoteDisplay
 import com.reader.app.ui.ChapterLayout
 import com.reader.app.ui.ChapterLineCache
+import com.reader.app.ui.PageMemoryCache
 import com.reader.app.ui.QuoteHighlight
 import com.reader.app.ui.ReaderPage
 import com.reader.app.ui.ReaderSelection
@@ -147,9 +148,12 @@ import com.reader.app.ui.layoutBook
 import com.reader.app.ui.localRange
 import com.reader.app.ui.localRangeOnPage
 import com.reader.app.ui.normalizeSelection
+import com.reader.app.ui.pageFingerprint
 import com.reader.app.ui.pageToSpreadIndex
 import com.reader.app.ui.rangeInParagraph
 import com.reader.app.ui.selectionText
+import com.reader.app.ui.toCachedPage
+import com.reader.app.ui.toReaderPage
 import com.reader.app.ui.trimmedQuote
 import com.reader.app.ui.measureChapterLines
 import com.reader.app.ui.paperTexture
@@ -631,8 +635,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                         translate(selectedText)
                     },
                     onShare = {
-                        clipboard.setText(AnnotatedString(selectedText))
-                        state.showMessage("Текст скопирован — вставьте его в нужное приложение")
+                        shareTextToFile(state, selectedText, "quote_${book.id.take(8)}.txt")
                         clearSelection()
                     },
                     onDismiss = ::clearSelection,
@@ -760,8 +763,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     translateTo(value.source, target)
                 },
                 onShare = { text ->
-                    clipboard.setText(AnnotatedString(text))
-                    state.showMessage("Перевод скопирован — вставьте его в нужное приложение")
+                    shareTextToFile(state, text, "translation.txt")
                 },
                 onDismiss = { translation = null },
             )
@@ -1397,6 +1399,7 @@ private fun PageReader(
     val texts = remember(layouts, headingSize, headingColor) {
         layouts.map { it.toAnnotatedString(headingSize, headingColor) }
     }
+    val pageCache = remember { com.reader.app.ui.PageCache(com.reader.app.desktop.AppDirs.cachePages) }
     val lineCache = remember(settings.fontSizeSp, settings.lineHeight, settings.font, settings.fontWeight, settings.align) {
         ChapterLineCache(parsed.chapters.size)
     }
@@ -1474,19 +1477,41 @@ private fun PageReader(
             val anchorPosition = currentPosition
             val anchorOffset = layouts.getOrNull(anchorPosition.chapterIndex)
                 ?.paragraphStarts?.getOrNull(anchorPosition.paragraphIndex) ?: 0
-            val result = withContext(Dispatchers.Default) {
-                paginateBook(
-                    chapters = parsed.chapters,
-                    layouts = layouts,
-                    chapterTexts = texts,
-                    height = heightPx,
-                    lineCache = lineCache,
-                    measureLines = { index, text ->
-                        measureChapterLines(text, measurer, widthPx, bodyStyle)
-                    },
-                    anchor = anchorPosition.chapterIndex to anchorOffset,
-                    hyphenate = settings.hyphenation,
-                )
+            val bookId = book.id
+            val fingerprint = pageFingerprint(
+                bookId = bookId,
+                fileSize = bookFile.length(),
+                fileModified = bookFile.lastModified(),
+                settings = settings,
+                width = widthPx,
+                height = heightPx,
+            )
+            val cached = PageMemoryCache.get(fingerprint)
+                ?: withContext(Dispatchers.IO) { pageCache.read(bookId, fingerprint) }
+                    ?.map { it.toReaderPage(parsed, texts) }
+                    ?.also { PageMemoryCache.put(fingerprint, it) }
+            val result = if (cached != null) {
+                cached
+            } else {
+                withContext(Dispatchers.Default) {
+                    paginateBook(
+                        chapters = parsed.chapters,
+                        layouts = layouts,
+                        chapterTexts = texts,
+                        height = heightPx,
+                        lineCache = lineCache,
+                        measureLines = { index, text ->
+                            measureChapterLines(text, measurer, widthPx, bodyStyle)
+                        },
+                        anchor = anchorPosition.chapterIndex to anchorOffset,
+                        hyphenate = settings.hyphenation,
+                    )
+                }.also { computed ->
+                    PageMemoryCache.put(fingerprint, computed)
+                    withContext(Dispatchers.IO) {
+                        pageCache.write(bookId, fingerprint, computed.map { it.toCachedPage() })
+                    }
+                }
             }
             val targetIndex = result.indexOfPosition(layouts, anchorPosition)
             pageIndex = targetIndex

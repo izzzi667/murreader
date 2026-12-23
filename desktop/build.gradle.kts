@@ -41,6 +41,7 @@ sourceSets {
             "com/reader/app/ui/BookSearch.kt",
             "com/reader/app/ui/ChapterLayout.kt",
             "com/reader/app/ui/Paginator.kt",
+            "com/reader/app/ui/PageCache.kt",
             "com/reader/app/ui/PaperTexture.kt",
             "com/reader/app/ui/QuoteHighlights.kt",
             "com/reader/app/ui/ReaderSelection.kt",
@@ -67,6 +68,7 @@ sourceSets {
             "com/reader/app/ui/BookSearchTest.kt",
             "com/reader/app/ui/QuoteHighlightsTest.kt",
             "com/reader/app/ui/ReaderSelectionTest.kt",
+            "com/reader/app/ui/PageCacheTest.kt",
         )
         // NotesTest опирается на helper из Android-тестов UI, которых нет в десктопном модуле.
         kotlin.exclude("com/reader/app/parser/NotesTest.kt")
