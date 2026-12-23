@@ -76,7 +76,13 @@ fun restrictToOwner(file: File) {
 @Serializable
 data class DesktopSettings(
     val reader: ReaderSettings = ReaderSettings(ttsEngine = TtsEngine.Silero),
-    val opdsCatalogs: List<OpdsCatalog> = emptyList(),
+    val opdsCatalogs: List<OpdsCatalog> = listOf(
+        OpdsCatalog(
+            id = "lib-ru-moshkov",
+            name = "Библиотека Максима Мошкова",
+            url = "http://lib.ru/opds/",
+        ),
+    ),
     val kosync: KosyncSettings = KosyncSettings(),
     val kosyncDeviceId: String = "",
     val lastBookId: String? = null,

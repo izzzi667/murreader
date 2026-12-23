@@ -1,7 +1,9 @@
 package com.reader.app.desktop.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +75,9 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
 
+/** Звено истории переходов внутри OPDS-каталога. */
+private data class OpdsCrumb(val title: String, val url: String)
+
 /**
  * OPDS-каталоги: список сохранённых адресов слева, просмотр фида справа,
  * скачивание книг прямо в библиотеку.
@@ -87,10 +94,11 @@ fun OpdsScreen(state: AppState) {
     var feed by remember { mutableStateOf<OpdsFeed?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var history by remember { mutableStateOf<List<String>>(emptyList()) }
+    var history by remember { mutableStateOf<List<OpdsCrumb>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var downloading by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloaded by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var editorTarget by remember { mutableStateOf<OpdsCatalog?>(null) }
     var editorVisible by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<OpdsCatalog?>(null) }
@@ -121,7 +129,12 @@ fun OpdsScreen(state: AppState) {
     }
 
     fun navigate(url: String) {
-        pageUrl?.let { current -> history = history + current }
+        pageUrl?.let { current ->
+            history = history + OpdsCrumb(
+                title = feed?.title?.takeIf { it.isNotBlank() } ?: catalog?.name ?: "Каталог",
+                url = current,
+            )
+        }
         requestUrl = url
         query = ""
     }
@@ -145,20 +158,42 @@ fun OpdsScreen(state: AppState) {
                         acquisition.mimeType,
                     )
                     try {
-                        state.library.importBook(download.fileName, download.file.inputStream())
+                        val result = state.library.importBook(
+                            download.fileName,
+                            download.file.inputStream(),
+                        )
+                        if (result is com.reader.app.desktop.DesktopLibrary.ImportResult.Imported) {
+                            entry.coverUrl?.let { coverUrl ->
+                                runCatching { client.fetchBytes(coverUrl, target) }
+                                    .getOrNull()
+                                    ?.let { bytes -> state.library.saveCover(result.book, bytes) }
+                            }
+                        }
+                        result
                     } finally {
                         download.file.delete()
                     }
                 }
             }.onSuccess { result ->
-                if (result is com.reader.app.desktop.DesktopLibrary.ImportResult.Imported) {
+                val book = (result as? com.reader.app.desktop.DesktopLibrary.ImportResult.Imported)?.book
+                if (book != null) {
+                    downloaded = downloaded + (acquisition.url to book.id)
                     state.recordFeature("opds")
                 }
                 state.showMessage(
-                    when (result) {
-                        is com.reader.app.desktop.DesktopLibrary.ImportResult.Imported -> "«${entry.title}» добавлена в библиотеку"
-                        com.reader.app.desktop.DesktopLibrary.ImportResult.Duplicate -> "«${entry.title}» уже есть в библиотеке"
-                        is com.reader.app.desktop.DesktopLibrary.ImportResult.Failed -> "Не удалось добавить: ${result.message}"
+                    text = when (result) {
+                        is com.reader.app.desktop.DesktopLibrary.ImportResult.Imported ->
+                            "«${entry.title}» добавлена в библиотеку"
+                        com.reader.app.desktop.DesktopLibrary.ImportResult.Duplicate ->
+                            "«${entry.title}» уже есть в библиотеке"
+                        is com.reader.app.desktop.DesktopLibrary.ImportResult.Failed ->
+                            "Не удалось добавить: ${result.message}"
+                    },
+                    actionLabel = if (book != null) "Открыть" else null,
+                    action = if (book != null) {
+                        { state.openBook(book) }
+                    } else {
+                        null
                     },
                 )
             }.onFailure { state.showMessage("Ошибка загрузки: ${it.message}") }
@@ -257,8 +292,8 @@ fun OpdsScreen(state: AppState) {
                             onClick = {
                                 val previous = history.lastOrNull() ?: return@IconButton
                                 history = history.dropLast(1)
-                                requestUrl = previous
-                                pageUrl = previous
+                                requestUrl = previous.url
+                                pageUrl = previous.url
                             },
                         ) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Назад") }
                         Column(Modifier.weight(1f)) {
@@ -300,6 +335,44 @@ fun OpdsScreen(state: AppState) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Обновить")
                         }
                     }
+                    if (history.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            history.forEachIndexed { index, crumb ->
+                                TextButton(
+                                    onClick = {
+                                        requestUrl = crumb.url
+                                        pageUrl = crumb.url
+                                        history = history.take(index)
+                                    },
+                                ) {
+                                    Text(
+                                        crumb.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    "›",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                feed?.title ?: catalog.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                    }
                     HorizontalDivider()
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -319,9 +392,14 @@ fun OpdsScreen(state: AppState) {
                                 OpdsEntryRow(
                                     entry = entry,
                                     catalog = catalog,
+                                    client = client,
                                     downloading = downloading,
+                                    downloaded = downloaded,
                                     onNavigate = { navigate(it) },
                                     onDownload = { entryValue, acquisition -> download(entryValue, acquisition) },
+                                    onOpenBook = { id ->
+                                        state.books.firstOrNull { it.id == id }?.let(state::openBook)
+                                    },
                                 )
                             }
                             feed?.nextUrl?.let { next ->
@@ -372,10 +450,22 @@ fun OpdsScreen(state: AppState) {
 private fun OpdsEntryRow(
     entry: OpdsEntry,
     catalog: OpdsCatalog,
+    client: OpdsClient,
     downloading: Set<String>,
+    downloaded: Map<String, String>,
     onNavigate: (String) -> Unit,
     onDownload: (OpdsEntry, OpdsAcquisition) -> Unit,
+    onOpenBook: (String) -> Unit,
 ) {
+    var cover by remember(entry.id, entry.coverUrl) {
+        mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    }
+    LaunchedEffect(entry.id, entry.coverUrl) {
+        val url = entry.coverUrl ?: return@LaunchedEffect
+        cover = runCatching {
+            withContext(Dispatchers.IO) { client.fetchBytes(url, catalog) }
+        }.getOrNull()?.let(::decodeImage)
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -385,6 +475,32 @@ private fun OpdsEntryRow(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (entry.coverUrl != null) {
+            Box(
+                Modifier
+                    .size(width = 56.dp, height = 76.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = cover
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = entry.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(entry.title, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             entry.author?.let {
@@ -404,17 +520,27 @@ private fun OpdsEntryRow(
             Text("Раздел →", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
         entry.acquisitions.forEach { acquisition ->
-            TextButton(
-                enabled = acquisition.url !in downloading,
-                onClick = { onDownload(entry, acquisition) },
-                modifier = Modifier.padding(start = 6.dp),
-            ) {
-                if (acquisition.url in downloading) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Outlined.CloudDownload, null, Modifier.size(16.dp))
+            val downloadedBookId = downloaded[acquisition.url]
+            if (downloadedBookId != null) {
+                TextButton(
+                    onClick = { onOpenBook(downloadedBookId) },
+                    modifier = Modifier.padding(start = 6.dp),
+                ) {
+                    Text("Открыть")
                 }
-                Text(" ${acquisition.formatLabel()}", modifier = Modifier.padding(start = 4.dp))
+            } else {
+                TextButton(
+                    enabled = acquisition.url !in downloading,
+                    onClick = { onDownload(entry, acquisition) },
+                    modifier = Modifier.padding(start = 6.dp),
+                ) {
+                    if (acquisition.url in downloading) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.CloudDownload, null, Modifier.size(16.dp))
+                    }
+                    Text(" ${acquisition.formatLabel()}", modifier = Modifier.padding(start = 4.dp))
+                }
             }
         }
     }

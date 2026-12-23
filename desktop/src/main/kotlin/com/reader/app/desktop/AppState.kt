@@ -71,6 +71,8 @@ class AppState(val scope: CoroutineScope) {
     var openingBook by mutableStateOf<Book?>(null)
         private set
     var message by mutableStateOf<String?>(null)
+    var messageActionLabel by mutableStateOf<String?>(null)
+    var messageAction by mutableStateOf<(() -> Unit)?>(null)
 
     /** Позиция, с которой нужно открыть следующую книгу (переход из заметки или поиска). */
     var pendingPosition by mutableStateOf<BookPosition?>(null)
@@ -100,8 +102,14 @@ class AppState(val scope: CoroutineScope) {
         settings = settingsStore.current
     }
 
-    fun showMessage(text: String?) {
+    fun showMessage(
+        text: String?,
+        actionLabel: String? = null,
+        action: (() -> Unit)? = null,
+    ) {
         message = text
+        messageActionLabel = actionLabel
+        messageAction = action
     }
 
     /** Открытие книги из библиотеки с короткой анимацией раскрытия обложки. */

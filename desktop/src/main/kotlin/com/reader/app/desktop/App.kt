@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,10 +61,15 @@ import com.reader.app.desktop.ui.StatsScreen
 fun AppRoot(state: AppState) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
-        state.message?.let {
-            snackbar.showSnackbar(it)
-            state.showMessage(null)
+        val text = state.message ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            message = text,
+            actionLabel = state.messageActionLabel,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            state.messageAction?.invoke()
         }
+        state.showMessage(null)
     }
     // «Стартовый экран: последняя книга» из настроек.
     LaunchedEffect(Unit) {
