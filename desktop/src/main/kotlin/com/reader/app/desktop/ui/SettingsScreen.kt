@@ -1,6 +1,8 @@
 package com.reader.app.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.Icons
@@ -23,8 +26,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.reader.app.data.AccentColor
+import com.reader.app.data.AppIconTheme
 import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.KosyncChecksum
 import com.reader.app.data.KosyncConflict
@@ -47,6 +51,7 @@ import com.reader.app.data.LibrarySort
 import com.reader.app.data.LibraryViewMode
 import com.reader.app.data.PageTurn
 import com.reader.app.data.ProgressDisplay
+import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderFontWeight
@@ -73,7 +78,18 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Читалка", "Библиотека", "Сервисы", "Синхронизация", "Копия", "О программе")
+    val tabs = listOf(
+        "Читалка",
+        "Экран",
+        "Библиотека",
+        "Прогресс",
+        "Озвучка",
+        "Заметки",
+        "Сервисы",
+        "Синхронизация",
+        "Копия",
+        "О программе",
+    )
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
@@ -86,7 +102,7 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
             }
             Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         }
-        TabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
+        ScrollableTabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
             tabs.forEachIndexed { index, title ->
                 Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
             }
@@ -99,11 +115,15 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
         ) {
             when (tab) {
                 0 -> ReadingSettings(state)
-                1 -> LibrarySettings(state)
-                2 -> ServicesSettings(state)
-                3 -> SyncSettings(state)
-                4 -> BackupSettings(state)
-                5 -> AboutSettings(state)
+                1 -> ScreenSettings(state)
+                2 -> LibrarySettings(state)
+                3 -> ProgressSettings(state)
+                4 -> TtsSettings(state)
+                5 -> NotesSettings(state)
+                6 -> ServicesSettings(state)
+                7 -> SyncSettings(state)
+                8 -> BackupSettings(state)
+                9 -> AboutSettings(state)
             }
         }
     }
@@ -113,23 +133,6 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
 private fun ReadingSettings(state: AppState) {
     val settings = state.settings.reader
     SectionTitle("Оформление текста")
-    SettingRow("Тема") {
-        DropdownPicker(settings.theme, ReaderTheme.entries, ::themeLabel) { value ->
-            state.updateReader { it.copy(theme = value) }
-        }
-    }
-    SettingRow("Акцент") {
-        DropdownPicker(settings.accent, AccentColor.entries, {
-            when (it) {
-                AccentColor.Default -> "Тёплый по умолчанию"
-                AccentColor.Amber -> "Янтарный"
-                AccentColor.Rose -> "Розовый"
-                AccentColor.Sage -> "Шалфей"
-                AccentColor.Sky -> "Небо"
-                AccentColor.Lilac -> "Сирень"
-            }
-        }) { value -> state.updateReader { it.copy(accent = value) } }
-    }
     SettingRow("Шрифт") {
         DropdownPicker(settings.font, ReaderFont.entries, ::fontLabel) { value ->
             state.updateReader { it.copy(font = value) }
@@ -181,21 +184,6 @@ private fun ReadingSettings(state: AppState) {
             label = { Text(if (settings.firstLineIndent) "Вкл." else "Выкл.") },
         )
     }
-    SettingRow("Цель чтения, мин в день") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = {
-                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes - 5).coerceAtLeast(0)) }
-            }) { Text("−") }
-            Text(
-                if (settings.dailyGoalMinutes <= 0) "Без цели" else "${settings.dailyGoalMinutes} мин",
-                modifier = Modifier.width(76.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            TextButton(onClick = {
-                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes + 5).coerceAtMost(240)) }
-            }) { Text("+") }
-        }
-    }
     SettingRow("Переносы слов") {
         FilterChip(
             selected = settings.hyphenation,
@@ -214,11 +202,6 @@ private fun ReadingSettings(state: AppState) {
             }
         }
     }
-    SettingRow("Текстура фона") {
-        DropdownPicker(settings.texture, com.reader.app.data.PaperTexture.entries, ::textureLabel) { value ->
-            state.updateReader { it.copy(texture = value) }
-        }
-    }
     SettingRow("Перелистывание") {
         DropdownPicker(settings.pageTurn, PageTurn.entries, ::pageTurnLabel) { value ->
             state.updateReader { it.copy(pageTurn = value) }
@@ -229,13 +212,45 @@ private fun ReadingSettings(state: AppState) {
             state.updateReader { it.copy(noteDisplay = value) }
         }
     }
-    SettingRow("Прогресс") {
-        DropdownPicker(settings.progressDisplay, ProgressDisplay.entries, {
+
+}
+
+@Composable
+private fun ScreenSettings(state: AppState) {
+    val settings = state.settings.reader
+    SectionTitle("Тема и фон")
+    SettingRow("Тема") {
+        DropdownPicker(settings.theme, ReaderTheme.entries, ::themeLabel) { value ->
+            state.updateReader { it.copy(theme = value) }
+        }
+    }
+    SettingRow("Акцент") {
+        DropdownPicker(settings.accent, AccentColor.entries, {
             when (it) {
-                ProgressDisplay.Percent -> "Процентом"
-                ProgressDisplay.Pages -> "Страницами"
+                AccentColor.Default -> "Тёплый по умолчанию"
+                AccentColor.Amber -> "Янтарный"
+                AccentColor.Rose -> "Розовый"
+                AccentColor.Sage -> "Шалфей"
+                AccentColor.Sky -> "Небо"
+                AccentColor.Lilac -> "Сирень"
             }
-        }) { value -> state.updateReader { it.copy(progressDisplay = value) } }
+        }) { value -> state.updateReader { it.copy(accent = value) } }
+    }
+    SettingRow("Тема иконок") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppIconTheme.entries.forEach { theme ->
+                FilterChip(
+                    selected = settings.iconTheme == theme,
+                    onClick = { state.updateReader { it.copy(iconTheme = theme) } },
+                    label = { Text(if (theme == AppIconTheme.Cat) "Кошачьи" else "Обычные") },
+                )
+            }
+        }
+    }
+    SettingRow("Текстура фона") {
+        DropdownPicker(settings.texture, com.reader.app.data.PaperTexture.entries, ::textureLabel) { value ->
+            state.updateReader { it.copy(texture = value) }
+        }
     }
     SettingRow("Две колонки в альбомной ориентации") {
         FilterChip(
@@ -281,6 +296,107 @@ private fun ReadingSettings(state: AppState) {
             label = { Text(if (settings.fullscreenProgress) "Вкл." else "Выкл.") },
         )
     }
+}
+
+@Composable
+private fun ProgressSettings(state: AppState) {
+    val settings = state.settings.reader
+    var confirmReset by remember { mutableStateOf(false) }
+    SectionTitle("Прогресс")
+    SettingRow("Показывать раздел «Прогресс»") {
+        FilterChip(
+            selected = settings.progressBlockEnabled,
+            onClick = { state.updateReader { it.copy(progressBlockEnabled = !settings.progressBlockEnabled) } },
+            label = { Text(if (settings.progressBlockEnabled) "Вкл." else "Выкл.") },
+        )
+    }
+    Text(
+        "Прогресс и достижения хранятся локально и синхронизируются через Google Drive.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SectionTitle("Цель чтения")
+    SettingRow("Минут в день") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = {
+                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes - 5).coerceAtLeast(0)) }
+            }) { Text("−") }
+            Text(
+                if (settings.dailyGoalMinutes <= 0) "Без цели" else "${settings.dailyGoalMinutes} мин",
+                modifier = Modifier.width(76.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = {
+                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes + 5).coerceAtMost(240)) }
+            }) { Text("+") }
+        }
+    }
+    SettingRow("Показывать прогресс") {
+        DropdownPicker(settings.progressDisplay, ProgressDisplay.entries, {
+            when (it) {
+                ProgressDisplay.Percent -> "Процентом"
+                ProgressDisplay.Pages -> "Страницами"
+            }
+        }) { value -> state.updateReader { it.copy(progressDisplay = value) } }
+    }
+    TextButton(onClick = { confirmReset = true }) {
+        Text("Сбросить статистику и достижения", color = MaterialTheme.colorScheme.error)
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Сбросить статистику?") },
+            text = { Text("Серии, время чтения и достижения будут удалены. Это действие нельзя отменить.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    state.statsStore.resetAll()
+                    state.showMessage("Статистика сброшена")
+                }) { Text("Сбросить", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("Отмена") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun NotesSettings(state: AppState) {
+    val settings = state.settings.reader
+    SectionTitle("Цвета цитат")
+    QuoteColor.entries.forEach { color ->
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .background(quoteColorValue(color), RoundedCornerShape(7.dp)),
+            )
+            OutlinedTextField(
+                value = settings.quoteColorNames[color].orEmpty(),
+                onValueChange = { value ->
+                    state.updateReader {
+                        it.copy(quoteColorNames = it.quoteColorNames + (color to value))
+                    }
+                },
+                placeholder = { Text(quoteColorNames(state)[color] ?: color.name) },
+                label = { Text("Название цвета") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Text(
+        "Пустое название — используется стандартное. Названия показываются в заметках и в меню цитаты.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp),
+    )
 }
 
 @Composable
@@ -370,6 +486,15 @@ private fun SyncSettings(state: AppState) {
                 KosyncConflict.Ask -> "Спрашивать"
             }
         }) { value -> state.updateSettings { it.copy(kosync = kosync.copy(conflict = value)) } }
+    }
+    SettingRow("Быстрая синхронизация прогресса") {
+        FilterChip(
+            selected = state.settings.reader.fastSyncEnabled,
+            onClick = {
+                state.updateReader { it.copy(fastSyncEnabled = !state.settings.reader.fastSyncEnabled) }
+            },
+            label = { Text(if (state.settings.reader.fastSyncEnabled) "Вкл." else "Выкл.") },
+        )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
         Button(
@@ -545,7 +670,7 @@ private fun SyncSettings(state: AppState) {
 }
 
 @Composable
-private fun ServicesSettings(state: AppState) {
+private fun TtsSettings(state: AppState) {
     val settings = state.settings.reader
     SectionTitle("Озвучка")
     val scope = rememberCoroutineScope()
@@ -735,7 +860,11 @@ private fun ServicesSettings(state: AppState) {
         Text("Добавить слово")
     }
 
-    HorizontalDivider(Modifier.padding(vertical = 18.dp))
+}
+
+@Composable
+private fun ServicesSettings(state: AppState) {
+    val settings = state.settings.reader
     SectionTitle("Перевод выделенного текста")
     SettingRow("Сервис") {
         DropdownPicker(settings.translationEngine, TranslationEngine.entries, {
@@ -793,6 +922,7 @@ private fun ServicesSettings(state: AppState) {
         )
     }
 }
+
 
 @Composable
 private fun BackupSettings(state: AppState) {

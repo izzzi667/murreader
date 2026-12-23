@@ -115,6 +115,7 @@ import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.PageTurn
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ProgressDisplay
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.TtsSegment
@@ -912,7 +913,7 @@ private fun ReaderBottomBar(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (pageLabel != null) {
+                if (pageLabel != null && settings.progressDisplay == ProgressDisplay.Percent) {
                     Text(
                         pageLabel,
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -934,8 +935,15 @@ private fun ReaderBottomBar(
                 )
             }
             if (settings.showProgress) {
+                val progressText = if (
+                    settings.progressDisplay == ProgressDisplay.Pages && pageLabel != null
+                ) {
+                    pageLabel
+                } else {
+                    formatPercent(percent)
+                }
                 Text(
-                    "${formatPercent(percent)} · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
+                    "$progressText · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

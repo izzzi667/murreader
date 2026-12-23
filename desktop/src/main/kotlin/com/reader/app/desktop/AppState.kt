@@ -217,7 +217,7 @@ class AppState(val scope: CoroutineScope) {
         if (!kosync.configured) return
         pushJob?.cancel()
         pushJob = scope.launch {
-            delay(PUSH_DELAY_MS)
+            delay(if (settings.reader.fastSyncEnabled) 1_000L else PUSH_DELAY_MS)
             withContext(Dispatchers.IO) { kosync.push(book, position, percent) }
         }
     }

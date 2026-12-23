@@ -75,7 +75,10 @@ fun restrictToOwner(file: File) {
 /** Настройки десктопного приложения: общая модель чтения плюс десктопные разделы. */
 @Serializable
 data class DesktopSettings(
-    val reader: ReaderSettings = ReaderSettings(ttsEngine = TtsEngine.Silero),
+    val reader: ReaderSettings = ReaderSettings(
+        ttsEngine = TtsEngine.Silero,
+        progressBlockEnabled = true,
+    ),
     val opdsCatalogs: List<OpdsCatalog> = listOf(
         OpdsCatalog(
             id = "lib-ru-moshkov",

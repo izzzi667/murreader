@@ -46,8 +46,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.reader.app.data.AppIconTheme
 import com.reader.app.data.StartScreen
 import com.reader.app.desktop.ui.BookOpeningOverlay
+import com.reader.app.desktop.ui.CatIcon
 import com.reader.app.desktop.ui.DesktopTtsMiniPlayer
 import com.reader.app.desktop.ui.LibraryScreen
 import com.reader.app.desktop.ui.NotesScreen
@@ -99,6 +101,11 @@ fun AppRoot(state: AppState) {
             state.statsStore.setListening(state.tts.active && state.tts.playing, id)
         }
     }
+    LaunchedEffect(state.settings.reader.progressBlockEnabled) {
+        if (!state.settings.reader.progressBlockEnabled && state.section == AppSection.Stats) {
+            state.navigate(AppSection.Library)
+        }
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             if (book != null) {
@@ -125,26 +132,28 @@ fun AppRoot(state: AppState) {
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             )
                         }
-                        NavItem(Icons.Outlined.MenuBook, "Книги", state.section == AppSection.Library, libraryBooks.size.takeIf { it > 0 }?.toString()) {
+                        NavItem(Icons.Outlined.MenuBook, "Книги", state.section == AppSection.Library, libraryBooks.size.takeIf { it > 0 }?.toString(), catName = "book", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Library)
                         }
-                        NavItem(Icons.Outlined.People, "Авторы", state.section == AppSection.Authors, authorCount.takeIf { it > 0 }?.toString()) {
+                        NavItem(Icons.Outlined.People, "Авторы", state.section == AppSection.Authors, authorCount.takeIf { it > 0 }?.toString(), catName = "description", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Authors)
                         }
-                        NavItem(Icons.Outlined.FormatQuote, "Цитаты", state.section == AppSection.Quotes, quoteCount.takeIf { it > 0 }?.toString()) {
+                        NavItem(Icons.Outlined.FormatQuote, "Цитаты", state.section == AppSection.Quotes, quoteCount.takeIf { it > 0 }?.toString(), catName = "format_quote", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Quotes)
                         }
-                        NavItem(Icons.Outlined.Bookmarks, "Закладки", state.section == AppSection.Bookmarks, bookmarkCount.takeIf { it > 0 }?.toString()) {
+                        NavItem(Icons.Outlined.Bookmarks, "Закладки", state.section == AppSection.Bookmarks, bookmarkCount.takeIf { it > 0 }?.toString(), catName = "bookmark", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Bookmarks)
                         }
-                        NavItem(Icons.Outlined.EmojiEvents, "Прогресс", state.section == AppSection.Stats) {
-                            state.navigate(AppSection.Stats)
+                        if (state.settings.reader.progressBlockEnabled) {
+                            NavItem(Icons.Outlined.EmojiEvents, "Прогресс", state.section == AppSection.Stats, catName = "view_week", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
+                                state.navigate(AppSection.Stats)
+                            }
                         }
-                        NavItem(Icons.Outlined.CloudDownload, "OPDS", state.section == AppSection.Opds) {
+                        NavItem(Icons.Outlined.CloudDownload, "OPDS", state.section == AppSection.Opds, catName = "cloud", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Opds)
                         }
                         Spacer(Modifier.weight(1f))
-                        NavItem(Icons.Outlined.Settings, "Настройки", state.section == AppSection.Settings) {
+                        NavItem(Icons.Outlined.Settings, "Настройки", state.section == AppSection.Settings, catName = "settings", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Settings)
                         }
                     }
@@ -214,6 +223,8 @@ private fun NavItem(
     label: String,
     selected: Boolean,
     badge: String? = null,
+    catName: String? = null,
+    useCatIcons: Boolean = false,
     onClick: () -> Unit,
 ) {
     val content = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
@@ -227,12 +238,21 @@ private fun NavItem(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
-            Icon(
-                icon,
-                contentDescription = label,
-                modifier = Modifier.size(22.dp),
-                tint = content,
-            )
+            if (useCatIcons && catName != null) {
+                CatIcon(
+                    name = catName,
+                    contentDescription = label,
+                    modifier = Modifier.size(22.dp),
+                    tint = content,
+                )
+            } else {
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(22.dp),
+                    tint = content,
+                )
+            }
             if (badge != null) {
                 Box(
                     Modifier
