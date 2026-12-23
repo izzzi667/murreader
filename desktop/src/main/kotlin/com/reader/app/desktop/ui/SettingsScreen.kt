@@ -230,6 +230,13 @@ private fun ReadingSettings(state: AppState) {
             }
         }) { value -> state.updateReader { it.copy(progressDisplay = value) } }
     }
+    SettingRow("Две колонки в альбомной ориентации") {
+        FilterChip(
+            selected = settings.twoColumnLandscape,
+            onClick = { state.updateReader { it.copy(twoColumnLandscape = !settings.twoColumnLandscape) } },
+            label = { Text(if (settings.twoColumnLandscape) "Вкл." else "Выкл.") },
+        )
+    }
     SectionTitle("Строка состояния")
     SettingRow("Часы") {
         FilterChip(

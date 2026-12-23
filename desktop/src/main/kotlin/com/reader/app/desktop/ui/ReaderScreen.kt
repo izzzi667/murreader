@@ -135,6 +135,7 @@ import com.reader.app.ui.ReaderSelection
 import com.reader.app.ui.ReaderTextSelectionBinding
 import com.reader.app.ui.SearchMatch
 import com.reader.app.ui.SelectionRegistry
+import com.reader.app.ui.buildPageSpreads
 import com.reader.app.ui.chapterOffsetToPosition
 import com.reader.app.ui.chapterTextOffset
 import com.reader.app.ui.compareBookPositions
@@ -143,6 +144,7 @@ import com.reader.app.ui.layoutBook
 import com.reader.app.ui.localRange
 import com.reader.app.ui.localRangeOnPage
 import com.reader.app.ui.normalizeSelection
+import com.reader.app.ui.pageToSpreadIndex
 import com.reader.app.ui.rangeInParagraph
 import com.reader.app.ui.selectionText
 import com.reader.app.ui.trimmedQuote
@@ -1368,39 +1370,59 @@ private fun PageReader(
     var knownPages by remember { mutableStateOf<List<ReaderPage>?>(null) }
     val turnProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(pageIndex, paginating, pages) {
-        if (knownPages !== pages) {
-            knownPages = pages
-            shownIndex = pageIndex
-            outgoingIndex = null
-            turnProgress.snapTo(1f)
-            return@LaunchedEffect
-        }
-        val old = shownIndex
-        if (pageIndex == old) return@LaunchedEffect
-        if (paginating || old !in pages.indices || pageIndex !in pages.indices) {
-            shownIndex = pageIndex
-            outgoingIndex = null
-            turnProgress.snapTo(1f)
-            return@LaunchedEffect
-        }
-        direction = if (pageIndex > old) 1 else -1
-        outgoingIndex = old
-        shownIndex = pageIndex
-        turnProgress.snapTo(0f)
-        turnProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(if (settings.pageTurn == PageTurn.Flip) 320 else 220),
-        )
-        outgoingIndex = null
-    }
-
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = if (settings.twoColumnLandscape && maxWidth > maxHeight) 2 else 1
+        val maxContentWidth = if (columns == 2) 1300.dp else 760.dp
+        val gutter = if (columns == 2) 24.dp else 0.dp
+        val columnWidth = (
+            minOf(maxWidth, maxContentWidth) -
+                settings.pageMarginHorizontal.dp * 2 -
+                gutter * (columns - 1).toFloat()
+            ) / columns
         val widthPx = with(density) {
-            (minOf(maxWidth, 760.dp) - settings.pageMarginHorizontal.dp * 2).roundToPx().coerceAtLeast(1)
+            columnWidth.coerceAtLeast(1.dp).roundToPx().coerceAtLeast(1)
         }
         val heightPx = with(density) {
             (maxHeight - settings.pageMarginVertical.dp * 2).roundToPx().coerceAtLeast(1)
+        }
+        val spreads = remember(pages, columns) { buildPageSpreads(pages, columns) }
+        val currentSpreadIndex = remember(spreads, pages, pageIndex) {
+            pageToSpreadIndex(pages, spreads).getOrElse(pageIndex) { 0 }
+        }
+
+        // Для двух колонок плавное перелистывание отключаем: разворот
+        // перерисовывается целиком, без анимации отдельного листа.
+        LaunchedEffect(pageIndex, paginating, pages, columns) {
+            if (columns > 1) {
+                shownIndex = pageIndex
+                outgoingIndex = null
+                turnProgress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            if (knownPages !== pages) {
+                knownPages = pages
+                shownIndex = pageIndex
+                outgoingIndex = null
+                turnProgress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            val old = shownIndex
+            if (pageIndex == old) return@LaunchedEffect
+            if (paginating || old !in pages.indices || pageIndex !in pages.indices) {
+                shownIndex = pageIndex
+                outgoingIndex = null
+                turnProgress.snapTo(1f)
+                return@LaunchedEffect
+            }
+            direction = if (pageIndex > old) 1 else -1
+            outgoingIndex = old
+            shownIndex = pageIndex
+            turnProgress.snapTo(0f)
+            turnProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(if (settings.pageTurn == PageTurn.Flip) 320 else 220),
+            )
+            outgoingIndex = null
         }
 
         LaunchedEffect(widthPx, heightPx, texts, bodyStyle) {
@@ -1438,8 +1460,20 @@ private fun PageReader(
             }
         }
 
-        LaunchedEffect(pages, pageIndex, paginating) {
-            onPageLabel(if (paginating || pages.isEmpty()) null else "${pageIndex + 1} / ${pages.size}")
+        LaunchedEffect(pages, pageIndex, paginating, spreads, currentSpreadIndex) {
+            onPageLabel(
+                if (paginating || pages.isEmpty()) {
+                    null
+                } else {
+                    val spread = spreads.getOrNull(currentSpreadIndex)
+                    when {
+                        spread == null -> null
+                        spread.pages.size > 1 ->
+                            "${spread.startIndex + 1}–${spread.startIndex + spread.pages.size} / ${pages.size}"
+                        else -> "${spread.startIndex + 1} / ${pages.size}"
+                    }
+                },
+            )
         }
 
         DisposableEffect(Unit) {
@@ -1447,15 +1481,19 @@ private fun PageReader(
         }
 
         fun step(delta: Int) {
-            if (pages.isEmpty()) return
-            pageIndex = (pageIndex + delta).coerceIn(0, pages.lastIndex)
+            if (pages.isEmpty() || spreads.isEmpty()) return
+            val current = pageToSpreadIndex(pages, spreads).getOrElse(pageIndex) { 0 }
+            val next = (current + delta).coerceIn(0, spreads.lastIndex)
+            pageIndex = spreads[next].startIndex
             onPosition(pages[pageIndex].toPosition(layouts))
         }
 
-        LaunchedEffect(layouts, onPosition) {
+        LaunchedEffect(layouts, onPosition, spreads) {
             registerStep { delta ->
-                if (pages.isNotEmpty()) {
-                    pageIndex = (pageIndex + delta).coerceIn(0, pages.lastIndex)
+                if (pages.isNotEmpty() && spreads.isNotEmpty()) {
+                    val current = pageToSpreadIndex(pages, spreads).getOrElse(pageIndex) { 0 }
+                    val next = (current + delta).coerceIn(0, spreads.lastIndex)
+                    pageIndex = spreads[next].startIndex
                     onPosition(pages[pageIndex].toPosition(layouts))
                 }
             }
@@ -1480,10 +1518,54 @@ private fun PageReader(
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { step(-1) }, enabled = pageIndex > 0) {
+                    IconButton(onClick = { step(-1) }, enabled = currentSpreadIndex > 0) {
                         Icon(Icons.Outlined.ChevronLeft, contentDescription = "Назад")
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxSize()) {
+                        if (columns > 1) {
+                            val spread = spreads.getOrNull(currentSpreadIndex)
+                            if (spread != null) {
+                                val imageSpread = spread.pages.size == 1 && spread.pages[0].image != null
+                                Row(
+                                    Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(gutter),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    spread.pages.forEach { page ->
+                                        PageLeaf(
+                                            page = page,
+                                            pagePosition = page.toPosition(layouts),
+                                            book = book,
+                                            bookFile = bookFile,
+                                            layouts = layouts,
+                                            parsed = parsed,
+                                            settings = settings,
+                                            bodyStyle = bodyStyle,
+                                            selection = selection,
+                                            selectionRegistry = selectionRegistry,
+                                            searchQuery = searchQuery,
+                                            quotes = quotes,
+                                            onSelectionStart = onSelectionStart,
+                                            onSelectionChange = onSelectionChange,
+                                            onGlobalSelectionDrag = onGlobalSelectionDrag,
+                                            onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                                            onClearSelection = onClearSelection,
+                                            onImageOpen = onImageOpen,
+                                            onNote = onNote,
+                                            onQuote = onQuote,
+                                            onPhotoQuote = onPhotoQuote,
+                                            onBookmark = onBookmark,
+                                            onCopy = onCopy,
+                                            onTranslate = onTranslate,
+                                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        )
+                                    }
+                                    if (!imageSpread) {
+                                        repeat(2 - spread.pages.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        } else {
                         val areaWidth = constraints.maxWidth.toFloat()
                         val progress = turnProgress.value
                         val flip = settings.pageTurn == PageTurn.Flip
@@ -1569,8 +1651,9 @@ private fun PageReader(
                                 },
                             )
                         }
+                        }
                     }
-                    IconButton(onClick = { step(1) }, enabled = pageIndex < pages.lastIndex) {
+                    IconButton(onClick = { step(1) }, enabled = currentSpreadIndex < spreads.lastIndex) {
                         Icon(Icons.Outlined.ChevronRight, contentDescription = "Вперёд")
                     }
                 }
