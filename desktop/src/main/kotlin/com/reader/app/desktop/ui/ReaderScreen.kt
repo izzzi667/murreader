@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -664,6 +665,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onSettings = { fullSettings = true },
                     onQuickSettings = { quickSettings = true },
                     onHideChrome = { chromeVisible = false },
+                    onSync = { state.syncNow(book) },
                     onToggleMode = ::toggleMode,
                     onTts = { tts.toggle(book.id, displayParsed, position, settings) { goTo(it) } },
                     ttsActive = tts.active,
@@ -820,6 +822,7 @@ private fun ReaderTopBar(
     onSettings: () -> Unit,
     onQuickSettings: () -> Unit,
     onHideChrome: () -> Unit,
+    onSync: () -> Unit,
     onToggleMode: () -> Unit,
     onTts: () -> Unit,
     ttsActive: Boolean,
@@ -867,6 +870,9 @@ private fun ReaderTopBar(
         }
         IconButton(onClick = { onPanel(ReaderPanel.Notes) }) {
             Icon(Icons.Outlined.FormatQuote, contentDescription = "Заметки книги")
+        }
+        IconButton(onClick = onSync) {
+            Icon(Icons.Outlined.Sync, contentDescription = "Синхронизировать прогресс")
         }
         IconButton(onClick = onToggleMode) {
             Icon(Icons.Outlined.AutoStories, contentDescription = if (mode == ReadingMode.Scroll) "Постранично" else "Прокрутка")

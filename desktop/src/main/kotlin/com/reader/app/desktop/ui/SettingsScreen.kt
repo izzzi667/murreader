@@ -621,6 +621,31 @@ private fun SyncSettings(state: AppState) {
                 label = { Text("Ключи и пароли") },
             )
         }
+        if (drive.syncProgress) {
+            Text(
+                "Прогресс отправляется в фоне при чтении (не чаще раза в 10 секунд) и подтягивается при открытии книги." +
+                    (if (state.settings.reader.fastSyncEnabled) "" else " Для частой отправки включите «Быстрая синхронизация» в KOSync."),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = !driveBusy && drive.refreshToken.isNotBlank(),
+                    onClick = {
+                        driveBusy = true
+                        scope.launch {
+                            val result = state.driveSync.syncProgressNow()
+                            driveMessage = result.fold(
+                                onSuccess = { it },
+                                onFailure = { "Ошибка синхронизации прогресса: ${it.message}" },
+                            )
+                            driveBusy = false
+                        }
+                    },
+                ) { Text("Синхронизировать прогресс сейчас") }
+            }
+        }
         if (drive.syncCredentials && drive.encryptionPassword.isBlank()) {
             Text(
                 "Ключи API и пароли OPDS/KOSync синхронизируются только при заданном пароле шифрования снапшотов.",

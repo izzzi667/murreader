@@ -150,6 +150,7 @@ class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
         if (!file.exists()) return DesktopSettings()
         return runCatching { json.decodeFromString<DesktopSettings>(file.readText()) }
             .getOrElse { DesktopSettings() }
+            .let(DesktopSecretStore::unprotect)
             .let { loaded ->
                 // На машине без системного TTS не оставляем пользователя с нерабочим движком.
                 if (loaded.reader.ttsEngine == TtsEngine.System && !DesktopSystemTts.available) {
@@ -165,7 +166,7 @@ class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
         runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(settings))
+            tmp.writeText(json.encodeToString(DesktopSecretStore.protect(settings)))
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             restrictToOwner(file)
         }

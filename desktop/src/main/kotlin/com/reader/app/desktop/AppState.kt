@@ -83,6 +83,7 @@ class AppState(val scope: CoroutineScope) {
     var selectedAuthor by mutableStateOf<String?>(null)
 
     private var pushJob: Job? = null
+    private var lastDriveProgressSyncAt = 0L
 
     val readingBook: Book? get() = readingBookId?.let { id -> books.firstOrNull { it.id == id } }
 
@@ -100,6 +101,12 @@ class AppState(val scope: CoroutineScope) {
     fun updateReader(transform: (ReaderSettings) -> ReaderSettings) {
         settingsStore.update { it.copy(reader = transform(it.reader)) }
         settings = settingsStore.current
+    }
+
+    /** Настроена ли фоновая синхронизация прогресса через Google Drive. */
+    fun driveProgressConfigured(): Boolean {
+        val drive = settings.drive
+        return drive.enabled && drive.syncProgress && drive.refreshToken.isNotBlank()
     }
 
     fun showMessage(
@@ -153,6 +160,9 @@ class AppState(val scope: CoroutineScope) {
                     else -> Unit
                 }
             }
+            if (at == null && driveProgressConfigured()) {
+                runCatching { withContext(Dispatchers.IO) { driveSync.syncProgressNow() } }
+            }
             openBookNow(book)
         }
     }
@@ -179,8 +189,59 @@ class AppState(val scope: CoroutineScope) {
             val position = progress?.page ?: progress?.scroll
             if (progress != null && position != null) {
                 // При закрытии отправляем прогресс сразу, не дожидаясь таймера.
-                scope.launch { withContext(Dispatchers.IO) { kosync.push(book, position, progress.percent) } }
+                val pushKosync = kosync.configured
+                val pushDrive = driveProgressConfigured()
+                if (pushKosync || pushDrive) {
+                    scope.launch {
+                        if (pushKosync) {
+                            withContext(Dispatchers.IO) { kosync.push(book, position, progress.percent) }
+                        }
+                        if (pushDrive) {
+                            runCatching { driveSync.syncProgressNow() }
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    /** Ручная синхронизация прогресса книги: KOSync и Google Drive. */
+    fun syncNow(book: Book) {
+        scope.launch {
+            val messages = mutableListOf<String>()
+            if (kosync.configured) {
+                when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                    is KosyncPull.Remote -> {
+                        if (kosync.remoteIsNewer(book, remote)) {
+                            if (settings.kosync.conflict == KosyncConflict.Newest) {
+                                kosync.applyRemote(book, remote)
+                                messages += "KOSync: позиция с сервера"
+                            } else {
+                                conflict = ProgressConflict(book, remote)
+                                return@launch
+                            }
+                        } else {
+                            val local = progressStore.get(book.id)
+                            val position = local?.page ?: local?.scroll
+                            if (position != null) {
+                                withContext(Dispatchers.IO) {
+                                    kosync.push(book, position, local?.percent ?: 0f)
+                                }
+                                messages += "KOSync: отправлена моя позиция"
+                            } else {
+                                messages += "KOSync: сервер не новее"
+                            }
+                        }
+                    }
+                    is KosyncPull.Failed -> messages += "KOSync: ${remote.message}"
+                    else -> Unit
+                }
+            }
+            if (driveProgressConfigured()) {
+                val result = withContext(Dispatchers.IO) { driveSync.syncProgressNow() }
+                messages += "Drive: ${result.getOrElse { it.message ?: "ошибка" }}"
+            }
+            showMessage(messages.joinToString("; ").ifBlank { "Синхронизация не настроена" })
         }
     }
 
@@ -214,11 +275,22 @@ class AppState(val scope: CoroutineScope) {
     fun saveProgress(book: Book, position: BookPosition, pageMode: Boolean, percent: Float) {
         progressStore.save(book.id, position, pageMode, percent)
         statsStore.recordProgress(book, percent)
-        if (!kosync.configured) return
+        val pushKosync = kosync.configured
+        val pushDrive = driveProgressConfigured()
+        if (!pushKosync && !pushDrive) return
         pushJob?.cancel()
         pushJob = scope.launch {
             delay(if (settings.reader.fastSyncEnabled) 1_000L else PUSH_DELAY_MS)
-            withContext(Dispatchers.IO) { kosync.push(book, position, percent) }
+            if (pushKosync) {
+                withContext(Dispatchers.IO) { kosync.push(book, position, percent) }
+            }
+            if (pushDrive) {
+                val now = System.currentTimeMillis()
+                if (now - lastDriveProgressSyncAt >= DRIVE_PROGRESS_INTERVAL_MS) {
+                    lastDriveProgressSyncAt = now
+                    runCatching { driveSync.syncProgressNow() }
+                }
+            }
         }
     }
 
@@ -234,6 +306,7 @@ class AppState(val scope: CoroutineScope) {
 
     private companion object {
         const val PUSH_DELAY_MS = 4_000L
+        const val DRIVE_PROGRESS_INTERVAL_MS = 10_000L
     }
 }
 

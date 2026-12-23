@@ -94,6 +94,22 @@ class DriveSync(
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
+    /** Быстрая синхронизация только прогресса чтения — для открытия книги и фоновой отправки. */
+    suspend fun syncProgressNow(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val drive = settingsStore.current.drive
+            if (drive.refreshToken.isBlank()) throw DriveAuthRequiredException()
+            if (!drive.syncProgress) return@runCatching "Прогресс не выбран для синхронизации"
+            auth.accessToken()
+            val deviceId = deviceId()
+            val client = DriveClient(cacheDir = File(AppDirs.data, "cache/drive").apply { mkdirs() })
+            val files = client.listFiles(FILE_PREFIX)
+            val password = drive.encryptionPassword.takeIf { it.isNotBlank() }
+            syncProgress(client, files, deviceId, password)
+            "Прогресс синхронизирован"
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
+
     private fun deviceId(): String {
         val existing = settingsStore.current.drive.deviceId
         if (existing.isNotBlank()) return existing
