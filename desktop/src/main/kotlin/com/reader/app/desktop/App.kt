@@ -48,8 +48,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.data.AppIconTheme
 import com.reader.app.data.StartScreen
+import com.reader.app.desktop.DesktopGamification
+import com.reader.app.data.UpdateClient
 import com.reader.app.desktop.ui.BookOpeningOverlay
 import com.reader.app.desktop.ui.CatIcon
+import com.reader.app.desktop.ui.DESKTOP_VERSION
 import com.reader.app.desktop.ui.DesktopTtsMiniPlayer
 import com.reader.app.desktop.ui.LibraryScreen
 import com.reader.app.desktop.ui.NotesScreen
@@ -57,6 +60,8 @@ import com.reader.app.desktop.ui.OpdsScreen
 import com.reader.app.desktop.ui.ReaderScreen
 import com.reader.app.desktop.ui.SettingsScreen
 import com.reader.app.desktop.ui.StatsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Корневой экран: боковая навигация или открытая книга поверх неё. */
 @Composable
@@ -79,6 +84,28 @@ fun AppRoot(state: AppState) {
             state.settings.lastBookId?.let { id ->
                 state.books.firstOrNull { it.id == id }?.let { state.openBook(it) }
             }
+        }
+    }
+
+    val pendingUnlocks by state.statsStore.recentUnlocks.collectAsState()
+    LaunchedEffect(pendingUnlocks) {
+        val id = pendingUnlocks.firstOrNull() ?: return@LaunchedEffect
+        state.statsStore.consumeUnlock(id)
+        val def = DesktopGamification.achievements.firstOrNull { it.id == id }
+        if (def != null) state.showMessage("Достижение получено: ${def.title}")
+    }
+
+    // Необязательная проверка обновлений при запуске: не чаще раза в сутки, ошибки молчат.
+    LaunchedEffect(Unit) {
+        val settings = state.settings
+        val due = System.currentTimeMillis() - settings.updatesLastCheckAt >= 24 * 60 * 60 * 1000L
+        if (!settings.reader.checkUpdatesOnStartup || !due) return@LaunchedEffect
+        state.updateSettings { it.copy(updatesLastCheckAt = System.currentTimeMillis()) }
+        val release = runCatching {
+            withContext(Dispatchers.IO) { UpdateClient().fetchLatestRelease() }
+        }.getOrNull() ?: return@LaunchedEffect
+        if (UpdateClient.isNewerVersion(release.version, DESKTOP_VERSION)) {
+            state.showMessage("Доступна версия ${release.version}: ${release.pageUrl}")
         }
     }
 

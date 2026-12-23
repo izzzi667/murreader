@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +52,8 @@ import com.reader.app.desktop.AchievementCategory
 import com.reader.app.desktop.AppState
 import com.reader.app.desktop.DesktopAchievementState
 import com.reader.app.desktop.DesktopGamification
+import com.reader.app.desktop.DesktopSharePalette
+import com.reader.app.desktop.DesktopShareRenderer
 import com.reader.app.desktop.DerivedStats
 import java.time.LocalDate
 
@@ -61,6 +67,22 @@ fun StatsScreen(state: AppState) {
     val yearCells = remember(data, today) { DesktopGamification.yearHeatmapCells(data, today) }
     var selected by remember { mutableStateOf<DesktopAchievementState?>(null) }
     var category by remember { mutableStateOf<AchievementCategory?>(null) }
+    val palette = sharePalette()
+    val unlockedCount = achievements.count { it.unlocked }
+
+    fun shareImage(suggestedName: String, bytes: ByteArray) {
+        val chooser = javax.swing.JFileChooser().apply {
+            dialogTitle = "Поделиться картинкой"
+            selectedFile = java.io.File(suggestedName)
+        }
+        if (chooser.showSaveDialog(null) != javax.swing.JFileChooser.APPROVE_OPTION) return
+        val target = chooser.selectedFile.let {
+            if (it.name.endsWith(".png", true)) it else java.io.File(it.parentFile, it.name + ".png")
+        }
+        runCatching { target.writeBytes(bytes) }
+            .onSuccess { state.showMessage("Сохранено: ${target.name}") }
+            .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -120,6 +142,25 @@ fun StatsScreen(state: AppState) {
         }
         item {
             SectionCard("Активность за ${today.year} год") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        runCatching {
+                            DesktopShareRenderer.renderHeatmap(
+                                data = data,
+                                derived = derived,
+                                unlockedCount = unlockedCount,
+                                totalAchievements = achievements.size,
+                                palette = palette,
+                                today = today,
+                            )
+                        }.onSuccess { bytes ->
+                            shareImage("murreader-activity-${today.year}.png", bytes)
+                        }.onFailure { state.showMessage("Не удалось нарисовать картинку: ${it.message}") }
+                    }) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("Поделиться", modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
                 val columns = yearCells.chunked(7)
                 Row(
                     Modifier.fillMaxWidth(),
@@ -245,7 +286,55 @@ fun StatsScreen(state: AppState) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { selected = null }) { Text("Закрыть") } },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        runCatching {
+                            DesktopShareRenderer.renderAchievement(
+                                state = achievement,
+                                unlockedCount = unlockedCount,
+                                totalAchievements = achievements.size,
+                                palette = palette,
+                            )
+                        }.onSuccess { bytes ->
+                            shareImage("murreader-achievement-${achievement.def.id}.png", bytes)
+                        }.onFailure { state.showMessage("Не удалось нарисовать картинку: ${it.message}") }
+                    }) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("Поделиться", modifier = Modifier.padding(start = 6.dp))
+                    }
+                    TextButton(onClick = { selected = null }) { Text("Закрыть") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun sharePalette(): DesktopSharePalette {
+    val scheme = MaterialTheme.colorScheme
+    val background = scheme.background
+    val card = scheme.surfaceContainerLow
+    val accent = scheme.primary
+    val text = scheme.onBackground
+    val muted = scheme.onSurfaceVariant
+    return remember(background, card, accent, text, muted) {
+        val empty = lerp(card, text, 0.12f)
+        DesktopSharePalette(
+            background = background.toArgb(),
+            card = card.toArgb(),
+            accent = accent.toArgb(),
+            text = text.toArgb(),
+            muted = muted.toArgb(),
+            levels = IntArray(5) { level ->
+                when (level) {
+                    0 -> empty.toArgb()
+                    1 -> lerp(empty, accent, 0.32f).toArgb()
+                    2 -> lerp(empty, accent, 0.56f).toArgb()
+                    3 -> lerp(empty, accent, 0.78f).toArgb()
+                    else -> accent.toArgb()
+                }
+            },
         )
     }
 }

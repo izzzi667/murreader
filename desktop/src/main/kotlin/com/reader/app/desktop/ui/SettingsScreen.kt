@@ -74,6 +74,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal const val DESKTOP_VERSION = "1.0.0"
+
 /** Полные настройки десктопного приложения по вкладкам, как в Android-версии. */
 @Composable
 fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
@@ -1038,14 +1040,122 @@ private fun BackupSettings(state: AppState) {
 
 @Composable
 private fun AboutSettings(state: AppState) {
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var releaseUrl by remember { mutableStateOf<String?>(null) }
+    var showSources by remember { mutableStateOf(false) }
     SectionTitle("Мурридер для десктопа")
-    Text("Версия 1.0.0", style = MaterialTheme.typography.bodyLarge)
+    Text("Версия $DESKTOP_VERSION", style = MaterialTheme.typography.bodyLarge)
     Text(
         "Уютная читалка книг: Android-приложение и кроссплатформенный десктоп на Compose Multiplatform.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(vertical = 8.dp),
     )
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    SectionTitle("Обновления")
+    SettingRow("Проверять обновления при запуске") {
+        FilterChip(
+            selected = state.settings.reader.checkUpdatesOnStartup,
+            onClick = {
+                state.updateReader { it.copy(checkUpdatesOnStartup = !it.checkUpdatesOnStartup) }
+            },
+            label = { Text(if (state.settings.reader.checkUpdatesOnStartup) "Вкл." else "Выкл.") },
+        )
+    }
+    Text(
+        "Не чаще раза в сутки проверяет последний релиз на GitHub. Десктопные сборки " +
+            "не устанавливаются автоматически — ссылка открывает страницу релиза.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        Modifier.padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            enabled = !checking,
+            onClick = {
+                checking = true
+                updateStatus = null
+                releaseUrl = null
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            com.reader.app.data.UpdateClient().fetchLatestRelease()
+                        }
+                    }
+                    result.onSuccess { release ->
+                        state.updateSettings {
+                            it.copy(updatesLastCheckAt = System.currentTimeMillis())
+                        }
+                        if (com.reader.app.data.UpdateClient.isNewerVersion(release.version, DESKTOP_VERSION)) {
+                            updateStatus = "Доступна версия ${release.version}"
+                            releaseUrl = release.pageUrl
+                        } else {
+                            updateStatus = "Установлена последняя версия ($DESKTOP_VERSION)"
+                        }
+                    }.onFailure {
+                        updateStatus = "Не удалось проверить обновления: ${it.message}"
+                    }
+                    checking = false
+                }
+            },
+        ) { Text(if (checking) "Проверяем…" else "Проверить сейчас") }
+        releaseUrl?.let { url ->
+            TextButton(onClick = {
+                runCatching {
+                    java.awt.Desktop.getDesktop().browse(java.net.URI(url))
+                }.onFailure { state.showMessage("Не удалось открыть браузер: ${it.message}") }
+            }) { Text("Открыть страницу релиза") }
+        }
+    }
+    updateStatus?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    SectionTitle("Лицензии")
+    listOf(
+        "MurReader — MIT" to "Лицензия проекта. Текст лицензии лежит в файле LICENSE репозитория.",
+        "Compose Multiplatform (JetBrains) — Apache 2.0" to "UI-фреймворк десктопного приложения.",
+        "Kotlin — Apache 2.0" to "Язык и стандартная библиотека.",
+        "Jsoup — MIT" to "Разбор HTML/EPUB.",
+        "Фотофоны для фотоцитат — CC0 1.0" to "20 фотографий из Wikimedia Commons, общественное достояние.",
+        "Иллюстрации достижений и кошачьи иконки" to "Ресурсы проекта MurReader.",
+    ).forEach { (title, note) ->
+        Column(Modifier.padding(vertical = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    TextButton(onClick = { showSources = !showSources }) {
+        Text(if (showSources) "Скрыть источники фонов" else "Источники фонов")
+    }
+    if (showSources) {
+        val sources = remember {
+            runCatching {
+                DesktopSourcesReader.read("quote_background_sources.txt")
+            }.getOrNull().orEmpty()
+        }
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(
+                sources.ifBlank { "Источники недоступны" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
     Text("Данные", style = MaterialTheme.typography.titleSmall)
     Text(
@@ -1059,8 +1169,14 @@ private fun AboutSettings(state: AppState) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 4.dp),
     )
-    HorizontalDivider(Modifier.padding(vertical = 12.dp))
-    Text("Лицензия MIT. Кот-маскот и кошачьи иконки живут в Android-версии.", style = MaterialTheme.typography.bodySmall)
+}
+
+private object DesktopSourcesReader {
+    fun read(name: String): String? =
+        DesktopSourcesReader::class.java.classLoader
+            ?.getResourceAsStream("com/reader/app/desktop/$name")
+            ?.bufferedReader()
+            ?.use { it.readText() }
 }
 
 @Composable
