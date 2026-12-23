@@ -114,7 +114,8 @@ compose.desktop {
             windows {
                 msiPackageVersion = jpackageVersion
             }
-            description = "Мурридер — уютная читалка книг"
+            // MSI на Windows ANSI-совместим (WiX LGHT0311 при кириллице), поэтому описание ASCII.
+            description = "MurReader - cozy ebook reader"
             vendor = "MurReader"
         }
     }
