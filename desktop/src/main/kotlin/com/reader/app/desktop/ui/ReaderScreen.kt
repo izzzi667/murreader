@@ -117,6 +117,7 @@ import com.reader.app.data.PageTurn
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.TranslationLanguage
+import com.reader.app.data.TtsSegment
 import com.reader.app.data.positionAtPercent
 import com.reader.app.data.translationConfig
 import com.reader.app.desktop.AppState
@@ -275,7 +276,10 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     LaunchedEffect(modalOpen) {
         if (modalOpen) state.statsStore.pauseReading(book.id) else state.statsStore.resumeReading(book.id)
     }
-    LaunchedEffect(position) { state.statsStore.touchReading() }
+    LaunchedEffect(position) {
+        state.statsStore.touchReading()
+        tts.noteActivity()
+    }
     LaunchedEffect(tts.active, tts.playing) {
         state.statsStore.setListening(tts.active && tts.playing, book.id)
         if (tts.active && tts.playing) state.statsStore.touchReading()
@@ -551,6 +555,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     selectionRegistry = selectionRegistry,
                     searchQuery = searchQuery,
                     quotes = bookQuotes,
+                    ttsSegment = tts.segment,
                     onSelectionStart = ::startSelection,
                     onSelectionChange = { selection = it },
                     onGlobalSelectionDrag = ::updateFreeSelection,
@@ -584,6 +589,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     selectionRegistry = selectionRegistry,
                     searchQuery = searchQuery,
                     quotes = bookQuotes,
+                    ttsSegment = tts.segment,
                     onSelectionStart = ::startSelection,
                     onSelectionChange = { selection = it },
                     onGlobalSelectionDrag = ::updateFreeSelection,
@@ -650,7 +656,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onQuickSettings = { quickSettings = true },
                     onHideChrome = { chromeVisible = false },
                     onToggleMode = ::toggleMode,
-                    onTts = { tts.toggle(displayParsed, position, settings) { goTo(it) } },
+                    onTts = { tts.toggle(book.id, displayParsed, position, settings) { goTo(it) } },
                     ttsActive = tts.active,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
@@ -1046,6 +1052,7 @@ private fun ScrollReader(
     selectionRegistry: SelectionRegistry,
     searchQuery: String,
     quotes: List<Quote>,
+    ttsSegment: TtsSegment?,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
@@ -1136,6 +1143,16 @@ private fun ScrollReader(
                                     ?.let { QuoteHighlight(it, quote.displayColors) }
                             }
                         }
+                        val speechHighlight = remember(ttsSegment, item.chapter, item.index, item.text) {
+                            val seg = ttsSegment ?: return@remember null
+                            if (seg.isNote || seg.chapterIndex != item.chapter || seg.paragraphIndex != item.index) {
+                                null
+                            } else {
+                                val from = seg.startOffset.coerceIn(0, item.text.length)
+                                val to = seg.endOffset.coerceIn(from, item.text.length)
+                                if (from < to) from until to else null
+                            }
+                        }
                         ParagraphView(
                             position = BookPosition(item.chapter, item.index),
                             plainText = item.text,
@@ -1151,6 +1168,7 @@ private fun ScrollReader(
                             selectionRange = localSelection,
                             searchQuery = searchQuery,
                             quoteHighlights = quoteHighlights,
+                            speechHighlight = speechHighlight,
                             binding = binding,
                             onSelectionStart = onSelectionStart,
                             onSelectionChange = onSelectionChange,
@@ -1184,6 +1202,7 @@ private fun ParagraphView(
     selectionRange: IntRange?,
     searchQuery: String,
     quoteHighlights: List<QuoteHighlight>,
+    speechHighlight: IntRange?,
     binding: ReaderTextSelectionBinding,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
@@ -1221,6 +1240,7 @@ private fun ParagraphView(
             selectionRange = selectionRange,
             searchQuery = searchQuery,
             quoteHighlights = quoteHighlights,
+            speechHighlight = speechHighlight,
             binding = binding,
             onSelectionStart = onSelectionStart,
             onSelectionChange = onSelectionChange,
@@ -1335,6 +1355,7 @@ private fun PageReader(
     selectionRegistry: SelectionRegistry,
     searchQuery: String,
     quotes: List<Quote>,
+    ttsSegment: TtsSegment?,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
@@ -1545,6 +1566,7 @@ private fun PageReader(
                                             selectionRegistry = selectionRegistry,
                                             searchQuery = searchQuery,
                                             quotes = quotes,
+                                            ttsSegment = ttsSegment,
                                             onSelectionStart = onSelectionStart,
                                             onSelectionChange = onSelectionChange,
                                             onGlobalSelectionDrag = onGlobalSelectionDrag,
@@ -1587,6 +1609,7 @@ private fun PageReader(
                                     selectionRegistry = selectionRegistry,
                                     searchQuery = searchQuery,
                                     quotes = quotes,
+                                    ttsSegment = ttsSegment,
                                     onSelectionStart = onSelectionStart,
                                     onSelectionChange = onSelectionChange,
                                     onGlobalSelectionDrag = onGlobalSelectionDrag,
@@ -1627,6 +1650,7 @@ private fun PageReader(
                                 selectionRegistry = selectionRegistry,
                                 searchQuery = searchQuery,
                                 quotes = quotes,
+                                ttsSegment = ttsSegment,
                                 onSelectionStart = onSelectionStart,
                                 onSelectionChange = onSelectionChange,
                                 onGlobalSelectionDrag = onGlobalSelectionDrag,
@@ -1676,6 +1700,7 @@ private fun PageLeaf(
     selectionRegistry: SelectionRegistry,
     searchQuery: String,
     quotes: List<Quote>,
+    ttsSegment: TtsSegment?,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
@@ -1772,6 +1797,23 @@ private fun PageLeaf(
                 ranges.map { QuoteHighlight(it, quote.displayColors) }
             }
         }
+        val speechHighlight = remember(ttsSegment, page, layouts, parsed) {
+            val seg = ttsSegment ?: return@remember null
+            if (seg.isNote || seg.chapterIndex != page.chapterIndex) return@remember null
+            val l = layouts.getOrNull(page.chapterIndex) ?: return@remember null
+            val ps = parsed.chapters.getOrNull(page.chapterIndex)?.paragraphs ?: return@remember null
+            val start = chapterTextOffset(
+                BookPosition(seg.chapterIndex, seg.paragraphIndex, seg.startOffset),
+                l,
+            ) - page.chapterOffset
+            val end = chapterTextOffset(
+                BookPosition(seg.chapterIndex, seg.paragraphIndex, seg.endOffset),
+                l,
+            ) - page.chapterOffset
+            val from = start.coerceIn(0, page.content.length)
+            val to = end.coerceIn(from, page.content.length)
+            if (from < to) from until to else null
+        }
         @OptIn(ExperimentalFoundationApi::class)
         ContextMenuArea(
             items = {
@@ -1794,6 +1836,7 @@ private fun PageLeaf(
                     selectionRange = localSelection,
                     searchQuery = searchQuery,
                     quoteHighlights = quoteHighlights,
+                    speechHighlight = speechHighlight,
                     binding = binding,
                     onSelectionStart = onSelectionStart,
                     onSelectionChange = onSelectionChange,
@@ -1834,6 +1877,7 @@ private fun PageText(
     selectionRange: IntRange?,
     searchQuery: String,
     quoteHighlights: List<QuoteHighlight>,
+    speechHighlight: IntRange?,
     binding: ReaderTextSelectionBinding?,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
@@ -1875,6 +1919,7 @@ private fun PageText(
         selectionRange = selectionRange,
         searchQuery = searchQuery,
         quoteHighlights = quoteHighlights,
+        speechHighlight = speechHighlight,
         binding = binding,
         onSelectionStart = onSelectionStart,
         onSelectionChange = onSelectionChange,
@@ -1942,6 +1987,13 @@ private fun TtsBar(
             options = listOf(0.75f, 1f, 1.25f, 1.5f, 2f),
             label = { "%.2fx".format(it) },
             onSelect = onSpeed,
+        )
+        DropdownPicker(
+            value = player.sleepTimerMinutes,
+            options = listOf(0, 5, 10, 15, 20, 30, 45, 60, 90),
+            label = { if (it == 0) "Таймер" else "$it мин" },
+            onSelect = { player.setSleepTimer(it) },
+            modifier = Modifier.padding(start = 6.dp),
         )
     }
 }

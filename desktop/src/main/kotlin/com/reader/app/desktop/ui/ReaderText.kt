@@ -71,6 +71,7 @@ internal fun DesktopSelectableText(
     selectionRange: IntRange?,
     searchQuery: String,
     quoteHighlights: List<QuoteHighlight>,
+    speechHighlight: IntRange? = null,
     binding: ReaderTextSelectionBinding?,
     onSelectionStart: (BookPosition, BookPosition) -> Unit,
     onSelectionChange: (ReaderSelection) -> Unit,
@@ -84,6 +85,7 @@ internal fun DesktopSelectableText(
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+    val speechColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     val quoteColor = MaterialTheme.colorScheme.primary
 
     fun updateRegistryEntry() {
@@ -119,12 +121,13 @@ internal fun DesktopSelectableText(
     val currentNoteTag by rememberUpdatedState(noteTag)
 
     val displayed = remember(
-        text, plainText, searchQuery, selectionRange, quoteHighlights,
-        searchColor, selectionColor, quoteColor,
+        text, plainText, searchQuery, selectionRange, quoteHighlights, speechHighlight,
+        searchColor, selectionColor, speechColor, quoteColor,
     ) {
         text
             .withQuoteHighlights(quoteHighlights, colorOf = { it.tint(quoteColor) })
             .withHighlights(highlightRanges(plainText, searchQuery), searchColor)
+            .withHighlights(speechHighlight?.let { listOf(it) } ?: emptyList(), speechColor)
             .withHighlights(selectionRange?.let { listOf(it) } ?: emptyList(), selectionColor)
     }
 

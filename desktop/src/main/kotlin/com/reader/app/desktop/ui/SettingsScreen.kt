@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
@@ -52,15 +53,21 @@ import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.StartScreen
+import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.TranslationEngine
+import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNoteMode
 import com.reader.app.data.TranslationLanguage
+import com.reader.app.data.formatSpeechDictionaryRows
+import com.reader.app.data.parseSpeechDictionaryRows
 import com.reader.app.desktop.AppDirs
 import com.reader.app.desktop.AppState
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Полные настройки десктопного приложения по вкладкам, как в Android-версии. */
 @Composable
@@ -540,27 +547,136 @@ private fun SyncSettings(state: AppState) {
 @Composable
 private fun ServicesSettings(state: AppState) {
     val settings = state.settings.reader
-    SectionTitle("Озвучка (Silero API)")
+    SectionTitle("Озвучка")
+    val scope = rememberCoroutineScope()
+    var sileroVoices by remember { mutableStateOf(SileroTtsClient.DEFAULT_VOICES) }
+    var checking by remember { mutableStateOf(false) }
+    var checkStatus by remember { mutableStateOf<String?>(null) }
+    var dictionaryRows by remember { mutableStateOf(parseSpeechDictionaryRows(settings.ttsPronunciation)) }
+    fun saveDictionary(rows: List<Pair<String, String>>) {
+        dictionaryRows = rows
+        state.updateReader { it.copy(ttsPronunciation = formatSpeechDictionaryRows(rows)) }
+    }
+    SettingRow("Движок") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TtsEngine.entries.forEach { engine ->
+                FilterChip(
+                    selected = settings.ttsEngine == engine,
+                    onClick = { state.updateReader { it.copy(ttsEngine = engine) } },
+                    label = { Text(if (engine == TtsEngine.System) "Системный" else "Silero") },
+                )
+            }
+        }
+    }
     Text(
-        "Системный TTS на десктопе не используется: озвучка идёт через сервер Silero API.",
+        if (settings.ttsEngine == TtsEngine.System) {
+            "Системный TTS использует espeak-ng/espeak, say или PowerShell. Если движок не найден, выберите Silero."
+        } else {
+            "Silero API: сервер синтезирует речь, десктоп проигрывает WAV."
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
     )
-    SettingTextField("Адрес сервера", settings.ttsServerUrl) { value ->
-        state.updateReader { it.copy(ttsServerUrl = value) }
-    }
-    SettingTextField("API-ключ", settings.ttsApiKey, password = true) { value ->
-        state.updateReader { it.copy(ttsApiKey = value) }
-    }
-    SettingTextField("Голос", settings.ttsSileroVoice) { value ->
-        state.updateReader { it.copy(ttsSileroVoice = value) }
+    if (settings.ttsEngine == TtsEngine.System) {
+        SettingTextField("Системный голос", settings.ttsSystemVoice) { value ->
+            state.updateReader { it.copy(ttsSystemVoice = value) }
+        }
+        Text(
+            "Пусто — голос по умолчанию. Для espeak можно указать, например, ru или en.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    } else {
+        SettingTextField("Адрес сервера", settings.ttsServerUrl) { value ->
+            state.updateReader { it.copy(ttsServerUrl = value) }
+        }
+        SettingTextField("API-ключ", settings.ttsApiKey, password = true) { value ->
+            state.updateReader { it.copy(ttsApiKey = value) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                enabled = !checking && settings.ttsServerUrl.isNotBlank(),
+                onClick = {
+                    checking = true
+                    checkStatus = null
+                    scope.launch {
+                        checkStatus = runCatching {
+                            withContext(Dispatchers.IO) {
+                                SileroTtsClient().voices(
+                                    settings.ttsServerUrl,
+                                    settings.ttsApiKey,
+                                    settings.ttsCertificateTrust,
+                                    settings.ttsCustomCertificate,
+                                )
+                            }
+                        }.fold(
+                            onSuccess = { voices ->
+                                if (voices.isNotEmpty()) sileroVoices = voices
+                                "Сервер доступен: ${voices.size} голосов"
+                            },
+                            onFailure = { "Ошибка: ${it.message ?: it::class.simpleName}" },
+                        )
+                        checking = false
+                    }
+                },
+            ) { Text(if (checking) "Проверяем…" else "Проверить сервер") }
+        }
+        checkStatus?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        Text("Голос Silero", style = MaterialTheme.typography.titleSmall)
+        sileroVoices.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 2.dp)) {
+                row.forEach { voice ->
+                    FilterChip(
+                        selected = settings.ttsSileroVoice == voice,
+                        onClick = { state.updateReader { it.copy(ttsSileroVoice = voice) } },
+                        label = { Text(voice) },
+                    )
+                }
+            }
+        }
+        SettingTextField("Свой голос", settings.ttsSileroVoice) { value ->
+            state.updateReader { it.copy(ttsSileroVoice = value) }
+        }
+        SettingRow("Проверка сертификата") {
+            DropdownPicker(settings.ttsCertificateTrust, CertificateTrustMode.entries, {
+                when (it) {
+                    CertificateTrustMode.System -> "Системный"
+                    CertificateTrustMode.Custom -> "Свой сертификат"
+                    CertificateTrustMode.Insecure -> "Без проверки"
+                }
+            }) { value -> state.updateReader { it.copy(ttsCertificateTrust = value) } }
+        }
+        if (settings.ttsCertificateTrust == CertificateTrustMode.Custom) {
+            SettingTextField("Отпечаток SHA-256 или PEM", settings.ttsCustomCertificate) { value ->
+                state.updateReader { it.copy(ttsCustomCertificate = value) }
+            }
+        }
     }
     SettingRow("Скорость речи") {
         NumberStepper(settings.ttsSpeed, 0.5f, 2f, 0.1f) { value ->
             state.updateReader { it.copy(ttsSpeed = value) }
         }
     }
+    SettingRow("Тон голоса") {
+        NumberStepper(settings.ttsPitch, 0.5f, 2f, 0.1f) { value ->
+            state.updateReader { it.copy(ttsPitch = value) }
+        }
+    }
+    Text(
+        "Тон применяется к системному TTS; Silero меняет только скорость.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
     SettingRow("Примечания при озвучке") {
         DropdownPicker(settings.ttsNoteMode, TtsNoteMode.entries, {
             when (it) {
@@ -570,22 +686,53 @@ private fun ServicesSettings(state: AppState) {
             }
         }) { value -> state.updateReader { it.copy(ttsNoteMode = value) } }
     }
-    SettingTextField("Словарь произношения", settings.ttsPronunciation) { value ->
-        state.updateReader { it.copy(ttsPronunciation = value) }
-    }
-    SettingRow("Проверка сертификата") {
-        DropdownPicker(settings.ttsCertificateTrust, CertificateTrustMode.entries, {
-            when (it) {
-                CertificateTrustMode.System -> "Системный"
-                CertificateTrustMode.Custom -> "Свой сертификат"
-                CertificateTrustMode.Insecure -> "Без проверки"
+    SectionTitle("Словарь произношения")
+    Text(
+        "Пары «слово → как произносить». Для ударения: замок → з+амок.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
+    dictionaryRows.forEachIndexed { index, (word, value) ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            OutlinedTextField(
+                value = word,
+                onValueChange = { updated ->
+                    saveDictionary(
+                        dictionaryRows.toMutableList().also {
+                            it[index] = updated to it[index].second
+                        },
+                    )
+                },
+                label = { Text("Слово") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = { updated ->
+                    saveDictionary(
+                        dictionaryRows.toMutableList().also {
+                            it[index] = it[index].first to updated
+                        },
+                    )
+                },
+                label = { Text("Произношение") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = {
+                saveDictionary(dictionaryRows.toMutableList().also { it.removeAt(index) })
+            }) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Удалить")
             }
-        }) { value -> state.updateReader { it.copy(ttsCertificateTrust = value) } }
-    }
-    if (settings.ttsCertificateTrust == CertificateTrustMode.Custom) {
-        SettingTextField("Отпечаток SHA-256 или PEM", settings.ttsCustomCertificate) { value ->
-            state.updateReader { it.copy(ttsCustomCertificate = value) }
         }
+    }
+    TextButton(onClick = { saveDictionary(dictionaryRows + ("" to "")) }) {
+        Text("Добавить слово")
     }
 
     HorizontalDivider(Modifier.padding(vertical = 18.dp))

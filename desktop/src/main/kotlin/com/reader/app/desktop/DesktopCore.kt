@@ -10,6 +10,7 @@ import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.SyncTombstone
+import com.reader.app.data.TtsEngine
 import com.reader.app.data.SyncTombstoneType
 import com.reader.app.parser.CoverExtractor
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,7 @@ fun restrictToOwner(file: File) {
 /** Настройки десктопного приложения: общая модель чтения плюс десктопные разделы. */
 @Serializable
 data class DesktopSettings(
-    val reader: ReaderSettings = ReaderSettings(),
+    val reader: ReaderSettings = ReaderSettings(ttsEngine = TtsEngine.Silero),
     val opdsCatalogs: List<OpdsCatalog> = emptyList(),
     val kosync: KosyncSettings = KosyncSettings(),
     val kosyncDeviceId: String = "",
@@ -140,6 +141,14 @@ class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
         if (!file.exists()) return DesktopSettings()
         return runCatching { json.decodeFromString<DesktopSettings>(file.readText()) }
             .getOrElse { DesktopSettings() }
+            .let { loaded ->
+                // На машине без системного TTS не оставляем пользователя с нерабочим движком.
+                if (loaded.reader.ttsEngine == TtsEngine.System && !DesktopSystemTts.available) {
+                    loaded.copy(reader = loaded.reader.copy(ttsEngine = TtsEngine.Silero))
+                } else {
+                    loaded
+                }
+            }
     }
 
     @Synchronized
