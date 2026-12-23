@@ -1,8 +1,12 @@
 package com.reader.app
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -26,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import com.reader.app.data.AppIconTheme
 import com.reader.app.data.AppOrientation
 import com.reader.app.data.BookPosition
+import com.reader.app.data.LibraryRepository
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
@@ -40,9 +46,13 @@ import com.reader.app.ui.ReaderVolumeKeys
 import com.reader.app.ui.TtsPlayback
 import com.reader.app.ui.UpdateDialogHost
 import com.reader.app.ui.theme.ReaderAppTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
+
+    /** URI книг, пришедших через VIEW/SEND; обрабатываются после появления навигации. */
+    private val incomingUris = MutableStateFlow<List<Uri>>(emptyList())
 
     /**
      * Кнопки громкости в читалке листают страницы. Обработчик ставит только
@@ -66,8 +76,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
+            val incoming by incomingUris.collectAsStateWithLifecycle()
             val settingsStore = remember { SettingsStore(applicationContext) }
             val settings by settingsStore.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
@@ -103,6 +115,29 @@ class MainActivity : ComponentActivity() {
                     val destination = startDestination
                     if (destination != null) {
                         val navController = rememberNavController()
+                        val context = LocalContext.current
+                        LaunchedEffect(incoming) {
+                            if (incoming.isEmpty()) return@LaunchedEffect
+                            val repository = LibraryRepository.get(context)
+                            val results = repository.importUris(incoming)
+                            val book = results.firstNotNullOfOrNull { result ->
+                                when (result) {
+                                    is LibraryRepository.ImportUriResult.Imported -> result.book
+                                    is LibraryRepository.ImportUriResult.Existing -> result.book
+                                    is LibraryRepository.ImportUriResult.Failed -> null
+                                }
+                            }
+                            if (book != null) {
+                                navController.navigate("reader/${book.id}")
+                            } else {
+                                val reason = results
+                                    .filterIsInstance<LibraryRepository.ImportUriResult.Failed>()
+                                    .firstOrNull()?.reason
+                                    ?: "Не удалось открыть книгу"
+                                Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+                            }
+                            incomingUris.value = emptyList()
+                        }
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -180,6 +215,45 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val uris = extractIncomingUris(intent)
+        if (uris.isNotEmpty()) {
+            incomingUris.value = incomingUris.value + uris
+        }
+    }
+
+    private fun extractIncomingUris(intent: Intent?): List<Uri> {
+        if (intent == null) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                listOfNotNull(uri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                uris.orEmpty()
+            }
+            else -> emptyList()
         }
     }
 }

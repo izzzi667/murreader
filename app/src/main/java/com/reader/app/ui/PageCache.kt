@@ -2,6 +2,7 @@ package com.reader.app.ui
 
 import androidx.compose.ui.text.AnnotatedString
 import com.reader.app.data.ReaderSettings
+import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -13,7 +14,7 @@ import java.security.MessageDigest
  * Версия формата кэша: увеличивать при изменении алгоритма разбивки
  * и при изменениях парсеров, меняющих структуру текста.
  */
-private const val PAGE_CACHE_VERSION = 10
+private const val PAGE_CACHE_VERSION = 13
 
 /** Сколько вариантов разбивки хранить на диск для одной книги. */
 private const val PAGE_CACHE_VARIANTS = 3
@@ -29,6 +30,8 @@ internal data class CachedPage(
     val end: Int,
     val imageRef: String? = null,
     val hyphenatedEnd: Boolean = false,
+    val headerImageRefs: List<String> = emptyList(),
+    val footerImageRefs: List<String> = emptyList(),
 )
 
 @Serializable
@@ -123,7 +126,15 @@ internal object PageMemoryCache {
 // ---------- Преобразование страниц ----------
 
 internal fun ReaderPage.toCachedPage(): CachedPage =
-    CachedPage(chapterIndex, chapterOffset, chapterOffset + content.length, image?.sourceRef, hyphenatedEnd)
+    CachedPage(
+        chapter = chapterIndex,
+        offset = chapterOffset,
+        end = chapterOffset + content.length,
+        imageRef = image?.sourceRef,
+        hyphenatedEnd = hyphenatedEnd,
+        headerImageRefs = headerImages.map { it.sourceRef },
+        footerImageRefs = footerImages.map { it.sourceRef },
+    )
 
 internal fun CachedPage.toReaderPage(parsed: ParsedBook, chapterTexts: List<AnnotatedString>): ReaderPage {
     val chapterText = chapterTexts.getOrNull(chapter)
@@ -134,8 +145,19 @@ internal fun CachedPage.toReaderPage(parsed: ParsedBook, chapterTexts: List<Anno
         val stop = end.coerceIn(start, chapterText.length)
         chapterText.subSequence(start, stop)
     }
+    val chapterImages = parsed.chapters.getOrNull(chapter)?.images.orEmpty()
+    fun imagesByRefs(refs: List<String>): List<ChapterImage> =
+        refs.mapNotNull { ref -> chapterImages.firstOrNull { it.sourceRef == ref } }
     val image = imageRef?.let { ref ->
-        parsed.chapters.getOrNull(chapter)?.images?.firstOrNull { it.sourceRef == ref }
+        chapterImages.firstOrNull { it.sourceRef == ref }
     }
-    return ReaderPage(chapter, offset, content, image, hyphenatedEnd)
+    return ReaderPage(
+        chapterIndex = chapter,
+        chapterOffset = offset,
+        content = content,
+        image = image,
+        hyphenatedEnd = hyphenatedEnd,
+        headerImages = imagesByRefs(headerImageRefs),
+        footerImages = imagesByRefs(footerImageRefs),
+    )
 }

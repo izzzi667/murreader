@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.data.BookPosition
 import com.reader.app.data.NoteDisplay
@@ -15,10 +17,12 @@ import com.reader.app.desktop.ui.bookSpreadIndexForPage
 import com.reader.app.desktop.ui.buildBookSpreads
 import com.reader.app.desktop.ui.flipFaceShowsFront
 import com.reader.app.desktop.ui.withNoteLinkStyles
+import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import com.reader.app.ui.ChapterLayout
 import com.reader.app.ui.ReaderPage
+import com.reader.app.ui.displaySizeDp
 import com.reader.app.ui.layoutChapter
 import com.reader.app.ui.toAnnotatedString
 import org.junit.Assert.assertEquals
@@ -107,6 +111,44 @@ class DesktopBookModeTest {
         val noteStyle = styled.spanStyles.firstOrNull { it.start == start && it.end == start + 2 }
         assertTrue(noteStyle?.item?.baselineShift == BaselineShift.Superscript)
         assertTrue(noteStyle?.item?.fontWeight == FontWeight.Medium)
+    }
+
+    @Test
+    fun `desktop front matter and headings are centered and front matter is slightly larger`() {
+        val chapter = ParsedBook.Chapter(
+            title = "Глава 1",
+            paragraphs = listOf("Ангелина Шэн", "Текст"),
+            frontMatterParagraphs = listOf(0),
+        )
+        val layout = layoutChapter(chapter)
+        val styled = layout.toAnnotatedString(18.sp, Color.Black, frontMatterSize = 14.sp)
+        val titleStyles = styled.paragraphStyles.filter { it.start == 0 && it.end == layout.titleLength }
+        assertTrue(titleStyles.any { it.item.textAlign == TextAlign.Center })
+        val frontStart = layout.paragraphStarts[0]
+        assertTrue(
+            styled.spanStyles.any {
+                it.start == frontStart && it.item.fontSize == 14.sp
+            },
+        )
+        assertTrue(
+            styled.paragraphStyles.any {
+                it.start == frontStart && it.item.textAlign == TextAlign.Center
+            },
+        )
+    }
+
+    @Test
+    fun `desktop small illustration keeps natural size instead of stretching to page`() {
+        val image = ChapterImage(
+            sourceRef = "i_001.png",
+            afterParagraph = 0,
+            width = 42,
+            height = 42,
+            mediaType = "image/png",
+        )
+        val size = image.displaySizeDp(maxWidth = 600.dp, maxHeight = 400.dp)
+        assertEquals(42F, size.width.value, 0.01f)
+        assertEquals(42F, size.height.value, 0.01f)
     }
 
     @Test

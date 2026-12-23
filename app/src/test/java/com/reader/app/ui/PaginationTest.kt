@@ -1,6 +1,8 @@
 package com.reader.app.ui
 
 import androidx.compose.ui.text.AnnotatedString
+import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.ParsedBook
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +28,40 @@ class PaginationTest {
             lineTops = FloatArray(count) { it * 10f },
             lineBottoms = FloatArray(count) { (it + 1) * 10f },
         )
+    }
+
+    @Test
+    fun `иллюстрация-оформление остаётся на странице абзаца и отнимает высоту`() {
+        val text = AnnotatedString("line0\nline1\nline2\nline3")
+        val metrics = lineMetrics(text.text)
+        val chapter = ParsedBook.Chapter(
+            title = null,
+            paragraphs = listOf("line0", "line1", "line2", "line3"),
+            images = listOf(
+                ChapterImage(
+                    sourceRef = "i1",
+                    afterParagraph = 2,
+                    width = 100,
+                    height = 50,
+                    mediaType = "image/png",
+                ),
+            ),
+        )
+        val image = chapter.images.single()
+        val pages = sliceChapterPages(
+            chapterIndex = 0,
+            text = text,
+            metrics = metrics,
+            height = 25,
+            attachments = listOf(
+                PageAttachment(offset = 11, image = image, heightPx = 8, header = false),
+            ),
+        )
+        // Страница с концом абзаца line1 получает картинку и не вмещает line2.
+        assertEquals(listOf("line0", "line1", "line2\nline3"), pages.map { it.content.text })
+        assertTrue(pages[0].footerImages.isEmpty())
+        assertEquals(listOf(image), pages[1].footerImages)
+        assertTrue(pages[2].footerImages.isEmpty())
     }
 
     @Test

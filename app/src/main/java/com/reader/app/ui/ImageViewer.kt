@@ -23,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -250,6 +252,11 @@ internal fun ReaderImageViewer(
                     contentDescription = image.alt?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.illustration),
                     contentScale = ContentScale.Fit,
+                    colorFilter = if (imageState.monochromeInk) {
+                        ColorFilter.tint(Color.White, BlendMode.SrcIn)
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

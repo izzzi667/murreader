@@ -12,9 +12,14 @@ object BookImages {
         BookFormat.EPUB -> loadFromZip(file, image.sourceRef)
         BookFormat.FB2 -> file.inputStream().use { Fb2Parser.readBinary(it, image.sourceRef) }
         BookFormat.FB2_ZIP -> ZipFile(file).use { zip ->
-            val entry = zip.entries().asSequence()
-                .firstOrNull { it.name.lowercase().endsWith(".fb2") } ?: return@use null
-            zip.getInputStream(entry).use { Fb2Parser.readBinary(it, image.sourceRef) }
+            val (entry, inner) = Fb2ZipParser.findBookEntry(zip) ?: return@use null
+            when (inner) {
+                BookFormat.FB2 -> zip.getInputStream(entry).use {
+                    Fb2Parser.readBinary(it, image.sourceRef)
+                }
+                BookFormat.HTML -> loadDataUri(image.sourceRef)
+                else -> null
+            }
         }
         BookFormat.HTML -> loadDataUri(image.sourceRef)
         BookFormat.MOBI, BookFormat.AZW3, BookFormat.TXT -> null

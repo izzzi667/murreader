@@ -3,6 +3,7 @@ package com.reader.app.parser
 import com.reader.app.data.BookFormat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -198,6 +199,20 @@ class ImagesTest {
     fun `неизвестный формат не разбирается`() {
         assertNull(ImageInfo.dimensions("просто текст".toByteArray()))
         assertNull(ImageInfo.dimensions(ByteArray(0)))
+    }
+
+    @Test
+    fun `градации серого png считаются чёрной тушью для перекраски`() {
+        val png = ByteArray(26).apply {
+            byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A).copyInto(this)
+            "IHDR".toByteArray().copyInto(this, 12)
+            this[24] = 8
+            this[25] = 4
+        }
+        assertTrue(ImageInfo.isMonochromeInk(png))
+        png[25] = 6
+        assertFalse(ImageInfo.isMonochromeInk(png))
+        assertFalse(ImageInfo.isMonochromeInk(byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
     }
 
     // ---------- EPUB ----------

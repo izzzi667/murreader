@@ -248,7 +248,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val added = repository.importBooks(uris)
+            val results = repository.importUris(uris)
+            val added = results.filterIsInstance<LibraryRepository.ImportUriResult.Imported>().map { it.book }
+            val existing = results.count { it is LibraryRepository.ImportUriResult.Existing }
+            val failed = results.filterIsInstance<LibraryRepository.ImportUriResult.Failed>()
             withContext(Dispatchers.IO) {
                 added.forEach { book ->
                     runCatching {
@@ -257,11 +260,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
-            val skipped = uris.size - added.size
             val message = buildString {
                 append(if (added.isEmpty()) "Книги не добавлены" else "Добавлено книг: ${added.size}")
-                if (skipped > 0 && added.isNotEmpty()) append(", пропущено: $skipped")
-                if (added.isEmpty()) append(" (поддерживаются TXT, EPUB, FB2, FB2.ZIP, HTML, MOBI, AZW3)")
+                if (existing > 0) append(", уже в библиотеке: $existing")
+                if (failed.isNotEmpty()) append(", ошибок: ${failed.size}")
+                if (added.isEmpty()) {
+                    val reason = failed.firstOrNull()?.reason
+                    if (!reason.isNullOrBlank()) append(": $reason")
+                    else append(" (поддерживаются TXT, EPUB, FB2, HTML, MOBI, AZW3 и ZIP с книгой)")
+                }
             }
             _state.update { it.copy(message = message) }
             refresh()

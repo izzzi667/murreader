@@ -11,6 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** Сквозная проверка десктопного ядра: импорт, разбор, прогресс и заметки. */
 class DesktopCoreTest {
@@ -66,6 +68,33 @@ class DesktopCoreTest {
         val reopenedNotes = DesktopNotesStore(notesFile)
         assertNotNull(reopenedNotes.data.value.bookmarks[book.id]?.firstOrNull { it.id == "b1" })
         assertNotNull(reopenedNotes.data.value.quotes[book.id]?.firstOrNull { it.id == "q1" })
+    }
+
+    @Test
+    fun importsBookFromGenericZip() = runBlocking {
+        val root = tempDir()
+        val library = DesktopLibrary(
+            booksDir = File(root, "books"),
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val zipFile = File(root, "book.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("readme.txt"))
+            zip.write("описание".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("pushkin.fb2"))
+            zip.write(sample("pushkin.fb2").readBytes())
+            zip.closeEntry()
+        }
+
+        val results = library.importFiles(listOf(zipFile))
+        val imported = results.single() as DesktopLibrary.ImportResult.Imported
+        val book = imported.book
+        assertEquals(com.reader.app.data.BookFormat.FB2_ZIP, book.format)
+        val parsed = BookParser.parse(library.booksFile(book), book.format, book.defaultTitle)
+        assertTrue(parsed.chapters.isNotEmpty())
     }
 
     @Test

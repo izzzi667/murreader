@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +35,10 @@ class ReaderPage(
     val image: ChapterImage? = null,
     /** Последняя строка страницы обрывается переносом слова — нужен дефис. */
     val hyphenatedEnd: Boolean = false,
+    /** Иллюстрации-оформление вверху страницы (например, заставка главы). */
+    val headerImages: List<ChapterImage> = emptyList(),
+    /** Иллюстрации-оформление внизу страницы (концовка главы, мелкие заставки). */
+    val footerImages: List<ChapterImage> = emptyList(),
 ) {
     /** Текст для отображения: на переносе в конце страницы добавляет видимый дефис. */
     val displayContent: AnnotatedString
@@ -99,11 +104,12 @@ internal fun spreadIndexForPage(pages: List<ReaderPage>, pageIndex: Int, columns
     return pageToSpreadIndex(pages, spreads).getOrElse(page) { 0 }.coerceAtLeast(0)
 }
 
-/** Размечает текст главы: заголовок жирным, крупнее и цветом главы, остальное — обычным стилем. */
+/** Размечает текст главы: заголовки и подзаголовки по центру, остальное — обычным стилем. */
 fun ChapterLayout.toAnnotatedString(
     headingSize: TextUnit,
     headingColor: Color = Color.Unspecified,
     headingBackground: Color = Color.Unspecified,
+    frontMatterSize: TextUnit = headingSize,
 ): AnnotatedString = buildAnnotatedString {
     append(text)
     if (titleLength > 0) {
@@ -117,8 +123,29 @@ fun ChapterLayout.toAnnotatedString(
             0,
             titleLength,
         )
-        // Заголовок главы не растягивается по ширине вместе с основным текстом.
-        addStyle(ParagraphStyle(textAlign = TextAlign.Start), 0, titleLength)
+        addStyle(ParagraphStyle(textAlign = TextAlign.Center), 0, titleLength)
+    }
+    frontMatterRanges.forEach { range ->
+        val start = range.first.coerceIn(0, length)
+        val end = (range.last + 1).coerceIn(start, length)
+        if (end > start) {
+            addStyle(SpanStyle(fontSize = frontMatterSize), start, end)
+            addStyle(ParagraphStyle(textAlign = TextAlign.Center), start, end)
+        }
+    }
+    formats.forEach { format ->
+        val start = format.start.coerceIn(0, length)
+        val end = format.end.coerceIn(start, length)
+        if (end > start) {
+            addStyle(
+                SpanStyle(
+                    fontWeight = if (format.bold) FontWeight.Bold else null,
+                    fontStyle = if (format.italic) FontStyle.Italic else null,
+                ),
+                start,
+                end,
+            )
+        }
     }
     headingRanges.forEach { range ->
         val start = range.first.coerceIn(0, length)
@@ -133,10 +160,50 @@ fun ChapterLayout.toAnnotatedString(
                 start,
                 end,
             )
-            addStyle(ParagraphStyle(textAlign = TextAlign.Start), start, end)
+            addStyle(ParagraphStyle(textAlign = TextAlign.Center), start, end)
         }
     }
 }
+
+/** Текст одного абзаца (или названия главы для [TITLE_PARAGRAPH_INDEX]) с его inline-стилями. */
+fun ParsedBook.Chapter.annotatedParagraph(
+    paragraphIndex: Int,
+    text: String? = null,
+): AnnotatedString {
+    val value = text ?: if (paragraphIndex == TITLE_PARAGRAPH_INDEX) {
+        title.orEmpty()
+    } else {
+        paragraphs.getOrNull(paragraphIndex).orEmpty()
+    }
+    if (paragraphIndex == TITLE_PARAGRAPH_INDEX) return AnnotatedString(value)
+    val formats = paragraphFormats.filter { it.paragraphIndex == paragraphIndex }
+    if (formats.isEmpty()) return AnnotatedString(value)
+    return buildAnnotatedString {
+        append(value)
+        formats.forEach { format ->
+            val start = format.start.coerceIn(0, length)
+            val end = format.end.coerceIn(start, length)
+            if (end > start) {
+                addStyle(
+                    SpanStyle(
+                        fontWeight = if (format.bold) FontWeight.Bold else null,
+                        fontStyle = if (format.italic) FontStyle.Italic else null,
+                    ),
+                    start,
+                    end,
+                )
+            }
+        }
+    }
+}
+
+/** Текст абзаца главы с учётом особого индекса названия. */
+fun ParsedBook.Chapter.paragraphTextAt(paragraphIndex: Int): String? =
+    if (paragraphIndex == TITLE_PARAGRAPH_INDEX) {
+        title?.takeIf { it.isNotEmpty() }
+    } else {
+        paragraphs.getOrNull(paragraphIndex)
+    }
 
 /** Копия строки с фоном под каждым из [ranges] — подсветка поиска. */
 fun AnnotatedString.withHighlights(ranges: List<IntRange>, background: Color): AnnotatedString {
@@ -301,10 +368,21 @@ private fun hyphenatedBreakAt(text: AnnotatedString, metrics: ChapterLineMetrics
     return !last.isWhitespace() && !text[end].isWhitespace()
 }
 
+/** Иллюстрация, встроенная в текстовую страницу (оформление главы/концовка). */
+internal data class PageAttachment(
+    val offset: Int,
+    val image: ChapterImage,
+    val heightPx: Int,
+    val header: Boolean,
+)
+
 /**
  * Режет измеренные строки главы на страницы высотой [height].
  * Если задан [anchorOffset], страница с этой позицией начинается ровно с её начала:
  * так при смене высоты текст остаётся на том же месте.
+ *
+ * [attachments] — иллюстрации-оформление: они прикрепляются к странице, где
+ * заканчивается их абзац-якорь, и их высота вычитается из текста страницы.
  */
 internal fun sliceChapterPages(
     chapterIndex: Int,
@@ -313,41 +391,91 @@ internal fun sliceChapterPages(
     height: Int,
     anchorOffset: Int? = null,
     hyphenate: Boolean = false,
+    attachments: List<PageAttachment> = emptyList(),
 ): List<ReaderPage> {
     if (height <= 0 || text.isEmpty() || metrics.lineCount == 0) return emptyList()
     val pages = mutableListOf<ReaderPage>()
+    val sortedAttachments = attachments.sortedBy { it.offset }
+    var attachmentCursor = 0
     val anchorLine = anchorOffset?.let { lineAtOffset(metrics, it) } ?: -1
+
+    fun attachmentsUpTo(pageStart: Int, endOffset: Int): List<PageAttachment> {
+        val list = mutableListOf<PageAttachment>()
+        var cursor = attachmentCursor
+        while (cursor < sortedAttachments.size) {
+            val attachment = sortedAttachments[cursor]
+            if (attachment.offset <= endOffset || attachment.offset <= pageStart) {
+                list += attachment
+                cursor++
+            } else {
+                break
+            }
+        }
+        return list
+    }
 
     var line = 0
     while (line < metrics.lineCount) {
         val pageTop = metrics.lineTops[line]
-        var last = line
-        while (last + 1 < metrics.lineCount &&
-            metrics.lineBottoms[last + 1] - pageTop <= height
-        ) {
-            last++
+        val pageStartOffset = metrics.lineStarts[line].coerceIn(0, text.length)
+        var acceptedLast = line
+        var acceptedAttachments = attachmentsUpTo(
+            pageStartOffset,
+            metrics.lineEnds[line].coerceIn(0, text.length),
+        )
+        var candidate = line + 1
+        while (candidate < metrics.lineCount) {
+            val candidateEnd = metrics.lineEnds[candidate].coerceIn(0, text.length)
+            val included = attachmentsUpTo(pageStartOffset, candidateEnd)
+            val reserve = included.sumOf { it.heightPx }
+            if (metrics.lineBottoms[candidate] - pageTop + reserve <= height) {
+                acceptedLast = candidate
+                acceptedAttachments = included
+                candidate++
+            } else {
+                break
+            }
         }
         // Якорь текущей страницы: не даём ему уехать внутрь следующей страницы.
-        if (anchorLine in (line + 1)..last) {
-            last = anchorLine - 1
+        if (anchorLine in (line + 1)..acceptedLast) {
+            acceptedLast = anchorLine - 1
+            val endOffset = metrics.lineEnds[acceptedLast].coerceIn(0, text.length)
+            acceptedAttachments = attachmentsUpTo(pageStartOffset, endOffset)
         }
         val pageStart = metrics.lineStarts[line].coerceIn(0, text.length)
-        val pageEnd = metrics.lineEnds[last].coerceIn(pageStart, text.length)
-        val hyphenatedEnd = hyphenate && hyphenatedBreakAt(text, metrics, last)
+        val pageEnd = metrics.lineEnds[acceptedLast].coerceIn(pageStart, text.length)
+        attachmentCursor += acceptedAttachments.size
+        val hyphenatedEnd = hyphenate && hyphenatedBreakAt(text, metrics, acceptedLast)
         pages += ReaderPage(
-            chapterIndex,
-            pageStart,
-            text.subSequence(pageStart, pageEnd),
+            chapterIndex = chapterIndex,
+            chapterOffset = pageStart,
+            content = text.subSequence(pageStart, pageEnd),
             hyphenatedEnd = hyphenatedEnd,
+            headerImages = acceptedAttachments.filter { it.header }.map { it.image },
+            footerImages = acceptedAttachments.filterNot { it.header }.map { it.image },
         )
 
-        line = last + 1
+        line = acceptedLast + 1
         // Не тащим пустые строки в начало следующей страницы.
         while (line < metrics.lineCount) {
             val from = metrics.lineStarts[line].coerceIn(0, text.length)
             val to = metrics.lineEnds[line].coerceIn(from, text.length)
             if (from == to || text.subSequence(from, to).isBlank()) line++ else break
         }
+    }
+    // Если последняя иллюстрация оказалась уже за последней строкой — не теряем её.
+    if (attachmentCursor < sortedAttachments.size && pages.isNotEmpty()) {
+        val rest = sortedAttachments.subList(attachmentCursor, sortedAttachments.size).map { it.image }
+        val last = pages.removeAt(pages.lastIndex)
+        pages += ReaderPage(
+            chapterIndex = last.chapterIndex,
+            chapterOffset = last.chapterOffset,
+            content = last.content,
+            image = last.image,
+            hyphenatedEnd = last.hyphenatedEnd,
+            headerImages = last.headerImages,
+            footerImages = last.footerImages + rest,
+        )
     }
     return pages
 }
@@ -361,6 +489,10 @@ internal fun sliceChapterPages(
  * начинается ровно с него: при смене высоты текст на экране остаётся на месте.
  * При этом остальные страницы главы до якоря могут стать короче на одну страницу.
  *
+ * [imageHeightPx] возвращает высоту показа иллюстрации на странице (без отступа);
+ * такие картинки встраиваются в страницу с текстом, а не занимают отдельный лист.
+ * Если текста у главы нет, иллюстрации остаются отдельными страницами.
+ *
  * [onProgress] вызывается по ходу работы с уже готовым префиксом страниц:
  * так большую книгу можно показывать, не дожидаясь конца разбивки.
  */
@@ -373,6 +505,8 @@ suspend fun paginateBook(
     measureLines: (Int, AnnotatedString) -> ChapterLineMetrics,
     anchor: Pair<Int, Int>? = null,
     hyphenate: Boolean = false,
+    imageHeightPx: (ChapterImage) -> Int = { 0 },
+    imageSpacingPx: Int = 0,
     onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
     if (height <= 0) return emptyList()
@@ -382,32 +516,49 @@ suspend fun paginateBook(
     chapters.forEachIndexed { chapterIndex, chapter ->
         val layout = layouts.getOrNull(chapterIndex)
         val text = chapterTexts.getOrNull(chapterIndex) ?: AnnotatedString("")
+        val hasText = !chapter.title.isNullOrBlank() || chapter.paragraphs.any { it.isNotBlank() }
 
-        if (text.isNotEmpty()) {
+        if (hasText && text.isNotEmpty()) {
             val metrics = lineCache.getOrMeasure(chapterIndex) { measureLines(chapterIndex, text) }
             val chapterAnchor = anchor?.takeIf { it.first == chapterIndex }?.second
-            pages += sliceChapterPages(chapterIndex, text, metrics, height, chapterAnchor, hyphenate)
-        }
-
-        // Иллюстрации: отдельная страница сразу после страницы с концом абзаца-якоря.
-        chapter.images.sortedBy { it.afterParagraph }.forEach { image ->
-            val offset = if (chapter.paragraphs.isEmpty() || image.afterParagraph <= 0) {
-                0
-            } else {
-                val paragraph = (image.afterParagraph - 1).coerceAtMost(chapter.paragraphs.lastIndex)
-                (layout?.paragraphStarts?.getOrElse(paragraph) { 0 } ?: 0) +
-                    chapter.paragraphs[paragraph].length
-            }
-            var insertAt = pages.size
-            for (index in pages.indices.reversed()) {
-                val page = pages[index]
-                if (page.chapterIndex != chapterIndex) break
-                if (page.chapterOffset <= offset) {
-                    insertAt = index + 1
-                    break
+            val attachments = chapter.images.map { image ->
+                val offset = if (chapter.paragraphs.isEmpty() || image.afterParagraph <= 0) {
+                    0
+                } else {
+                    val paragraph = (image.afterParagraph - 1).coerceAtMost(chapter.paragraphs.lastIndex)
+                    (layout?.paragraphStarts?.getOrElse(paragraph) { 0 } ?: 0) +
+                        chapter.paragraphs[paragraph].length
                 }
+                PageAttachment(
+                    offset = offset.coerceIn(0, text.length),
+                    image = image,
+                    heightPx = imageHeightPx(image).let { h ->
+                        if (h > 0) h + imageSpacingPx else 0
+                    },
+                    header = offset <= 0,
+                )
             }
-            pages.add(insertAt, ReaderPage(chapterIndex, offset, AnnotatedString(""), image))
+            pages += sliceChapterPages(
+                chapterIndex = chapterIndex,
+                text = text,
+                metrics = metrics,
+                height = height,
+                anchorOffset = chapterAnchor,
+                hyphenate = hyphenate,
+                attachments = attachments,
+            )
+        } else {
+            // Глава без текста (только картинки/пустые строки) — отдельные страницы иллюстраций.
+            chapter.images.sortedBy { it.afterParagraph }.forEach { image ->
+                val offset = if (chapter.paragraphs.isEmpty() || image.afterParagraph <= 0) {
+                    0
+                } else {
+                    val paragraph = (image.afterParagraph - 1).coerceAtMost(chapter.paragraphs.lastIndex)
+                    (layout?.paragraphStarts?.getOrElse(paragraph) { 0 } ?: 0) +
+                        chapter.paragraphs[paragraph].length
+                }
+                pages.add(ReaderPage(chapterIndex, offset, AnnotatedString(""), image))
+            }
         }
         onProgress?.invoke(pages.toList())
     }

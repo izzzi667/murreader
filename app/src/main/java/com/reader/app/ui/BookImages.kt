@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.reader.app.data.BookFormat
 import com.reader.app.parser.BookImages
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.ImageInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -42,17 +46,21 @@ fun decodeImage(bytes: ByteArray, maxSize: Int): ImageBitmap? {
 fun decodeImage(file: File, maxSize: Int): ImageBitmap? =
     runCatching { decodeImage(file.readBytes(), maxSize) }.getOrNull()
 
+/** Закэшированная картинка и признак чёрной туши из PNG-градаций серого. */
+data class CachedBookImage(val bitmap: ImageBitmap, val monochromeInk: Boolean)
+
 /** Кэш иллюстраций: ограничен восьмой частью доступной памяти приложения. */
 object BookImageCache {
-    private val cache = object : LruCache<String, ImageBitmap>(
+    private val cache = object : LruCache<String, CachedBookImage>(
         (Runtime.getRuntime().maxMemory() / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
     ) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+        override fun sizeOf(key: String, value: CachedBookImage): Int =
+            value.bitmap.width * value.bitmap.height * 4
     }
 
-    fun get(key: String): ImageBitmap? = cache.get(key)
+    fun get(key: String): CachedBookImage? = cache.get(key)
 
-    fun put(key: String, value: ImageBitmap) {
+    fun put(key: String, value: CachedBookImage) {
         cache.put(key, value)
     }
 }
@@ -60,7 +68,10 @@ object BookImageCache {
 sealed interface BookImageState {
     data object Loading : BookImageState
     data object Failed : BookImageState
-    data class Ready(val bitmap: ImageBitmap) : BookImageState
+    data class Ready(
+        val bitmap: ImageBitmap,
+        val monochromeInk: Boolean = false,
+    ) : BookImageState
 }
 
 @Composable
@@ -74,15 +85,18 @@ fun rememberBookImage(
     var state by remember(key) { mutableStateOf<BookImageState>(BookImageState.Loading) }
     LaunchedEffect(key) {
         BookImageCache.get(key)?.let {
-            state = BookImageState.Ready(it)
+            state = BookImageState.Ready(it.bitmap, it.monochromeInk)
             return@LaunchedEffect
         }
-        val bitmap = withContext(Dispatchers.IO) {
-            BookImages.load(file, format, image)?.let { decodeImage(it, 1600) }
+        val loaded = withContext(Dispatchers.IO) {
+            BookImages.load(file, format, image)?.let { bytes ->
+                val bitmap = decodeImage(bytes, 1600) ?: return@let null
+                CachedBookImage(bitmap, ImageInfo.isMonochromeInk(bytes))
+            }
         }
-        state = if (bitmap != null) {
-            BookImageCache.put(key, bitmap)
-            BookImageState.Ready(bitmap)
+        state = if (loaded != null) {
+            BookImageCache.put(key, loaded)
+            BookImageState.Ready(loaded.bitmap, loaded.monochromeInk)
         } else {
             BookImageState.Failed
         }
@@ -112,6 +126,11 @@ fun BookImageView(
                 modifier
             },
             contentScale = ContentScale.Fit,
+            colorFilter = if (state.monochromeInk) {
+                ColorFilter.tint(MaterialTheme.colorScheme.onBackground, BlendMode.SrcIn)
+            } else {
+                null
+            },
         )
 
         BookImageState.Loading -> Box(

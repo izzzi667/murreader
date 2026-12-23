@@ -155,6 +155,10 @@ class OpdsClientTest {
             "book.epub",
             OpdsClient.downloadFileName(null, "book", "application/octet-stream", "https://x/y/book.epub?token=1"),
         )
+        assertEquals(
+            "book.zip",
+            OpdsClient.downloadFileName(null, "book.zip", "application/zip", null),
+        )
     }
 
     @Test
@@ -167,6 +171,7 @@ class OpdsClientTest {
     fun `acquisition format comes from mime or url`() {
         assertEquals(BookFormat.EPUB, OpdsAcquisition("https://x/book", "application/epub+zip").bookFormat())
         assertEquals(BookFormat.FB2_ZIP, OpdsAcquisition("https://x/book.fb2.zip", "application/octet-stream").bookFormat())
+        assertEquals(BookFormat.FB2_ZIP, OpdsAcquisition("https://x/book.zip", "application/zip").bookFormat())
         assertEquals(BookFormat.MOBI, OpdsAcquisition("https://x/book", "application/x-mobipocket-ebook").bookFormat())
         assertNull(OpdsAcquisition("https://x/book.pdf", "application/pdf").bookFormat())
         assertEquals("EPUB", OpdsAcquisition("https://x/book", "application/epub+zip", "EPUB").formatLabel())

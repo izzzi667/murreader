@@ -26,6 +26,19 @@ object ImageInfo {
         else -> "application/octet-stream"
     }
 
+    /**
+     * Чёрная тушь на прозрачном фоне: PNG в градациях серого (color type 0/4).
+     * Такие иллюстрации в тёмной теме нужно перекрашивать в цвет текста.
+     */
+    fun isMonochromeInk(bytes: ByteArray): Boolean {
+        if (bytes.size < 26) return false
+        if (!bytes.startsWith(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))) {
+            return false
+        }
+        val colorType = bytes[25].toInt() and 0xFF
+        return colorType == 0 || colorType == 4
+    }
+
     fun mediaTypeByExtension(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"

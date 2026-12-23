@@ -37,6 +37,13 @@ class LibraryRepository(private val context: Context) {
         data class Failed(val error: Throwable) : ImportBookResult
     }
 
+    /** Итог импорта файла из SAF: существующая книга тоже возвращается, чтобы её открыть. */
+    sealed interface ImportUriResult {
+        data class Imported(val book: Book) : ImportUriResult
+        data class Existing(val book: Book) : ImportUriResult
+        data class Failed(val reason: String) : ImportUriResult
+    }
+
     // Имена файлов приходят в том числе из синхронизации, поэтому всегда
     // сводятся к простому имени внутри каталога (без `../` и разделителей).
     fun booksFile(book: Book): File =
@@ -61,22 +68,35 @@ class LibraryRepository(private val context: Context) {
         mutex.withLock { readIndex() }
     }
 
-    suspend fun importBooks(uris: List<Uri>): List<Book> = withContext(Dispatchers.IO) {
-        val added = mutableListOf<Book>()
+    suspend fun importUris(uris: List<Uri>): List<ImportUriResult> = withContext(Dispatchers.IO) {
+        val results = mutableListOf<ImportUriResult>()
         mutex.withLock {
             val books = readIndex().toMutableList()
+            var changed = false
             for (uri in uris) {
                 // Повреждённый или отозванный URI не должен срывать импорт остальных книг.
-                val book = runCatching { importOne(uri, books) }.getOrNull() ?: continue
-                books += book
-                added += book
+                val result = try {
+                    importOne(uri, books)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ImportUriResult.Failed(e.message ?: "Ошибка импорта")
+                }
+                if (result is ImportUriResult.Imported) {
+                    books += result.book
+                    changed = true
+                }
+                results += result
             }
-            if (added.isNotEmpty()) writeIndex(books)
+            if (changed) writeIndex(books)
         }
-        added
+        results
     }
 
-    private fun importOne(uri: Uri, existing: List<Book>): Book? {
+    suspend fun importBooks(uris: List<Uri>): List<Book> =
+        importUris(uris).mapNotNull { (it as? ImportUriResult.Imported)?.book }
+
+    private fun importOne(uri: Uri, existing: List<Book>): ImportUriResult {
         val resolver = context.contentResolver
         var displayName: String? = null
         var size = 0L
@@ -88,12 +108,15 @@ class LibraryRepository(private val context: Context) {
                 if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
             }
         }
-        val rawName = displayName ?: uri.lastPathSegment ?: return null
+        val rawName = displayName ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: return ImportUriResult.Failed("Не удалось определить имя файла")
         val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
-        if (name.isBlank()) return null
-        val format = BookFormat.fromFileName(name) ?: return null
+        if (name.isBlank()) return ImportUriResult.Failed("Пустое имя файла")
         // Если провайдер сообщил размер, дубликат отсеиваем до копирования файла.
-        if (size > 0L && existing.any { it.sourceFileName == name && it.sizeBytes == size }) return null
+        if (size > 0L) {
+            existing.firstOrNull { it.sourceFileName == name && it.sizeBytes == size }
+                ?.let { return ImportUriResult.Existing(it) }
+        }
 
         // id книги и UUID-префикс файла совпадают: по нему индекс восстанавливается
         // после повреждения, и заметки/прогресс в DataStore остаются привязаны к книге.
@@ -106,24 +129,33 @@ class LibraryRepository(private val context: Context) {
         }.getOrDefault(false)
         if (!copied) {
             target.delete()
-            return null
+            return ImportUriResult.Failed("Не удалось прочитать файл")
         }
         // Провайдер мог не сообщить размер — тогда проверяем дубликат по фактическому.
         val actualSize = target.length()
-        if (existing.any { it.sourceFileName == name && it.sizeBytes == actualSize }) {
+        existing.firstOrNull { it.sourceFileName == name && it.sizeBytes == actualSize }
+            ?.let {
+                target.delete()
+                return ImportUriResult.Existing(it)
+            }
+        // Формат zip определяется после копирования по содержимому архива.
+        val format = BookFormat.detect(target)
+        if (format == null) {
             target.delete()
-            return null
+            return ImportUriResult.Failed("Формат не поддерживается")
         }
 
         val now = System.currentTimeMillis()
-        return Book(
-            id = id,
-            title = Book.defaultTitleOf(name),
-            fileName = target.name,
-            format = format,
-            sizeBytes = actualSize,
-            addedAt = now,
-            updatedAt = now,
+        return ImportUriResult.Imported(
+            Book(
+                id = id,
+                title = Book.defaultTitleOf(name),
+                fileName = target.name,
+                format = format,
+                sizeBytes = actualSize,
+                addedAt = now,
+                updatedAt = now,
+            )
         )
     }
 
@@ -160,8 +192,6 @@ class LibraryRepository(private val context: Context) {
     private fun importStream(rawName: String, input: InputStream, existing: List<Book>): ImportBookResult {
         val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
         if (name.isBlank()) return ImportBookResult.Failed(IllegalArgumentException("Пустое имя файла"))
-        val format = BookFormat.fromFileName(name)
-            ?: return ImportBookResult.Failed(IllegalArgumentException("Формат не поддерживается"))
         val id = UUID.randomUUID().toString()
         val target = File(booksDir, "${id}_$name")
         try {
@@ -177,6 +207,12 @@ class LibraryRepository(private val context: Context) {
         if (existing.any { it.sourceFileName == name && it.sizeBytes == actualSize }) {
             target.delete()
             return ImportBookResult.Duplicate
+        }
+        // Формат zip определяется после сохранения по содержимому архива.
+        val format = BookFormat.detect(target)
+        if (format == null) {
+            target.delete()
+            return ImportBookResult.Failed(IllegalArgumentException("Формат не поддерживается"))
         }
         return ImportBookResult.Imported(
             Book(
@@ -311,7 +347,7 @@ class LibraryRepository(private val context: Context) {
     private fun rebuildIndex(): List<Book> {
         val files = booksDir.listFiles()?.filter { it.isFile } ?: emptyList()
         val recovered = files.mapNotNull { file ->
-            val format = BookFormat.fromFileName(file.name) ?: return@mapNotNull null
+            val format = BookFormat.detect(file) ?: return@mapNotNull null
             // Новые файлы несут id книги в UUID-префиксе; старые получают синтетический id.
             val id = Book.uuidPrefixOf(file.name)
                 ?: UUID.nameUUIDFromBytes(file.name.toByteArray()).toString()

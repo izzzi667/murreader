@@ -106,6 +106,28 @@ class ReaderSelectionTest {
     }
 
     @Test
+    fun `название главы выделяется и переводится как отдельный абзац`() {
+        val chapter = ParsedBook.Chapter("Глава 1\nПодзаголовок", listOf("Текст"))
+        val book = ParsedBook("Тест", null, listOf(chapter))
+        val layout = layoutChapter(chapter)
+
+        val position = chapterOffsetToPosition(0, layout, chapter.paragraphs, 2)
+        assertEquals(BookPosition(0, TITLE_PARAGRAPH_INDEX, 2), position)
+        assertEquals(2, chapterTextOffset(position, layout))
+
+        val selection = ReaderSelection(
+            BookPosition(0, TITLE_PARAGRAPH_INDEX, 0),
+            BookPosition(0, TITLE_PARAGRAPH_INDEX, 7),
+        )
+        assertEquals("Глава 1", book.selectionText(selection))
+        assertEquals("Глава 1", book.trimmedQuote(selection)?.second)
+        assertEquals(
+            0 until 7,
+            selection.localRangeOnPage(0, 0, layout.titleLength, layout, chapter.paragraphs),
+        )
+    }
+
+    @Test
     fun `средняя страница длинного выделения выделяется целиком`() {
         val chapter = ParsedBook.Chapter(null, listOf("AAAA", "BBBB", "CCCC", "DDDD"))
         val layout = layoutChapter(chapter)

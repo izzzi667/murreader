@@ -23,7 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.reader.app.data.Book
 import com.reader.app.parser.BookImages
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.ImageInfo
 import java.io.File
 
 /**
@@ -47,10 +50,11 @@ internal fun DesktopImageViewer(
     onDismiss: () -> Unit,
 ) {
     var bitmap by remember(image.sourceRef) { mutableStateOf<ImageBitmap?>(null) }
+    var monochromeInk by remember(image.sourceRef) { mutableStateOf(false) }
     LaunchedEffect(image.sourceRef) {
-        bitmap = runCatching { BookImages.load(bookFile, book.format, image) }
-            .getOrNull()
-            ?.let(::decodeImage)
+        val bytes = runCatching { BookImages.load(bookFile, book.format, image) }.getOrNull()
+        bitmap = bytes?.let(::decodeImage)
+        monochromeInk = bytes?.let(ImageInfo::isMonochromeInk) == true
     }
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -102,6 +106,11 @@ internal fun DesktopImageViewer(
                         translationY = offset.y
                     },
                 contentScale = ContentScale.Fit,
+                colorFilter = if (monochromeInk) {
+                    ColorFilter.tint(Color.White, BlendMode.SrcIn)
+                } else {
+                    null
+                },
             )
         } else {
             Text(

@@ -87,8 +87,12 @@ import com.reader.app.ui.ChapterLineCache
 import com.reader.app.ui.PageCache
 import com.reader.app.ui.PageMemoryCache
 import com.reader.app.ui.ReaderPage
+import com.reader.app.ui.AttachedImageSpacing
 import com.reader.app.ui.ReaderSelection
 import com.reader.app.ui.SelectionRegistry
+import com.reader.app.ui.annotatedParagraph
+import com.reader.app.ui.attachedImageMaxHeight
+import com.reader.app.ui.displaySizeDp
 import com.reader.app.ui.layoutBook
 import com.reader.app.ui.measureChapterLines
 import com.reader.app.ui.pageFingerprint
@@ -269,7 +273,13 @@ internal fun BookReader(
         layoutBook(parsed, indent = if (settings.firstLineIndent) "\u2003\u2003" else "", paragraphGap = settings.paragraphGap)
     }
     val texts = remember(layouts, headingSize, headingColor) {
-        layouts.map { it.toAnnotatedString(headingSize, headingColor) }
+        layouts.map {
+            it.toAnnotatedString(
+                headingSize = headingSize,
+                headingColor = headingColor,
+                frontMatterSize = (settings.fontSizeSp * 1.2f).sp,
+            )
+        }
     }
     // Ссылки на примечания (верхний индекс) меняют высоту строк, поэтому
     // разбивка должна измерять текст с теми же стилями, что и отрисовка.
@@ -447,6 +457,13 @@ internal fun BookReader(
                             (layouts.getOrNull(anchorPosition.chapterIndex)
                                 ?.paragraphStarts?.getOrNull(anchorPosition.paragraphIndex) ?: 0),
                         hyphenate = settings.hyphenation,
+                        imageHeightPx = { image ->
+                            val maxHeight = attachedImageMaxHeight(contentHeight)
+                            with(localDensity) {
+                                image.displaySizeDp(contentWidth, maxHeight).height.roundToPx()
+                            }
+                        },
+                        imageSpacingPx = with(localDensity) { AttachedImageSpacing.roundToPx() },
                     )
                 }.also { computed ->
                     PageMemoryCache.put(fingerprint, computed)

@@ -1,6 +1,54 @@
 package com.reader.app.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
+import kotlin.math.min
+
+/** Индекс виртуального абзаца с названием главы для выделения, цитат и перевода. */
+const val TITLE_PARAGRAPH_INDEX = -1
+
+/** Вертикальный отступ вокруг иллюстрации, встроенной в текстовую страницу. */
+val AttachedImageSpacing: Dp = 12.dp
+
+/** Нижняя граница доли высоты страницы, которую может занять встроенная иллюстрация. */
+private const val ATTACHED_IMAGE_MAX_FRACTION = 0.35f
+
+/** Максимальная высота иллюстрации на странице: чтобы под ней осталось место для текста. */
+fun attachedImageMaxHeight(pageHeight: Dp): Dp =
+    (pageHeight.value * ATTACHED_IMAGE_MAX_FRACTION).coerceAtMost(360f).dp
+
+/**
+ * Размер показа иллюстрации: не растягиваем маленькие картинки выше их
+ * собственных пикселей (в dp) и вписываем большие в доступную область.
+ */
+fun ChapterImage.displaySizeDp(maxWidth: Dp, maxHeight: Dp): DpSize {
+    if (maxWidth.value <= 0f || maxHeight.value <= 0f) return DpSize(0.dp, 0.dp)
+    val naturalWidth = width.coerceAtLeast(1).toFloat()
+    val naturalHeight = height.coerceAtLeast(1).toFloat()
+    val scale = min(1f, min(maxWidth.value / naturalWidth, maxHeight.value / naturalHeight))
+    return DpSize((naturalWidth * scale).dp, (naturalHeight * scale).dp)
+}
+
+/** Перенос inline-форматирования абзаца в координаты объединённого текста главы. */
+data class LayoutFormat(
+    val start: Int,
+    val end: Int,
+    val bold: Boolean,
+    val italic: Boolean,
+)
+
+/** Абзац (или заголовок главы с индексом [TITLE_PARAGRAPH_INDEX]) в координатах [ChapterLayout]. */
+data class ParagraphSpan(
+    val index: Int,
+    val start: Int,
+    val end: Int,
+    val text: String,
+) {
+    val endExclusive: Int get() = end
+}
 
 /**
  * Глава, собранная в одну строку: так её измеряет пагинатор и по ней же
@@ -14,6 +62,10 @@ class ChapterLayout(
     val paragraphStarts: IntArray,
     /** Диапазоны абзацев-подзаголовков (h1–h6, subtitle) в [text]. */
     val headingRanges: List<IntRange> = emptyList(),
+    /** Жирный/курсив внутри абзацев в координатах [text]. */
+    val formats: List<LayoutFormat> = emptyList(),
+    /** Диапазоны титульного блока книги (<body><title>) в координатах [text]. */
+    val frontMatterRanges: List<IntRange> = emptyList(),
 ) {
     /** Номер абзаца, в который попадает смещение [offset] (для позиции по выделению). */
     fun paragraphAt(offset: Int): Int {
@@ -63,7 +115,48 @@ fun layoutChapter(
             if (index != chapter.paragraphs.lastIndex) builder.append(separator)
         }
     }
-    return ChapterLayout(builder.toString(), titleLength, starts, headingRanges)
+    val layoutFormats = chapter.paragraphFormats.mapNotNull { format ->
+        val paragraphIndex = format.paragraphIndex
+        if (paragraphIndex !in chapter.paragraphs.indices) return@mapNotNull null
+        val paragraphStart = starts[paragraphIndex]
+        val length = chapter.paragraphs[paragraphIndex].length
+        val from = format.start.coerceIn(0, length)
+        val to = format.end.coerceIn(from, length)
+        if (from >= to) null else LayoutFormat(
+            start = paragraphStart + from,
+            end = paragraphStart + to,
+            bold = format.bold,
+            italic = format.italic,
+        )
+    }
+    val frontMatterRanges = chapter.frontMatterParagraphs.mapNotNull { paragraphIndex ->
+        if (paragraphIndex !in chapter.paragraphs.indices) return@mapNotNull null
+        val start = starts[paragraphIndex]
+        val end = start + chapter.paragraphs[paragraphIndex].length
+        if (end > start) start until end else null
+    }
+    return ChapterLayout(
+        text = builder.toString(),
+        titleLength = titleLength,
+        paragraphStarts = starts,
+        headingRanges = headingRanges,
+        formats = layoutFormats,
+        frontMatterRanges = frontMatterRanges,
+    )
+}
+
+/** Абзацы главы в порядке текста, включая название главы как [TITLE_PARAGRAPH_INDEX]. */
+fun ChapterLayout.paragraphSpans(chapter: ParsedBook.Chapter): List<ParagraphSpan> {
+    val spans = ArrayList<ParagraphSpan>(chapter.paragraphs.size + 1)
+    val title = chapter.title
+    if (title != null && titleLength > 0) {
+        spans += ParagraphSpan(TITLE_PARAGRAPH_INDEX, 0, titleLength, title)
+    }
+    chapter.paragraphs.forEachIndexed { index, paragraph ->
+        val start = paragraphStarts.getOrElse(index) { 0 }
+        spans += ParagraphSpan(index, start, start + paragraph.length, paragraph)
+    }
+    return spans
 }
 
 fun layoutBook(

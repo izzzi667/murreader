@@ -17,9 +17,14 @@ object CoverExtractor {
         BookFormat.EPUB -> epubCover(file)
         BookFormat.FB2 -> file.inputStream().use { fb2Cover(it) }
         BookFormat.FB2_ZIP -> ZipFile(file).use { zip ->
-            val entry = zip.entries().asSequence()
-                .firstOrNull { it.name.lowercase().endsWith(".fb2") } ?: return@use null
-            zip.getInputStream(entry).use { fb2Cover(it) }
+            val (entry, inner) = Fb2ZipParser.findBookEntry(zip) ?: return@use null
+            zip.getInputStream(entry).use { input ->
+                when (inner) {
+                    BookFormat.FB2 -> fb2Cover(input)
+                    BookFormat.MOBI, BookFormat.AZW3 -> MobiParser.cover(input.readBytes())
+                    else -> null
+                }
+            }
         }
         BookFormat.MOBI, BookFormat.AZW3 -> MobiParser.cover(file.readBytes())
         BookFormat.HTML, BookFormat.TXT -> null

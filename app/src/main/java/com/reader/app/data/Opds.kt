@@ -54,7 +54,7 @@ fun OpdsAcquisition.bookFormat(): BookFormat? {
     val byMime = when (mimeType.substringBefore(';').trim().lowercase()) {
         "application/epub+zip", "application/epub" -> BookFormat.EPUB
         "application/fb2", "application/x-fictionbook+xml", "application/x-fictionbook", "text/fb2+xml" -> BookFormat.FB2
-        "application/fb2+zip" -> BookFormat.FB2_ZIP
+        "application/fb2+zip", "application/zip", "application/x-zip-compressed" -> BookFormat.FB2_ZIP
         "text/plain" -> BookFormat.TXT
         "text/html", "application/xhtml+xml" -> BookFormat.HTML
         "application/x-mobipocket-ebook", "application/x-mobipocket" -> BookFormat.MOBI
@@ -63,7 +63,10 @@ fun OpdsAcquisition.bookFormat(): BookFormat? {
     }
     if (byMime != null) return byMime
     val fileName = url.substringBefore('?').substringAfterLast('/')
-    return BookFormat.fromFileName(fileName) ?: title?.let { BookFormat.fromFileName(it) }
+    if (fileName.lowercase().endsWith(".zip")) return BookFormat.FB2_ZIP
+    return BookFormat.fromFileName(fileName) ?: title?.let { name ->
+        if (name.lowercase().endsWith(".zip")) BookFormat.FB2_ZIP else BookFormat.fromFileName(name)
+    }
 }
 
 /** Подпись кнопки скачивания: формат от сервера или MIME-тип. */

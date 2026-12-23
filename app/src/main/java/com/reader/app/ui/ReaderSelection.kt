@@ -51,6 +51,9 @@ internal fun ReaderSelection.localRange(chapterIndex: Int, paragraphIndex: Int, 
 
 /** Смещение позиции в объединённом тексте главы (как в [ChapterLayout]). */
 internal fun chapterTextOffset(position: BookPosition, layout: ChapterLayout): Int {
+    if (position.paragraphIndex == TITLE_PARAGRAPH_INDEX && layout.titleLength > 0) {
+        return position.offset.coerceIn(0, layout.titleLength)
+    }
     val paragraphStart = layout.paragraphStarts.getOrNull(position.paragraphIndex) ?: 0
     return paragraphStart + position.offset.coerceAtLeast(0)
 }
@@ -62,10 +65,21 @@ internal fun chapterOffsetToPosition(
     paragraphs: List<String>,
     offset: Int,
 ): BookPosition {
-    val paragraph = layout.paragraphAt(offset)
+    val clamped = offset.coerceIn(0, layout.text.length)
+    if (layout.titleLength > 0) {
+        val firstParagraphStart = layout.paragraphStarts.firstOrNull() ?: layout.text.length
+        if (clamped < firstParagraphStart) {
+            return BookPosition(
+                chapterIndex,
+                TITLE_PARAGRAPH_INDEX,
+                clamped.coerceIn(0, layout.titleLength),
+            )
+        }
+    }
+    val paragraph = layout.paragraphAt(clamped)
     val start = layout.paragraphStarts.getOrNull(paragraph) ?: 0
     val length = paragraphs.getOrNull(paragraph)?.length ?: 0
-    return BookPosition(chapterIndex, paragraph, (offset - start).coerceIn(0, length))
+    return BookPosition(chapterIndex, paragraph, (clamped - start).coerceIn(0, length))
 }
 
 /** Пересечение выделения со страницей по смещениям в тексте главы. */
@@ -106,8 +120,8 @@ internal fun ParsedBook.selectionText(selection: ReaderSelection): String {
     if (chapterRangeInvalid(chapters.size, firstChapter, lastChapter)) return ""
     for (chapterIndex in firstChapter..lastChapter) {
         val chapter = chapters.getOrNull(chapterIndex) ?: continue
-        chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
-            val range = selection.localRange(chapterIndex, paragraphIndex, paragraph.length) ?: return@forEachIndexed
+        chapterParagraphEntries(chapter).forEach { (paragraphIndex, paragraph) ->
+            val range = selection.localRange(chapterIndex, paragraphIndex, paragraph.length) ?: return@forEach
             val part = paragraph.substring(range.first, range.last + 1)
             if (part.isNotEmpty()) {
                 if (builder.isNotEmpty()) builder.append("\n\n")
@@ -116,6 +130,14 @@ internal fun ParsedBook.selectionText(selection: ReaderSelection): String {
         }
     }
     return builder.toString()
+}
+
+private fun chapterParagraphEntries(chapter: ParsedBook.Chapter): List<Pair<Int, String>> {
+    val entries = ArrayList<Pair<Int, String>>(chapter.paragraphs.size + 1)
+    val title = chapter.title
+    if (!title.isNullOrEmpty()) entries += TITLE_PARAGRAPH_INDEX to title
+    chapter.paragraphs.forEachIndexed { index, paragraph -> entries += index to paragraph }
+    return entries
 }
 
 private fun chapterRangeInvalid(size: Int, first: Int, last: Int): Boolean =
@@ -140,8 +162,8 @@ internal fun ParsedBook.trimmedQuote(selection: ReaderSelection): Pair<ReaderSel
     if (chapterRangeInvalid(chapters.size, firstChapter, lastChapter)) return null
     for (chapterIndex in firstChapter..lastChapter) {
         val chapter = chapters.getOrNull(chapterIndex) ?: continue
-        chapter.paragraphs.forEachIndexed { paragraphIndex, paragraph ->
-            val range = selection.localRange(chapterIndex, paragraphIndex, paragraph.length) ?: return@forEachIndexed
+        chapterParagraphEntries(chapter).forEach { (paragraphIndex, paragraph) ->
+            val range = selection.localRange(chapterIndex, paragraphIndex, paragraph.length) ?: return@forEach
             parts += Part(chapterIndex, paragraphIndex, paragraph, range.first, range.last + 1)
         }
     }

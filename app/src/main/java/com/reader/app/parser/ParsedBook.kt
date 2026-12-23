@@ -1,5 +1,14 @@
 package com.reader.app.parser
 
+/** Диапазон жирного/курсивного текста внутри абзаца. */
+data class ParagraphFormat(
+    val paragraphIndex: Int,
+    val start: Int,
+    val end: Int,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+)
+
 data class ParsedBook(
     val title: String,
     val author: String?,
@@ -16,6 +25,10 @@ data class ParsedBook(
         val noteLinks: List<NoteLink> = emptyList(),
         /** Индексы абзацев-подзаголовков (h1–h6, subtitle FB2). */
         val headingParagraphs: List<Int> = emptyList(),
+        /** Жирный/курсив внутри абзацев (FB2 emphasis/strong). */
+        val paragraphFormats: List<ParagraphFormat> = emptyList(),
+        /** Абзацы титульного блока книги (<body><title>): чуть крупнее и по центру. */
+        val frontMatterParagraphs: List<Int> = emptyList(),
     )
 
     /** Оценка числа страниц для отображения прогресса «страница/всего». */

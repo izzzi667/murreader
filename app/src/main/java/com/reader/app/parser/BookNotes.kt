@@ -33,9 +33,21 @@ object BookNotes {
                 }.toMap()
             }
 
+            BookFormat.FB2_ZIP -> loadZipNotes(file, unique)
+
             else -> emptyMap()
         }
     }
+
+    private fun loadZipNotes(file: File, targets: List<String>): Map<String, String> =
+        ZipFile(file).use { zip ->
+            val (entry, inner) = Fb2ZipParser.findBookEntry(zip) ?: return@use emptyMap()
+            if (inner != BookFormat.HTML) return@use emptyMap()
+            val document = zip.getInputStream(entry).use { Jsoup.parse(it, null, "") }
+            targets.mapNotNull { target ->
+                noteText(document, target.substringAfter('#', ""))?.let { target to it }
+            }.toMap()
+        }
 
     private fun loadEpubAll(file: File, targets: List<String>): Map<String, String> {
         val result = mutableMapOf<String, String>()

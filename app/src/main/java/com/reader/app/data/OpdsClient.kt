@@ -202,7 +202,7 @@ class OpdsClient(
         ): String {
             val raw = disposition?.let(::dispositionFileName) ?: suggested
             val name = sanitizeFileName(raw)
-            if (BookFormat.fromFileName(name) != null) return name
+            if (BookFormat.fromFileName(name) != null || name.lowercase().endsWith(".zip")) return name
             val extension = extensionForMime(mimeType)
                 ?: url?.let { BookFormat.fromFileName(it.substringBefore('?'))?.fileExtension }
             return if (extension != null) "$name.$extension" else name
@@ -240,6 +240,7 @@ class OpdsClient(
                 "application/epub+zip", "application/epub" -> "epub"
                 "application/fb2", "application/x-fictionbook+xml", "text/fb2+xml" -> "fb2"
                 "application/fb2+zip" -> "fb2.zip"
+                "application/zip", "application/x-zip-compressed" -> "zip"
                 "text/plain" -> "txt"
                 "text/html", "application/xhtml+xml" -> "html"
                 "application/x-mobipocket-ebook" -> "mobi"

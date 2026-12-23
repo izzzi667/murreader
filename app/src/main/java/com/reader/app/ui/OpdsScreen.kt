@@ -501,13 +501,15 @@ private fun OpdsCover(
     width: Dp = 56.dp,
     height: Dp = 80.dp,
 ) {
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(url?.let { BookImageCache.get(it) }) }
+    var bitmap by remember(url) {
+        mutableStateOf<ImageBitmap?>(url?.let { BookImageCache.get(it)?.bitmap })
+    }
     LaunchedEffect(url) {
         if (url == null || bitmap != null) return@LaunchedEffect
         val bytes = viewModel.loadCover(url) ?: return@LaunchedEffect
         val decoded = withContext(Dispatchers.IO) { decodeImage(bytes, 240) }
         if (decoded != null) {
-            BookImageCache.put(url, decoded)
+            BookImageCache.put(url, CachedBookImage(decoded, monochromeInk = false))
             bitmap = decoded
         }
     }

@@ -2,6 +2,7 @@ package com.reader.app.data
 
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.NoteLink
+import com.reader.app.parser.ParagraphFormat
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.TocEntry
 import java.io.DataInputStream
@@ -9,8 +10,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-// Версия 8: оглавление EPUB с вложенностью и разбиение глав по NCX.
-private const val TEXT_CACHE_VERSION = 8
+// Версия 12: inline-форматирование и титульный блок книги (front matter).
+private const val TEXT_CACHE_VERSION = 12
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
@@ -61,7 +62,25 @@ class BookTextCache(private val dir: File) {
                     )
                 }
                 val headingParagraphs = List(input.readInt()) { input.readInt() }
-                ParsedBook.Chapter(chapterTitle, paragraphs, images, noteLinks, headingParagraphs)
+                val paragraphFormats = List(input.readInt()) {
+                    ParagraphFormat(
+                        paragraphIndex = input.readInt(),
+                        start = input.readInt(),
+                        end = input.readInt(),
+                        bold = input.readBoolean(),
+                        italic = input.readBoolean(),
+                    )
+                }
+                val frontMatterParagraphs = List(input.readInt()) { input.readInt() }
+                ParsedBook.Chapter(
+                    title = chapterTitle,
+                    paragraphs = paragraphs,
+                    images = images,
+                    noteLinks = noteLinks,
+                    headingParagraphs = headingParagraphs,
+                    paragraphFormats = paragraphFormats,
+                    frontMatterParagraphs = frontMatterParagraphs,
+                )
             }
             val toc = List(input.readInt()) {
                 TocEntry(
@@ -108,6 +127,16 @@ class BookTextCache(private val dir: File) {
                     }
                     out.writeInt(chapter.headingParagraphs.size)
                     chapter.headingParagraphs.forEach { out.writeInt(it) }
+                    out.writeInt(chapter.paragraphFormats.size)
+                    chapter.paragraphFormats.forEach { format ->
+                        out.writeInt(format.paragraphIndex)
+                        out.writeInt(format.start)
+                        out.writeInt(format.end)
+                        out.writeBoolean(format.bold)
+                        out.writeBoolean(format.italic)
+                    }
+                    out.writeInt(chapter.frontMatterParagraphs.size)
+                    chapter.frontMatterParagraphs.forEach { out.writeInt(it) }
                 }
                 out.writeInt(book.toc.size)
                 book.toc.forEach { entry ->

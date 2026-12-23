@@ -15,6 +15,78 @@ object Fb2Parser {
         val binaryId: String,
     )
 
+    private data class PendingNoteLink(
+        val chapterIndex: Int,
+        val paragraphIndex: Int,
+        val start: Int,
+        val end: Int,
+        val noteId: String,
+    )
+
+    private data class StyledRun(
+        val start: Int,
+        val end: Int,
+        val bold: Boolean,
+        val italic: Boolean,
+    )
+
+    /**
+     * Собирает абзац с нормализацией пробелов и сохранением inline-стилей.
+     * Смещения считаются по уже нормализованному тексту, поэтому совпадают
+     * с текстом в ParsedBook, ссылками на примечания и цитатами.
+     */
+    private class ParagraphCollector {
+        private val text = StringBuilder()
+        private val runs = mutableListOf<StyledRun>()
+        private var pendingSpace = false
+
+        val length: Int get() = text.length
+
+        fun clear() {
+            text.setLength(0)
+            runs.clear()
+            pendingSpace = false
+        }
+
+        fun append(raw: String, bold: Boolean, italic: Boolean) {
+            for (ch in raw) {
+                if (ch.isWhitespace()) {
+                    if (text.isNotEmpty()) pendingSpace = true
+                } else {
+                    if (pendingSpace) {
+                        appendChar(' ', false, false)
+                        pendingSpace = false
+                    }
+                    appendChar(ch, bold, italic)
+                }
+            }
+        }
+
+        private fun appendChar(ch: Char, bold: Boolean, italic: Boolean) {
+            val start = text.length
+            text.append(ch)
+            if (!bold && !italic) return
+            val last = runs.lastOrNull()
+            if (last != null && last.end == start && last.bold == bold && last.italic == italic) {
+                runs[runs.lastIndex] = last.copy(end = start + 1)
+            } else {
+                runs += StyledRun(start, start + 1, bold, italic)
+            }
+        }
+
+        fun build(): Pair<String, List<StyledRun>> {
+            if (text.isNotEmpty() && text.last() == ' ') {
+                text.setLength(text.length - 1)
+            }
+            val limit = text.length
+            val cleaned = runs.mapNotNull { run ->
+                val end = run.end.coerceAtMost(limit)
+                if (run.start < end) run.copy(end = end) else null
+            }
+            return text.toString() to cleaned
+        }
+    }
+
     fun parse(file: File, fallbackTitle: String? = null): ParsedBook =
         file.inputStream().use { parseStream(it, fallbackTitle ?: file.nameWithoutExtension) }
 
@@ -25,25 +97,24 @@ object Fb2Parser {
         return parseDocument(parser, fallbackTitle)
     }
 
-    private data class PendingNoteLink(
-        val chapterIndex: Int,
-        val paragraphIndex: Int,
-        val start: Int,
-        val end: Int,
-        val noteId: String,
-    )
-
     private fun parseDocument(parser: XmlPullParser, fallbackTitle: String): ParsedBook {
         val chapters = mutableListOf<ParsedBook.Chapter>()
         var chapterTitle: String? = null
         var chapterParagraphs = mutableListOf<String>()
         val chapterHeadings = mutableListOf<Int>()
+        val chapterFormats = mutableListOf<ParagraphFormat>()
+        val frontMatterParagraphs = mutableListOf<Int>()
+        var pendingFrontMatterTitle: String? = null
 
-        val titleBuf = StringBuilder()
+        val titleLines = mutableListOf<String>()
+        val titleLineBuf = StringBuilder()
         var inTitle = false
-        val paraBuf = StringBuilder()
+        var inTitleLine = false
+        val paragraph = ParagraphCollector()
         var inParagraph = false
         var paragraphIsHeading = false
+        var strongDepth = 0
+        var emphasisDepth = 0
         var sectionDepth = 0
         var inBody = false
         var coverpageDepth = 0
@@ -66,7 +137,7 @@ object Fb2Parser {
         val bookTitleBuf = StringBuilder()
         var inBookTitle = false
         val authors = mutableListOf<String>()
-        var currentAuthor = StringBuilder()
+        val currentAuthor = StringBuilder()
         var inAuthor = false
 
         var inBinary = false
@@ -75,25 +146,80 @@ object Fb2Parser {
         val binaryBuf = StringBuilder()
 
         fun flushChapter() {
-            if (chapterParagraphs.isNotEmpty() || chapterTitle != null) {
+            if (chapterParagraphs.isNotEmpty() || chapterTitle != null || chapterFormats.isNotEmpty()) {
                 chapters += ParsedBook.Chapter(
                     title = chapterTitle,
                     paragraphs = chapterParagraphs.toList(),
                     headingParagraphs = chapterHeadings.toList(),
+                    paragraphFormats = chapterFormats.toList(),
+                    frontMatterParagraphs = frontMatterParagraphs.toList(),
                 )
             }
             chapterTitle = null
             chapterParagraphs = mutableListOf()
             chapterHeadings.clear()
+            chapterFormats.clear()
+            frontMatterParagraphs.clear()
+        }
+
+        fun materializePendingFrontMatter() {
+            val title = pendingFrontMatterTitle ?: return
+            pendingFrontMatterTitle = null
+            frontMatterParagraphs += chapterParagraphs.size
+            chapterParagraphs += title
         }
 
         fun flushParagraph() {
-            val text = paraBuf.toString().trim().replace(Regex("\\s+"), " ")
+            if (!inParagraph) return
+            val (text, runs) = paragraph.build()
             if (text.isNotEmpty()) {
-                if (paragraphIsHeading) chapterHeadings += chapterParagraphs.size
+                val paragraphIndex = chapterParagraphs.size
+                if (paragraphIsHeading) chapterHeadings += paragraphIndex
                 chapterParagraphs += text
+                runs.forEach { run ->
+                    chapterFormats += ParagraphFormat(
+                        paragraphIndex = paragraphIndex,
+                        start = run.start,
+                        end = run.end,
+                        bold = run.bold,
+                        italic = run.italic,
+                    )
+                }
             }
-            paraBuf.setLength(0)
+            paragraph.clear()
+            inParagraph = false
+            paragraphIsHeading = false
+        }
+
+        fun flushTitleLine() {
+            val line = titleLineBuf.toString().trim().replace(Regex("\\s+"), " ")
+            titleLineBuf.setLength(0)
+            if (line.isNotEmpty()) titleLines += line
+        }
+
+        fun finishTitle() {
+            if (inTitleLine) flushTitleLine()
+            inTitleLine = false
+            inTitle = false
+            val joined = titleLines.joinToString("\n")
+            titleLines.clear()
+            if (joined.isEmpty()) return
+            if (sectionDepth > 0) {
+                val onlyFrontMatter = chapterTitle == null &&
+                    chapterParagraphs.size == frontMatterParagraphs.size
+                if (chapterParagraphs.isEmpty() && chapterTitle == null || onlyFrontMatter) {
+                    chapterTitle = joined
+                } else {
+                    joined.lines().filter { it.isNotBlank() }.forEach { line ->
+                        chapterHeadings += chapterParagraphs.size
+                        chapterParagraphs += line
+                    }
+                }
+            } else {
+                // Титульные данные книги (<body><title>) примыкают к первой главе
+                // и рисуются чуть крупнее, по центру, без разрыва страницы.
+                pendingFrontMatterTitle = pendingFrontMatterTitle?.let { "$it\n\n$joined" } ?: joined
+            }
         }
 
         fun addImage(href: String) {
@@ -120,29 +246,52 @@ object Fb2Parser {
                         }
                     } else when (parser.name) {
                         "body" -> {
-                            inBody = true
-                            notesBody = parser.getAttributeValue(null, "name") == "notes"
+                            val name = parser.getAttributeValue(null, "name")
+                            if (name == "notes") {
+                                notesBody = true
+                                inBody = false
+                            } else {
+                                inBody = true
+                            }
                         }
                         "section" -> {
-                            sectionDepth++
-                            if (sectionDepth == 1) flushChapter()
+                            if (inBody) {
+                                sectionDepth++
+                                if (sectionDepth == 1) {
+                                    flushChapter()
+                                    materializePendingFrontMatter()
+                                }
+                            }
                         }
-                        "coverpage" -> coverpageDepth++
-                        "book-title" -> inBookTitle = true
-                        "author" -> if (authors.isEmpty()) {
+                        "coverpage" -> if (inBody) coverpageDepth++
+                        "book-title" -> if (!inBody && !notesBody) inBookTitle = true
+                        "author" -> if (!inBody && !notesBody && !inBookTitle && authors.isEmpty()) {
                             inAuthor = true
-                            currentAuthor = StringBuilder()
+                            currentAuthor.setLength(0)
                         }
-                        "title" -> if (inBody && sectionDepth >= 1) {
+                        "title" -> if (inBody) {
                             inTitle = true
-                            titleBuf.setLength(0)
+                            inTitleLine = false
+                            titleLines.clear()
+                            titleLineBuf.setLength(0)
                         }
-                        "p", "v", "subtitle", "text-author" -> {
-                            inParagraph = true
-                            paragraphIsHeading = parser.name == "subtitle"
-                            paraBuf.setLength(0)
+                        "p", "v", "subtitle", "text-author" -> when {
+                            inTitle -> {
+                                inTitleLine = true
+                                titleLineBuf.setLength(0)
+                            }
+                            inBody -> {
+                                inParagraph = true
+                                paragraphIsHeading = parser.name == "subtitle"
+                                strongDepth = 0
+                                emphasisDepth = 0
+                                paragraph.clear()
+                            }
                         }
-                        "empty-line" -> if (inBody) chapterParagraphs += ""
+                        "empty-line" -> if (inBody) {
+                            if (inTitle) flushTitleLine()
+                            else chapterParagraphs += ""
+                        }
                         "image" -> if (inBody && coverpageDepth == 0) {
                             val href = parser.getAttributeValue(null, "l:href")
                                 ?: parser.getAttributeValue(null, "href")
@@ -150,10 +299,12 @@ object Fb2Parser {
                         }
                         "a" -> if (inBody && inParagraph) {
                             inAnchor = true
-                            anchorStart = paraBuf.length
+                            anchorStart = paragraph.length
                             anchorHref = parser.getAttributeValue(null, "l:href")
                                 ?: parser.getAttributeValue(null, "href")
                         }
+                        "strong" -> if (inParagraph) strongDepth++
+                        "emphasis" -> if (inParagraph) emphasisDepth++
                         "binary" -> {
                             inBinary = true
                             binaryId = parser.getAttributeValue(null, "id")
@@ -166,12 +317,18 @@ object Fb2Parser {
                 XmlPullParser.TEXT -> {
                     val text = parser.text
                     when {
-                        notesBody -> if (sectionDepth >= 1 && noteId != null && !inNoteTitle) noteBuf.append(text)
+                        notesBody -> if (sectionDepth >= 1 && noteId != null && !inNoteTitle) {
+                            noteBuf.append(text)
+                        }
                         inBinary -> binaryBuf.append(text)
                         inBookTitle -> bookTitleBuf.append(text)
                         inAuthor -> currentAuthor.append(text).append(' ')
-                        inTitle -> titleBuf.append(text)
-                        inParagraph -> paraBuf.append(text)
+                        inTitle -> titleLineBuf.append(text)
+                        inParagraph -> paragraph.append(
+                            raw = text,
+                            bold = strongDepth > 0,
+                            italic = emphasisDepth > 0,
+                        )
                     }
                 }
 
@@ -194,40 +351,39 @@ object Fb2Parser {
                         }
                     } else when (parser.name) {
                         "body" -> {
+                            if (inBody) {
+                                flushParagraph()
+                                materializePendingFrontMatter()
+                                flushChapter()
+                            }
                             inBody = false
-                            flushChapter()
                         }
-                        "section" -> {
-                            sectionDepth--
-                            if (sectionDepth == 0) flushChapter()
+                        "section" -> if (inBody) {
+                            if (sectionDepth > 0) sectionDepth--
+                            if (sectionDepth == 0) {
+                                flushParagraph()
+                                flushChapter()
+                            }
                         }
-                        "coverpage" -> if (coverpageDepth > 0) coverpageDepth--
-                        "book-title" -> inBookTitle = false
+                        "coverpage" -> if (inBody && coverpageDepth > 0) coverpageDepth--
+                        "book-title" -> if (inBookTitle) inBookTitle = false
                         "author" -> if (inAuthor) {
                             inAuthor = false
                             val a = currentAuthor.toString().trim().replace(Regex("\\s+"), " ")
                             if (a.isNotEmpty()) authors += a
                         }
-                        "title" -> if (inTitle) {
-                            inTitle = false
-                            val t = titleBuf.toString().trim().replace(Regex("\\s+"), " ")
-                            if (t.isNotEmpty()) {
-                                if (chapterParagraphs.isEmpty() && chapterTitle == null) {
-                                    chapterTitle = t
-                                } else {
-                                    chapterHeadings += chapterParagraphs.size
-                                    chapterParagraphs += t
-                                }
+                        "title" -> if (inTitle) finishTitle()
+                        "p", "v", "subtitle", "text-author" -> when {
+                            inTitle && inTitleLine -> flushTitleLine()
+                            inParagraph -> {
+                                flushParagraph()
+                                strongDepth = 0
+                                emphasisDepth = 0
                             }
-                        }
-                        "p", "v", "subtitle", "text-author" -> if (inParagraph) {
-                            inParagraph = false
-                            flushParagraph()
-                            paragraphIsHeading = false
                         }
                         "a" -> if (inAnchor) {
                             val href = anchorHref
-                            val end = paraBuf.length
+                            val end = paragraph.length
                             if (href != null && href.startsWith("#") && end > anchorStart) {
                                 pendingLinks += PendingNoteLink(
                                     chapterIndex = chapters.size,
@@ -240,6 +396,8 @@ object Fb2Parser {
                             inAnchor = false
                             anchorHref = null
                         }
+                        "strong" -> if (inParagraph && strongDepth > 0) strongDepth--
+                        "emphasis" -> if (inParagraph && emphasisDepth > 0) emphasisDepth--
                         "binary" -> {
                             val id = binaryId
                             // Декодируем только те картинки, на которые есть ссылки в тексте.
@@ -284,7 +442,16 @@ object Fb2Parser {
             val chapter = chapters.getOrNull(chapterIndex) ?: return@forEach
             val resolved = links.mapNotNull { link ->
                 val text = notes[link.noteId] ?: return@mapNotNull null
-                NoteLink(link.paragraphIndex, link.start, link.end, link.noteId, text)
+                val paragraph = chapter.paragraphs.getOrNull(link.paragraphIndex)
+                val start = link.start.coerceIn(0, paragraph?.length ?: 0)
+                val end = link.end.coerceIn(start, paragraph?.length ?: 0)
+                if (end <= start) null else NoteLink(
+                    link.paragraphIndex,
+                    start,
+                    end,
+                    link.noteId,
+                    text,
+                )
             }
             if (resolved.isNotEmpty()) {
                 chapters[chapterIndex] = chapter.copy(noteLinks = chapter.noteLinks + resolved)

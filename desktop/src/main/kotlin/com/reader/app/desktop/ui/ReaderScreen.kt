@@ -81,7 +81,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -137,6 +139,7 @@ import com.reader.app.desktop.percentAt
 import com.reader.app.parser.BookImages
 import com.reader.app.parser.BookNotes
 import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.ImageInfo
 import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.withNoteDisplay
@@ -148,7 +151,11 @@ import com.reader.app.ui.ReaderPage
 import com.reader.app.ui.ReaderSelection
 import com.reader.app.ui.ReaderTextSelectionBinding
 import com.reader.app.ui.SearchMatch
+import com.reader.app.ui.AttachedImageSpacing
 import com.reader.app.ui.SelectionRegistry
+import com.reader.app.ui.annotatedParagraph
+import com.reader.app.ui.attachedImageMaxHeight
+import com.reader.app.ui.displaySizeDp
 import com.reader.app.ui.buildPageSpreads
 import com.reader.app.ui.chapterOffsetToPosition
 import com.reader.app.ui.chapterTextOffset
@@ -160,6 +167,7 @@ import com.reader.app.ui.localRangeOnPage
 import com.reader.app.ui.normalizeSelection
 import com.reader.app.ui.pageFingerprint
 import com.reader.app.ui.pageToSpreadIndex
+import com.reader.app.ui.paragraphSpans
 import com.reader.app.ui.rangeInParagraph
 import com.reader.app.ui.selectionText
 import com.reader.app.ui.toCachedPage
@@ -1296,7 +1304,9 @@ private fun ReaderFullscreenOverlay(
 private fun flattenBook(book: ParsedBook): List<ReaderItem> {
     val result = ArrayList<ReaderItem>()
     book.chapters.forEachIndexed { chapterIndex, chapter ->
-        result += ReaderItem.Header(chapterIndex, chapter.title?.takeIf { it.isNotBlank() } ?: "Глава ${chapterIndex + 1}")
+        chapter.title?.takeIf { it.isNotBlank() }?.let { title ->
+            result += ReaderItem.Header(chapterIndex, title)
+        }
         val imagesByParagraph = chapter.images.groupBy { it.afterParagraph }
         chapter.paragraphs.forEachIndexed { index, paragraph ->
             result += ReaderItem.Paragraph(chapterIndex, index, paragraph)
@@ -1405,22 +1415,73 @@ private fun ScrollReader(
             items(items) { item ->
                 when (item) {
                     is ReaderItem.Header -> {
-                        Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
+                        val titleIndex = com.reader.app.ui.TITLE_PARAGRAPH_INDEX
+                        val binding = remember(item.chapter, item.title, selectionRegistry) {
+                            ReaderTextSelectionBinding(
+                                registry = selectionRegistry,
+                                key = "scroll:${item.chapter}:title",
+                                rangeStart = BookPosition(item.chapter, titleIndex, 0),
+                                rangeEnd = BookPosition(item.chapter, titleIndex, item.title.length),
+                                toPosition = { offset -> BookPosition(item.chapter, titleIndex, offset) },
+                                toLocalOffset = { position ->
+                                    if (position.chapterIndex == item.chapter &&
+                                        position.paragraphIndex == titleIndex
+                                    ) {
+                                        position.offset
+                                    } else {
+                                        null
+                                    }
+                                },
+                            )
+                        }
+                        val localSelection = remember(selection, item.chapter, item.title) {
+                            selection?.localRange(item.chapter, titleIndex, item.title.length)
+                        }
+                        val quoteHighlights = remember(quotes, item.chapter, item.title) {
+                            quotes.mapNotNull { quote ->
+                                quote.rangeInParagraph(item.chapter, titleIndex, item.title)
+                                    ?.let { QuoteHighlight(it, quote.displayColors) }
+                            }
+                        }
+                        Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
                             HorizontalDivider(Modifier.padding(bottom = 12.dp))
-                            Text(
-                                item.title,
-                                fontSize = (settings.fontSizeSp * 1.3f).sp,
-                                fontFamily = settings.font.family,
-                                fontWeight = FontWeight.Bold,
-                                color = headingColor,
+                            ParagraphView(
+                                position = BookPosition(item.chapter, titleIndex),
+                                plainText = item.title,
+                                annotated = AnnotatedString(item.title),
+                                style = bodyStyle.copy(
+                                    fontSize = (settings.fontSizeSp * 1.3f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = headingColor,
+                                    textAlign = TextAlign.Center,
+                                ),
+                                spacing = settings.paragraphGap,
+                                selectionRange = localSelection,
+                                searchQuery = searchQuery,
+                                quoteHighlights = quoteHighlights,
+                                speechHighlight = null,
+                                binding = binding,
+                                onSelectionStart = onSelectionStart,
+                                onSelectionChange = onSelectionChange,
+                                onGlobalSelectionDrag = onGlobalSelectionDrag,
+                                onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                                onClearSelection = onClearSelection,
+                                onNote = onNote,
+                                onQuote = onQuote,
+                                onPhotoQuote = onPhotoQuote,
+                                onBookmark = onBookmark,
+                                onCopy = onCopy,
+                                onTranslate = onTranslate,
                             )
                         }
                     }
                     is ReaderItem.Paragraph -> {
-                        val chapter = parsed.chapters[item.chapter]
+                        val chapter = parsed.chapters.getOrNull(item.chapter)
                         val isHeading = chapter?.headingParagraphs?.contains(item.index) == true
+                        val isFrontMatter = chapter?.frontMatterParagraphs?.contains(item.index) == true
                         val links = chapter?.noteLinks?.filter { it.paragraphIndex == item.index }.orEmpty()
-                        val annotated = buildParagraphText(item.text, links, settings.noteDisplay)
+                        val baseText = chapter?.annotatedParagraph(item.index, item.text) ?: AnnotatedString(item.text)
+                        val annotated = buildParagraphText(item.text, links, settings.noteDisplay, baseText)
                         val binding = remember(item.chapter, item.index, item.text, selectionRegistry) {
                             ReaderTextSelectionBinding(
                                 registry = selectionRegistry,
@@ -1462,10 +1523,17 @@ private fun ScrollReader(
                             position = BookPosition(item.chapter, item.index),
                             plainText = item.text,
                             annotated = annotated,
-                            style = if (isHeading) {
-                                bodyStyle.copy(fontWeight = FontWeight.Bold, color = headingColor)
-                            } else {
-                                bodyStyle.copy(
+                            style = when {
+                                isFrontMatter -> bodyStyle.copy(
+                                    fontSize = (settings.fontSizeSp * 1.2f).sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                isHeading -> bodyStyle.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = headingColor,
+                                    textAlign = TextAlign.Center,
+                                )
+                                else -> bodyStyle.copy(
                                     textIndent = if (settings.firstLineIndent) androidx.compose.ui.text.style.TextIndent(20.sp) else androidx.compose.ui.text.style.TextIndent.None,
                                 )
                             },
@@ -1559,11 +1627,16 @@ private fun ParagraphView(
 }
 
 /** Стилизует и размечает маркеры примечаний в тексте (сами маркеры уже подготовлены withNoteDisplay). */
-private fun buildParagraphText(text: String, links: List<NoteLink>, display: NoteDisplay): AnnotatedString {
-    if (links.isEmpty() || display == NoteDisplay.Hidden) return AnnotatedString(text)
+private fun buildParagraphText(
+    text: String,
+    links: List<NoteLink>,
+    display: NoteDisplay,
+    base: AnnotatedString = AnnotatedString(text),
+): AnnotatedString {
+    if (links.isEmpty() || display == NoteDisplay.Hidden) return base
     val superscript = display == NoteDisplay.Superscript
     return buildAnnotatedString {
-        append(text)
+        append(base)
         links.forEach { link ->
             val start = link.start.coerceIn(0, text.length)
             val end = link.end.coerceIn(start, text.length)
@@ -1598,25 +1671,34 @@ private fun BookPicture(
     book: Book,
     bookFile: java.io.File,
     image: ChapterImage,
+    maxHeight: androidx.compose.ui.unit.Dp = 560.dp,
     onOpen: (() -> Unit)? = null,
 ) {
     var bitmap by remember(image.sourceRef) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var monochromeInk by remember(image.sourceRef) { mutableStateOf(false) }
     LaunchedEffect(image.sourceRef) {
-        bitmap = runCatching { BookImages.load(bookFile, book.format, image) }.getOrNull()?.let(::decodeImage)
+        val bytes = runCatching { BookImages.load(bookFile, book.format, image) }.getOrNull()
+        bitmap = bytes?.let(::decodeImage)
+        monochromeInk = bytes?.let(ImageInfo::isMonochromeInk) == true
     }
     val picture = bitmap ?: return
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp)
             .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
+        val size = image.displaySizeDp(maxWidth, maxHeight)
         androidx.compose.foundation.Image(
             bitmap = picture,
             contentDescription = image.alt,
-            modifier = Modifier.widthIn(max = 640.dp).heightIn(max = 560.dp),
+            modifier = Modifier.size(size.width, size.height),
             contentScale = ContentScale.Fit,
+            colorFilter = if (monochromeInk) {
+                ColorFilter.tint(MaterialTheme.colorScheme.onBackground, BlendMode.SrcIn)
+            } else {
+                null
+            },
         )
     }
 }
@@ -1681,7 +1763,13 @@ private fun PageReader(
         layoutBook(parsed, indent = if (settings.firstLineIndent) "\u2003\u2003" else "", paragraphGap = settings.paragraphGap)
     }
     val texts = remember(layouts, headingSize, headingColor) {
-        layouts.map { it.toAnnotatedString(headingSize, headingColor) }
+        layouts.map {
+            it.toAnnotatedString(
+                headingSize = headingSize,
+                headingColor = headingColor,
+                frontMatterSize = (settings.fontSizeSp * 1.2f).sp,
+            )
+        }
     }
     // Для измерения строк важны стили ссылок на примечания: верхний индекс
     // делает строку выше, и без него текст на странице вылезал за нижнее поле.
@@ -1800,6 +1888,13 @@ private fun PageReader(
                         },
                         anchor = anchorPosition.chapterIndex to anchorOffset,
                         hyphenate = settings.hyphenation,
+                        imageHeightPx = { image ->
+                            val maxHeight = attachedImageMaxHeight((heightPx / density.density).dp)
+                            with(density) {
+                                image.displaySizeDp(columnWidth, maxHeight).height.roundToPx()
+                            }
+                        },
+                        imageSpacingPx = with(density) { AttachedImageSpacing.roundToPx() },
                     )
                 }.also { computed ->
                     PageMemoryCache.put(fingerprint, computed)
@@ -2101,8 +2196,14 @@ internal fun PageLeaf(
     modifier: Modifier = Modifier,
 ) {
     if (page.image != null) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            BookPicture(book, bookFile, page.image) { onImageOpen(page.image) }
+        BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+            BookPicture(
+                book = book,
+                bookFile = bookFile,
+                image = page.image,
+                maxHeight = maxHeight,
+                onOpen = { onImageOpen(page.image) },
+            )
         }
     } else {
         val layout = layouts.getOrNull(page.chapterIndex)
@@ -2161,19 +2262,17 @@ internal fun PageLeaf(
             val pageStart = page.chapterOffset
             val pageEnd = pageStart + page.content.length
             if (pageEnd <= pageStart) return@remember emptyList()
-            val firstParagraph = l.paragraphAt(pageStart)
-            val lastParagraph = l.paragraphAt((pageEnd - 1).coerceAtLeast(0))
+            val spans = l.paragraphSpans(chapter)
             quotes.flatMap { quote ->
                 val ranges = mutableListOf<IntRange>()
-                for (paragraphIndex in firstParagraph..lastParagraph) {
-                    val paragraph = chapter.paragraphs.getOrNull(paragraphIndex) ?: continue
+                for (span in spans) {
                     val local = quote.rangeInParagraph(
                         page.chapterIndex,
-                        paragraphIndex,
-                        paragraph,
+                        span.index,
+                        span.text,
                     ) ?: continue
-                    val paragraphStart = l.paragraphStarts.getOrNull(paragraphIndex) ?: continue
-                    val paragraphEnd = paragraphStart + paragraph.length
+                    val paragraphStart = span.start
+                    val paragraphEnd = span.end
                     if (paragraphEnd <= pageStart || paragraphStart >= pageEnd) continue
                     val from = maxOf(paragraphStart + local.first, pageStart)
                     val to = minOf(paragraphStart + local.last + 1, pageEnd)
@@ -2200,36 +2299,60 @@ internal fun PageLeaf(
             if (from < to) from until to else null
         }
         @OptIn(ExperimentalFoundationApi::class)
-        ContextMenuArea(
-            items = {
-                listOf(
-                    ContextMenuItem("Цитата") { onQuote(pagePosition, page.content.text) },
-                    ContextMenuItem("Фотоцитата") { onPhotoQuote(pagePosition, page.content.text) },
-                    ContextMenuItem("Закладка") { onBookmark(pagePosition) },
-                    ContextMenuItem("Копировать") { onCopy(page.content.text) },
-                    ContextMenuItem("Перевести") { onTranslate(page.content.text) },
-                )
-            },
-        ) {
-            Box(modifier, contentAlignment = Alignment.TopCenter) {
-                PageText(
-                    page = page,
-                    chapter = parsed.chapters.getOrNull(page.chapterIndex),
-                    layout = layout,
-                    settings = settings,
-                    style = bodyStyle,
-                    selectionRange = localSelection,
-                    searchQuery = searchQuery,
-                    quoteHighlights = quoteHighlights,
-                    speechHighlight = speechHighlight,
-                    binding = binding,
-                    onSelectionStart = onSelectionStart,
-                    onSelectionChange = onSelectionChange,
-                    onGlobalSelectionDrag = onGlobalSelectionDrag,
-                    onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
-                    onClearSelection = onClearSelection,
-                    onNote = onNote,
-                )
+        BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
+            val attachedMaxHeight = attachedImageMaxHeight(maxHeight)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                page.headerImages.forEach { attached ->
+                    BookPicture(
+                        book = book,
+                        bookFile = bookFile,
+                        image = attached,
+                        maxHeight = attachedMaxHeight,
+                        onOpen = { onImageOpen(attached) },
+                    )
+                }
+                ContextMenuArea(
+                    items = {
+                        listOf(
+                            ContextMenuItem("Цитата") { onQuote(pagePosition, page.content.text) },
+                            ContextMenuItem("Фотоцитата") { onPhotoQuote(pagePosition, page.content.text) },
+                            ContextMenuItem("Закладка") { onBookmark(pagePosition) },
+                            ContextMenuItem("Копировать") { onCopy(page.content.text) },
+                            ContextMenuItem("Перевести") { onTranslate(page.content.text) },
+                        )
+                    },
+                ) {
+                    PageText(
+                        page = page,
+                        chapter = parsed.chapters.getOrNull(page.chapterIndex),
+                        layout = layout,
+                        settings = settings,
+                        style = bodyStyle,
+                        selectionRange = localSelection,
+                        searchQuery = searchQuery,
+                        quoteHighlights = quoteHighlights,
+                        speechHighlight = speechHighlight,
+                        binding = binding,
+                        onSelectionStart = onSelectionStart,
+                        onSelectionChange = onSelectionChange,
+                        onGlobalSelectionDrag = onGlobalSelectionDrag,
+                        onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                        onClearSelection = onClearSelection,
+                        onNote = onNote,
+                    )
+                }
+                page.footerImages.forEach { attached ->
+                    BookPicture(
+                        book = book,
+                        bookFile = bookFile,
+                        image = attached,
+                        maxHeight = attachedMaxHeight,
+                        onOpen = { onImageOpen(attached) },
+                    )
+                }
             }
         }
     }

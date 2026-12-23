@@ -2,12 +2,16 @@ package com.reader.app.parser
 
 import org.jsoup.Jsoup
 import java.io.File
+import java.io.InputStream
 
 object HtmlParser {
 
-    fun parse(file: File, fallbackTitle: String? = null): ParsedBook {
-        val doc = file.inputStream().use { Jsoup.parse(it, null, "") }
-        val title = doc.title().trim().ifBlank { fallbackTitle ?: file.nameWithoutExtension }
+    fun parse(file: File, fallbackTitle: String? = null): ParsedBook =
+        parseStream(file.inputStream(), fallbackTitle ?: file.nameWithoutExtension)
+
+    fun parseStream(input: InputStream, fallbackTitle: String): ParsedBook {
+        val doc = input.use { Jsoup.parse(it, null, "") }
+        val title = doc.title().trim().ifBlank { fallbackTitle }
         val body = doc.body()
             ?: return ParsedBook(title, null, emptyList())
 

@@ -184,7 +184,10 @@ private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     val ranges = mutableListOf<IntRange>()
     book.chapters.forEachIndexed { chapterIndex, chapter ->
         val start = items.size
-        items += ReaderItem(chapter.title.orEmpty(), ItemKind.Heading, chapterIndex, 0)
+        val chapterTitle = chapter.title
+        if (!chapterTitle.isNullOrBlank()) {
+            items += ReaderItem(chapterTitle, ItemKind.Heading, chapterIndex, TITLE_PARAGRAPH_INDEX)
+        }
 
         fun addImages(anchor: Int) {
             chapter.images.filter { it.afterParagraph == anchor }.forEach { image ->
@@ -1135,7 +1138,7 @@ private fun ScrolledReader(
                             Modifier
                         }
                         when (item.kind) {
-                            ItemKind.Paragraph -> {
+                            ItemKind.Paragraph, ItemKind.Heading, ItemKind.Subheading -> {
                                 val textBinding = remember(
                                     index,
                                     item.chapterIndex,
@@ -1162,6 +1165,26 @@ private fun ScrolledReader(
                                         },
                                     )
                                 }
+                                val chapter = parsed.chapters.getOrNull(item.chapterIndex)
+                                val paragraphStyle = when {
+                                    chapter?.frontMatterParagraphs?.contains(item.paragraphIndex) == true -> textStyle.copy(
+                                        fontSize = (settings.fontSizeSp * 1.2f).sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    item.kind == ItemKind.Heading -> textStyle.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        fontSize = (settings.fontSizeSp * 1.35f).sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    item.kind == ItemKind.Subheading -> textStyle.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = headingColor,
+                                        fontSize = (settings.fontSizeSp * 1.2f).sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    else -> textStyle
+                                }
                                 val ttsHighlight = remember(ttsState.segment, ttsState.bookId, item.chapterIndex, item.paragraphIndex, item.text) {
                                     val seg = ttsState.segment ?: return@remember null
                                     if (ttsState.bookId != bookId || seg.isNote) return@remember null
@@ -1174,8 +1197,9 @@ private fun ScrolledReader(
                                     }
                                 }
                                 SelectableReaderText(
-                                    text = AnnotatedString(item.text),
-                                    style = textStyle,
+                                    text = chapter?.annotatedParagraph(item.paragraphIndex, item.text)
+                                        ?: AnnotatedString(item.text),
+                                    style = paragraphStyle,
                                     modifier = Modifier
                                         .then(bookmarkModifier)
                                         .padding(
@@ -1259,21 +1283,6 @@ private fun ScrolledReader(
                                 )
                             }
 
-                            ItemKind.Heading -> ChapterHeading(
-                                chapterIndex = item.chapterIndex,
-                                title = item.text,
-                                fontFamily = settings.font.family,
-                                color = headingColor,
-                                modifier = bookmarkModifier,
-                            )
-
-                            ItemKind.Subheading -> SubheadingText(
-                                text = item.text,
-                                fontFamily = settings.font.family,
-                                color = headingColor,
-                                modifier = bookmarkModifier,
-                            )
-
                             ItemKind.Spacer -> Spacer(Modifier.height(settings.fontSizeSp.dp))
 
                             ItemKind.Image -> {
@@ -1286,15 +1295,15 @@ private fun ScrolledReader(
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        val imageHeight = minOf(maxWidth / image.aspectRatio, 480.dp)
+                                        val imageSize = image.displaySizeDp(maxWidth, 480.dp)
                                         BookImageView(
                                             bookId = book.bookId,
                                             file = book.file,
                                             format = book.format,
                                             image = image,
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(imageHeight),
+                                                .width(imageSize.width)
+                                                .height(imageSize.height),
                                             onLongPress = {
                                                 clearSelection()
                                                 onImageLongPress(image)
@@ -1754,6 +1763,34 @@ internal fun SelectableReaderText(
     }
 }
 
+/** Иллюстрация-оформление внутри текстовой страницы: вписана в ширину и не растягивает мелкие. */
+@Composable
+private fun AttachedPageImage(
+    book: ReaderAssets?,
+    image: ChapterImage,
+    maxWidth: Dp,
+    maxHeight: Dp,
+    onLongPress: () -> Unit,
+) {
+    if (book == null) return
+    val size = image.displaySizeDp(maxWidth, maxHeight)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BookImageView(
+            bookId = book.bookId,
+            file = book.file,
+            format = book.format,
+            image = image,
+            modifier = Modifier.size(size.width, size.height),
+            onLongPress = onLongPress,
+        )
+    }
+}
+
 /** Кружок-ручка у края выделения: его можно тянуть, чтобы поправить границу. */
 @Composable
 private fun SelectionHandle(
@@ -1989,9 +2026,14 @@ private fun PagedReader(
         headingColor,
         headingBackground,
     ) {
-        parsed.chapters.map {
-            layoutChapter(it, indentFor(settings), settings.paragraphGap)
-                .toAnnotatedString(headingSize, headingColor, headingBackground)
+        parsed.chapters.map { chapter ->
+            layoutChapter(chapter, indentFor(settings), settings.paragraphGap)
+                .toAnnotatedString(
+                    headingSize = headingSize,
+                    headingColor = headingColor,
+                    headingBackground = headingBackground,
+                    frontMatterSize = (settings.fontSizeSp * 1.2f).sp,
+                )
         }
     }
 
@@ -2511,6 +2553,13 @@ private fun PagedReader(
                             },
                             anchor = anchor,
                             hyphenate = settings.hyphenation,
+                            imageHeightPx = { image ->
+                                val maxHeight = attachedImageMaxHeight((heightPx / screenDensity.density).dp)
+                                with(screenDensity) {
+                                    image.displaySizeDp(columnWidth, maxHeight).height.roundToPx()
+                                }
+                            },
+                            imageSpacingPx = with(screenDensity) { AttachedImageSpacing.roundToPx() },
                         ) { partial ->
                             // Постепенно показываем только первую разбивку: при пересчёте
                             // нельзя подменять текст под читателем, ждём готового результата.
@@ -2977,9 +3026,12 @@ private fun PagedPageView(
 ) {
     val textStyle = bodyTextStyle(settings)
     val bookmarkTint = MaterialTheme.colorScheme.tertiary
-    Box(modifier) {
+    BoxWithConstraints(modifier) {
         val image = pageData?.image
         val book = assets
+        val pageWidth = maxWidth
+        val pageHeight = maxHeight
+        val attachedImageHeight = attachedImageMaxHeight(pageHeight)
         if (image != null && book != null) {
             Box(
                 Modifier
@@ -2987,12 +3039,13 @@ private fun PagedPageView(
                     .padding(8.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                val imageSize = image.displaySizeDp(pageWidth - 16.dp, pageHeight - 16.dp)
                 BookImageView(
                     bookId = book.bookId,
                     file = book.file,
                     format = book.format,
                     image = image,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.size(imageSize.width, imageSize.height),
                     onLongPress = { onImageLongPress(image) },
                 )
             }
@@ -3009,19 +3062,17 @@ private fun PagedPageView(
                 val pageStart = data.chapterOffset
                 val pageEnd = pageStart + data.content.length
                 if (pageEnd <= pageStart) return@remember emptyList()
-                val firstParagraph = layout.paragraphAt(pageStart)
-                val lastParagraph = layout.paragraphAt((pageEnd - 1).coerceAtLeast(0))
+                val spans = layout.paragraphSpans(chapter)
                 quotes.mapNotNull { quote ->
                     val ranges = mutableListOf<IntRange>()
-                    for (paragraphIndex in firstParagraph..lastParagraph) {
-                        val paragraph = chapter.paragraphs.getOrNull(paragraphIndex) ?: continue
+                    for (span in spans) {
                         val local = quote.rangeInParagraph(
                             data.chapterIndex,
-                            paragraphIndex,
-                            paragraph,
+                            span.index,
+                            span.text,
                         ) ?: continue
-                        val paragraphStart = layout.paragraphStarts.getOrNull(paragraphIndex) ?: continue
-                        val paragraphEnd = paragraphStart + paragraph.length
+                        val paragraphStart = span.start
+                        val paragraphEnd = span.end
                         if (paragraphEnd <= pageStart || paragraphStart >= pageEnd) continue
                         val from = maxOf(paragraphStart + local.first, pageStart)
                         val to = minOf(paragraphStart + local.last + 1, pageEnd)
@@ -3106,71 +3157,97 @@ private fun PagedPageView(
                 val to = (paragraphStart + seg.endOffset).coerceIn(pageStart, pageEnd) - pageStart
                 if (from < to) from until to else null
             }
-            SelectableReaderText(
-                text = pageData?.displayContent ?: AnnotatedString(""),
-                style = textStyle,
-                modifier = Modifier.fillMaxWidth(),
-                searchQuery = searchQuery,
-                selection = localSelection,
-                linkRanges = linksOnPage,
-                noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
-                quoteHighlights = quoteHighlights,
-                speechHighlight = speechHighlight,
-                onSelectionStart = { range ->
-                    if (data != null && layout != null && paragraphs != null) {
-                        val startOffset = range.first.coerceIn(0, data.content.length)
-                        val endOffset = (range.last + 1).coerceIn(startOffset, data.content.length)
-                        val startPos = chapterOffsetToPosition(
-                            data.chapterIndex,
-                            layout,
-                            paragraphs,
-                            data.chapterOffset + startOffset,
-                        )
-                        val endPos = chapterOffsetToPosition(
-                            data.chapterIndex,
-                            layout,
-                            paragraphs,
-                            data.chapterOffset + endOffset,
-                        )
-                        onSelectionStart(startPos, endPos)
-                    }
-                },
-                onSelectionChange = { range ->
-                    if (selectionAnchor != null && selectionBaseEnd != null &&
-                        data != null && layout != null && paragraphs != null
-                    ) {
-                        val anchorInPage = chapterTextOffset(selectionAnchor, layout) - data.chapterOffset
-                        val offset = (if (range.first <= anchorInPage) range.first else range.last + 1)
-                            .coerceIn(0, data.content.length)
-                        val position = chapterOffsetToPosition(
-                            data.chapterIndex,
-                            layout,
-                            paragraphs,
-                            data.chapterOffset + offset,
-                        )
-                        onSelectionChange(normalizeSelection(selectionAnchor, position))
-                    }
-                },
-                onTap = { _, position, note ->
-                    val screenX = tapOffsetPx + position.x
-                    when {
-                        note != null -> onOpenNote(note, pageData)
-                        selection != null -> onClearSelection()
-                        screenX < tapScreenWidthPx * 0.3f -> onTurnPage(-1)
-                        screenX > tapScreenWidthPx * 0.7f -> onTurnPage(1)
-                        else -> onToggleChrome()
-                    }
-                },
-                onQuoteLongPress = { offset ->
-                    pageQuotes.firstOrNull { pageQuote ->
-                        pageQuote.ranges.any { offset in it }
-                    }?.quote?.let(onQuoteMenu)
-                },
-                selectionBinding = pageBinding,
-                onGlobalSelectionDrag = onGlobalSelectionDrag,
-                onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
-                showHandles = false,
-            )
+            Column(Modifier.fillMaxWidth()) {
+                pageData?.headerImages.orEmpty().forEach { attached ->
+                    AttachedPageImage(
+                        book = book,
+                        image = attached,
+                        maxWidth = pageWidth,
+                        maxHeight = attachedImageHeight,
+                        onLongPress = {
+                            onClearSelection()
+                            onImageLongPress(attached)
+                        },
+                    )
+                }
+                SelectableReaderText(
+                    text = pageData?.displayContent ?: AnnotatedString(""),
+                    style = textStyle,
+                    modifier = Modifier.fillMaxWidth(),
+                    searchQuery = searchQuery,
+                    selection = localSelection,
+                    linkRanges = linksOnPage,
+                    noteSuperscript = settings.noteDisplay == NoteDisplay.Superscript,
+                    quoteHighlights = quoteHighlights,
+                    speechHighlight = speechHighlight,
+                    onSelectionStart = { range ->
+                        if (data != null && layout != null && paragraphs != null) {
+                            val startOffset = range.first.coerceIn(0, data.content.length)
+                            val endOffset = (range.last + 1).coerceIn(startOffset, data.content.length)
+                            val startPos = chapterOffsetToPosition(
+                                data.chapterIndex,
+                                layout,
+                                paragraphs,
+                                data.chapterOffset + startOffset,
+                            )
+                            val endPos = chapterOffsetToPosition(
+                                data.chapterIndex,
+                                layout,
+                                paragraphs,
+                                data.chapterOffset + endOffset,
+                            )
+                            onSelectionStart(startPos, endPos)
+                        }
+                    },
+                    onSelectionChange = { range ->
+                        if (selectionAnchor != null && selectionBaseEnd != null &&
+                            data != null && layout != null && paragraphs != null
+                        ) {
+                            val anchorInPage = chapterTextOffset(selectionAnchor, layout) - data.chapterOffset
+                            val offset = (if (range.first <= anchorInPage) range.first else range.last + 1)
+                                .coerceIn(0, data.content.length)
+                            val position = chapterOffsetToPosition(
+                                data.chapterIndex,
+                                layout,
+                                paragraphs,
+                                data.chapterOffset + offset,
+                            )
+                            onSelectionChange(normalizeSelection(selectionAnchor, position))
+                        }
+                    },
+                    onTap = { _, position, note ->
+                        val screenX = tapOffsetPx + position.x
+                        when {
+                            note != null -> onOpenNote(note, pageData)
+                            selection != null -> onClearSelection()
+                            screenX < tapScreenWidthPx * 0.3f -> onTurnPage(-1)
+                            screenX > tapScreenWidthPx * 0.7f -> onTurnPage(1)
+                            else -> onToggleChrome()
+                        }
+                    },
+                    onQuoteLongPress = { offset ->
+                        pageQuotes.firstOrNull { pageQuote ->
+                            pageQuote.ranges.any { offset in it }
+                        }?.quote?.let(onQuoteMenu)
+                    },
+                    selectionBinding = pageBinding,
+                    onGlobalSelectionDrag = onGlobalSelectionDrag,
+                    onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                    showHandles = false,
+                )
+                pageData?.footerImages.orEmpty().forEach { attached ->
+                    AttachedPageImage(
+                        book = book,
+                        image = attached,
+                        maxWidth = pageWidth,
+                        maxHeight = attachedImageHeight,
+                        onLongPress = {
+                            onClearSelection()
+                            onImageLongPress(attached)
+                        },
+                    )
+                }
+            }
         }
         // Ленточка на полях: на этой странице есть закладка.
         if (hasBookmark) {

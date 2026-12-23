@@ -418,7 +418,12 @@ class DesktopLibrary(
     suspend fun importFiles(files: List<File>): List<ImportResult> = withContext(Dispatchers.IO) {
         val results = files.map { file ->
             try {
-                file.inputStream().use { importStream(file.name, it) }
+                val format = BookFormat.detect(file)
+                if (format == null) {
+                    ImportResult.Failed("Формат не поддерживается")
+                } else {
+                    file.inputStream().use { importStream(file.name, it, format) }
+                }
             } catch (e: Exception) {
                 ImportResult.Failed(e.message ?: "Не удалось импортировать ${file.name}")
             }
@@ -441,20 +446,33 @@ class DesktopLibrary(
         }
     }
 
-    private fun importStream(rawName: String, input: InputStream): ImportResult {
+    private fun importStream(
+        rawName: String,
+        input: InputStream,
+        knownFormat: BookFormat? = null,
+    ): ImportResult {
         val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
         if (name.isBlank()) return ImportResult.Failed("Пустое имя файла")
-        val format = BookFormat.fromFileName(name)
-            ?: return ImportResult.Failed("Формат не поддерживается")
         val existing = _books.value
         val id = UUID.randomUUID().toString()
         booksDir.mkdirs()
         val target = File(booksDir, "${id}_$name")
-        input.copyTo(target.outputStream())
+        try {
+            target.outputStream().use { output -> input.copyTo(output) }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
         val size = target.length()
         if (existing.any { it.sourceFileName == name && it.sizeBytes == size }) {
             target.delete()
             return ImportResult.Duplicate
+        }
+        // Формат zip определяется после сохранения по содержимому архива.
+        val format = knownFormat ?: BookFormat.detect(target)
+        if (format == null) {
+            target.delete()
+            return ImportResult.Failed("Формат не поддерживается")
         }
         val now = System.currentTimeMillis()
         val book = Book(
@@ -542,7 +560,7 @@ class DesktopLibrary(
     }
 
     private fun rebuildIndex(): List<Book> = booksDir.listFiles()?.filter { it.isFile }.orEmpty().mapNotNull { file ->
-        val format = BookFormat.fromFileName(file.name) ?: return@mapNotNull null
+        val format = BookFormat.detect(file) ?: return@mapNotNull null
         val id = Book.uuidPrefixOf(file.name) ?: UUID.nameUUIDFromBytes(file.name.toByteArray()).toString()
         Book(
             id = id,

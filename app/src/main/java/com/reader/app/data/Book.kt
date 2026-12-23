@@ -1,12 +1,17 @@
 package com.reader.app.data
 
 import kotlinx.serialization.Serializable
+import java.io.File
+import java.util.zip.ZipFile
 
 @Serializable
 enum class BookFormat {
     TXT, EPUB, FB2, FB2_ZIP, HTML, MOBI, AZW3;
 
     companion object {
+        /** Форматы, которые можно хранить внутри zip-архива книги. */
+        private val ZIP_BOOK_FORMATS = setOf(TXT, FB2, HTML, MOBI, AZW3)
+
         fun fromFileName(name: String): BookFormat? {
             val lower = name.lowercase()
             if (lower.endsWith(".fb2.zip")) return FB2_ZIP
@@ -19,6 +24,33 @@ enum class BookFormat {
                 "azw3" -> AZW3
                 else -> null
             }
+        }
+
+        /**
+         * Формат книги по файлу: сначала по расширению, а для zip — по содержимому
+         * (архив считается книгой, только если внутри есть поддерживаемый файл книги).
+         */
+        fun detect(file: File): BookFormat? {
+            fromFileName(file.name)?.let { return it }
+            if (!file.isFile) return null
+            return runCatching {
+                ZipFile(file).use { zip ->
+                    val hasBook = zip.entries().asSequence().any { entry ->
+                        !entry.isDirectory && isZipBookEntryName(entry.name)
+                    }
+                    if (hasBook) FB2_ZIP else null
+                }
+            }.getOrNull()
+        }
+
+        /** Подходит ли запись zip-архива как файл книги внутри архива. */
+        fun isZipBookEntryName(name: String): Boolean {
+            val normalized = name.replace('\\', '/')
+            if (normalized.startsWith("__MACOSX/")) return false
+            val leaf = normalized.substringAfterLast('/')
+            if (leaf.isBlank() || leaf.startsWith("._")) return false
+            val format = fromFileName(leaf) ?: return false
+            return format in ZIP_BOOK_FORMATS
         }
     }
 }

@@ -1,7 +1,13 @@
 package com.reader.app.ui
 
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import com.reader.app.parser.ParagraphFormat
 import com.reader.app.parser.ParsedBook
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChapterLayoutTest {
@@ -37,6 +43,33 @@ class ChapterLayoutTest {
         assertEquals(1, layout.paragraphAt(12))
         assertEquals(2, layout.paragraphAt(13))
         assertEquals(2, layout.paragraphAt(1000))
+    }
+
+    @Test
+    fun `жирный и курсив из форматов переносятся в размеченный текст`() {
+        val paragraph = "Начало и конец"
+        val chapter = ParsedBook.Chapter(
+            title = "Глава",
+            paragraphs = listOf(paragraph),
+            paragraphFormats = listOf(
+                ParagraphFormat(0, 0, 6, bold = true),
+                ParagraphFormat(0, 9, 14, italic = true),
+            ),
+        )
+        val layout = layoutChapter(chapter)
+        val styled = layout.toAnnotatedString(20.sp, frontMatterSize = 15.sp)
+        assertTrue(styled.paragraphStyles.any { it.item.textAlign == TextAlign.Center })
+        val start = layout.paragraphStarts[0]
+        assertTrue(
+            styled.spanStyles.any {
+                it.start == start && it.end == start + 6 && it.item.fontWeight == FontWeight.Bold
+            },
+        )
+        assertTrue(
+            styled.spanStyles.any {
+                it.start == start + 9 && it.end == start + 14 && it.item.fontStyle == FontStyle.Italic
+            },
+        )
     }
 
     @Test
