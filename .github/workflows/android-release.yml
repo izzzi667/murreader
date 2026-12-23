@@ -1,0 +1,99 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег релиза (vX.Y.Z)'
+        required: true
+        default: 'v0.5.10'
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  JAVA_VERSION: '21'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform 35
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Check release version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^appVersion=//p' gradle.properties | tr -d '\r')"
+          if [ "v${version}" != "${{ inputs.tag }}" ]; then
+            echo "::error::Тег ${{ inputs.tag }} не совпадает с appVersion=${version} в gradle.properties"
+            exit 1
+          fi
+
+      - name: Run Android unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Prepare release signing key
+        env:
+          RELEASE_STORE_BASE64: ${{ secrets.MURREADER_RELEASE_STORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.MURREADER_RELEASE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_STORE_BASE64}" ] || [ -z "${RELEASE_STORE_PASSWORD}" ]; then
+            echo "::error::Не заданы секреты MURREADER_RELEASE_STORE_BASE64 и/или MURREADER_RELEASE_STORE_PASSWORD"
+            exit 1
+          fi
+          echo "${RELEASE_STORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/murreader-release.jks"
+          chmod 600 "${RUNNER_TEMP}/murreader-release.jks"
+          {
+            echo "MURREADER_RELEASE_STORE_FILE=${RUNNER_TEMP}/murreader-release.jks"
+            echo "MURREADER_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
+            echo "MURREADER_RELEASE_KEY_ALIAS=murreader"
+            echo "MURREADER_RELEASE_KEY_PASSWORD=${RELEASE_STORE_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build signed release APK
+        run: ./gradlew assembleRelease
+
+      - name: Verify release signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
+            app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "MurReader-${{ inputs.tag }}.apk"
+
+      - name: Remove legacy debug asset from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
+            gh release delete-asset "${{ inputs.tag }}" app-debug.apk --yes || true
+          fi
+
+      - name: Publish release APK to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: MurReader-${{ inputs.tag }}.apk
+          fail_on_unmatched_files: true
