@@ -179,6 +179,11 @@ private fun ReadingSettings(state: AppState) {
             state.updateReader { it.copy(pageMarginHorizontal = value) }
         }
     }
+    SettingRow("Поля сверху и снизу") {
+        NumberStepper(settings.pageMarginVertical, 8f, 60f, 2f) { value ->
+            state.updateReader { it.copy(pageMarginVertical = value) }
+        }
+    }
     SettingRow("Красная строка") {
         FilterChip(
             selected = settings.firstLineIndent,
