@@ -1,0 +1,229 @@
+package com.reader.app.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.reader.app.data.Book
+import com.reader.app.data.BookPosition
+import com.reader.app.data.BookTextCache
+import com.reader.app.data.QuoteCard
+import com.reader.app.data.DriveAuthManager
+import com.reader.app.data.KosyncConflict
+import com.reader.app.data.ReaderSettings
+import com.reader.app.data.textCacheFingerprint
+import com.reader.app.parser.BookParser
+import com.reader.app.parser.ParsedBook
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Разделы главного экрана приложения. */
+enum class AppSection { Library, Authors, Quotes, Bookmarks, Stats, Settings, Opds }
+
+/** Ожидающий решения конфликт прогресса с сервером синхронизации. */
+data class ProgressConflict(val book: Book, val remote: KosyncPull.Remote)
+
+/**
+ * Состояние десктопного приложения: хранилища, текущий экран и открытая книга.
+ * Один экземпляр создаётся в Main и передаётся во все экраны.
+ */
+class AppState(val scope: CoroutineScope) {
+    val settingsStore = DesktopSettingsStore()
+    val library = DesktopLibrary()
+    val progressStore = DesktopProgressStore()
+    val notesStore = DesktopNotesStore()
+    val quoteCardsStore = DesktopQuoteCardsStore()
+    val statsStore = DesktopStatsStore(scope)
+    val kosync = KosyncService(settingsStore, library, progressStore)
+    val driveAuth = DriveAuth(settingsStore)
+    val driveSync = DriveSync(settingsStore, library, progressStore, notesStore, statsStore, quoteCardsStore, driveAuth)
+    val backupManager = DesktopBackupManager(this)
+    private val textCache = BookTextCache(AppDirs.cacheText)
+
+    /** Настройки как Compose-состояние: смена темы и акцента сразу перерисовывает интерфейс. */
+    var settings by mutableStateOf(settingsStore.current)
+        private set
+
+    init {
+        // DriveClient общий с Android, а авторизация на десктопе своя.
+        DriveAuthManager.tokenProvider = { driveAuth.peekToken() }
+        DriveAuthManager.tokenClearer = {
+            settingsStore.update { it.copy(drive = it.drive.copy(accessToken = "", accessTokenExpiresAt = 0L)) }
+        }
+        // Изменения из фоновых сервисов (Drive, KOSync, синхронизация) тоже доходят до UI.
+        scope.launch { settingsStore.settings.collect { settings = it } }
+    }
+    val books get() = library.books.value
+    val notes get() = notesStore.data.value
+
+    var section by mutableStateOf(AppSection.Library)
+        private set
+    var readingBookId by mutableStateOf<String?>(null)
+        private set
+    var conflict by mutableStateOf<ProgressConflict?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    /** Позиция, с которой нужно открыть следующую книгу (переход из заметки или поиска). */
+    var pendingPosition by mutableStateOf<BookPosition?>(null)
+        private set
+
+    /** Черновик поиска/фильтров, общий для библиотеки и авторов. */
+    var libraryQuery by mutableStateOf("")
+    var selectedAuthor by mutableStateOf<String?>(null)
+
+    private var pushJob: Job? = null
+
+    val readingBook: Book? get() = readingBookId?.let { id -> books.firstOrNull { it.id == id } }
+
+    fun navigate(section: AppSection) {
+        if (readingBookId != null) closeBook()
+        if (section == AppSection.Authors) selectedAuthor = null
+        this.section = section
+    }
+
+    fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {
+        settingsStore.update(transform)
+        settings = settingsStore.current
+    }
+
+    fun updateReader(transform: (ReaderSettings) -> ReaderSettings) {
+        settingsStore.update { it.copy(reader = transform(it.reader)) }
+        settings = settingsStore.current
+    }
+
+    fun showMessage(text: String?) {
+        message = text
+    }
+
+    fun openBook(book: Book, at: BookPosition? = null) {
+        if (at != null) {
+            pendingPosition = at
+        }
+        scope.launch {
+            // Свежий прогресс с сервера подтягиваем до открытия книги (кроме явного перехода).
+            if (at == null && kosync.configured) {
+                when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                    is KosyncPull.Remote -> {
+                        if (kosync.remoteIsNewer(book, remote)) {
+                            if (settings.kosync.conflict == KosyncConflict.Newest) {
+                                kosync.applyRemote(book, remote)
+                            } else {
+                                // Спрашиваем до открытия: иначе читалка останется на старой позиции.
+                                conflict = ProgressConflict(book, remote)
+                                return@launch
+                            }
+                        }
+                    }
+                    is KosyncPull.Failed -> showMessage(remote.message)
+                    else -> Unit
+                }
+            }
+            openBookNow(book)
+        }
+    }
+
+    private fun openBookNow(book: Book) {
+        settingsStore.update { it.copy(lastBookId = book.id) }
+        readingBookId = book.id
+    }
+
+    /** Забирает и сбрасывает позицию явного перехода при открытии книги. */
+    fun consumePendingPosition(): BookPosition? {
+        val value = pendingPosition
+        pendingPosition = null
+        return value
+    }
+
+    fun closeBook() {
+        val book = readingBook
+        readingBookId = null
+        pushJob?.cancel()
+        pushJob = null
+        if (book != null) {
+            val progress = progressStore.get(book.id)
+            val position = progress?.page ?: progress?.scroll
+            if (progress != null && position != null) {
+                // При закрытии отправляем прогресс сразу, не дожидаясь таймера.
+                scope.launch { withContext(Dispatchers.IO) { kosync.push(book, position, progress.percent) } }
+            }
+        }
+    }
+
+    fun resolveConflict(takeRemote: Boolean) {
+        val pending = conflict ?: return
+        if (takeRemote) kosync.applyRemote(pending.book, pending.remote)
+        conflict = null
+        openBookNow(pending.book)
+    }
+
+    /** Загружает книгу из кэша разобранного текста или разбирает файл заново. */
+    suspend fun parsedBook(book: Book): ParsedBook = withContext(Dispatchers.IO) {
+        val file = library.booksFile(book)
+        check(file.exists()) { "Файл книги не найден" }
+        val fingerprint = textCacheFingerprint(book.id, file.length(), file.lastModified())
+        textCache.read(book.id, fingerprint)?.let { return@withContext it }
+        val parsed = BookParser.parse(file, book.format, book.defaultTitle)
+        runCatching { textCache.write(book.id, fingerprint, parsed) }
+        // Автор и оценка страниц попадают в библиотеку после первого разбора.
+        val author = parsed.author?.takeIf { it.isNotBlank() }
+        val pages = parsed.estimatedPageCount()
+        if ((author != null && author != book.author) || book.pageCount != pages) {
+            withContext(Dispatchers.Main) {
+                library.update(book.copy(author = author ?: book.author, pageCount = pages))
+            }
+        }
+        parsed
+    }
+
+    /** Сохраняет позицию и (не чаще таймера) отправляет её на сервер синхронизации. */
+    fun saveProgress(book: Book, position: BookPosition, pageMode: Boolean, percent: Float) {
+        progressStore.save(book.id, position, pageMode, percent)
+        statsStore.recordProgress(book, percent)
+        if (!kosync.configured) return
+        pushJob?.cancel()
+        pushJob = scope.launch {
+            delay(PUSH_DELAY_MS)
+            withContext(Dispatchers.IO) { kosync.push(book, position, percent) }
+        }
+    }
+
+    fun recordFeature(key: String) = statsStore.recordFeature(key)
+
+    /** Сохраняет фотоцитату (PNG + метаданные) и отмечает достижение. */
+    fun saveQuoteCard(card: QuoteCard): QuoteCard {
+        val png = DesktopQuoteCardRenderer.renderPng(card, backgroundFile = { id -> quoteCardsStore.backgroundFile(id) })
+        val saved = quoteCardsStore.save(card, png)
+        statsStore.recordFeature("photo_quote")
+        return saved
+    }
+
+    private companion object {
+        const val PUSH_DELAY_MS = 4_000L
+    }
+}
+
+/** Доля прочитанного по позиции: символы до главы/абзаца от общего объёма. */
+fun ParsedBook.percentAt(position: BookPosition): Float {
+    val total = chapters.sumOf { chapter ->
+        chapter.paragraphs.sumOf { it.length.toLong() }.coerceAtLeast(1L)
+    }.coerceAtLeast(1L)
+    var before = 0L
+    for (index in 0 until position.chapterIndex.coerceAtMost(chapters.size)) {
+        before += chapters[index].paragraphs.sumOf { it.length.toLong() }.coerceAtLeast(1L)
+    }
+    val chapter = chapters.getOrNull(position.chapterIndex)
+    if (chapter != null) {
+        for (index in 0 until position.paragraphIndex.coerceAtMost(chapter.paragraphs.size)) {
+            before += chapter.paragraphs[index].length
+        }
+        before += position.offset.coerceAtLeast(0).coerceAtMost(
+            chapter.paragraphs.getOrNull(position.paragraphIndex)?.length ?: 0,
+        )
+    }
+    return (before.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+}

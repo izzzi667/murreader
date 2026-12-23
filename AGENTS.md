@@ -33,6 +33,12 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew assembleDebug
 # Юнит-тесты
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
 
+# Десктопная версия: запуск, тесты и упаковка
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:run
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:test
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:createDistributable
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:packageDeb   # нужен dpkg-deb
+
 # APK
 app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -342,6 +348,35 @@ files/stats/          статистика активности и достиж�
   статус-бар/навигацию. На остальных экранах и в полноэкранном диалоге настроек
   используется `WindowInsets.safeDrawing`; нижние панели читалки слегка отступают от
   скруглений экрана (Android 12+, `RoundedCorner`).
+
+## Десктопная версия (Compose Multiplatform)
+
+- Модуль `desktop` — Compose Desktop (Compose Multiplatform 1.7.3) для Linux, Windows и macOS;
+  Kotlin/JVM 21. Точка входа `desktop/src/main/kotlin/com/reader/app/desktop/Main.kt`.
+- Код Android-модуля переиспользуется напрямую: в `desktop/build.gradle.kts` перечислены общие
+  исходники (`parser/**`, чистые модели `data`, KOSync, OPDS, перевод, Silero TTS, Drive-клиент
+  и формат синхронизации). Если чистый класс переезжает из Android-файла в отдельный файл,
+  его нужно добавить в этот список; Android- и десктопный модули компилируют одни и те же файлы.
+- Данные приложения: `~/.local/share/MurReader` (Linux), `%APPDATA%\MurReader` (Windows),
+  `~/Library/Application Support/MurReader` (macOS); переопределяется переменной
+  `MURREADER_HOME`. Внутри: `library.json` (совместим с Android), `books/`, `covers/`,
+  `settings.json`, `progress.json`, `notes.json`, `tombstones.json`, `quote_cards.json`,
+  `quote_cards/` (PNG карточек и `backgrounds/` пользовательских фонов), `stats/activity.json`
+  (+ `.bak`), `cache/text/`.
+- Есть: библиотека (список/обложки/полка, поиск, фильтры, импорт файлов, лайк, статусы
+  чтения, «Продолжить чтение»), читалка (прокрутка и точная постраничная вёрстка,
+  оглавление, поиск, закладки и цитаты, сноски, иллюстрации, перевод абзаца, озвучка
+  Silero), заметки с выгрузкой TXT/CSV, **фотоцитаты** (редактор с 20 фотофонами CC0,
+  20 процедурными фонами, своим фоном с обрезкой/размытием, перетаскиванием цитаты и
+  подписи, настройкой шрифтов/цветов/размеров и сохранением PNG 1080×1080),
+  **статистика и достижения** (серии, тепловая карта года, 36 достижений с картинками),
+  ручная резервная копия JSON (настройки, прогресс, заметки, статистика),
+  OPDS (каталоги, поиск, скачивание), настройки (темы, акцент, фон, вёрстка, озвучка,
+  перевод), KOSync и Google Drive (библиотека с файлами и обложками, настройки, прогресс,
+  статистика, заметки с фотоцитатами и их PNG/фонами) в формате, совместимом с Android
+  (`docs/google-drive-sync.md`).
+- Пока нет: системного TTS (на десктопе только Silero), двух колонок в альбомной
+  ориентации.
 
 ## Порядок разработки (roadmap)
 

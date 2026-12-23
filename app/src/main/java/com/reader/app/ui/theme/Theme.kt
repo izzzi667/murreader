@@ -106,6 +106,11 @@ private val CocoaScheme = darkColorScheme(
 private fun ColorScheme.withDerivedSurfaces(): ColorScheme {
     fun mix(fraction: Float): Color = lerp(background, onBackground, fraction)
     return copy(
+        secondary = lerp(onBackground, background, 0.35f),
+        onSecondary = background,
+        secondaryContainer = lerp(surface, primary, 0.22f),
+        onSecondaryContainer = onBackground,
+        tertiary = lerp(primary, secondary, 0.5f),
         surfaceContainerLowest = background,
         surfaceContainerLow = mix(0.03f),
         surfaceContainer = mix(0.05f),
@@ -115,6 +120,7 @@ private fun ColorScheme.withDerivedSurfaces(): ColorScheme {
         surfaceBright = mix(0.10f),
         outline = mix(0.55f),
         outlineVariant = mix(0.25f),
+        surfaceTint = primary,
     )
 }
 

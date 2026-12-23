@@ -59,6 +59,8 @@ class SileroTtsClient {
         customCertificate: String = "",
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+        /** Формат ответа сервера: mp3 (по умолчанию) или wav для десктопного плеера. */
+        responseFormat: String = "mp3",
     ): ByteArray = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/speech",
@@ -72,11 +74,19 @@ class SileroTtsClient {
         try {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Accept", "audio/mpeg")
+            connection.setRequestProperty(
+                "Accept",
+                when (responseFormat) {
+                    "wav" -> "audio/wav"
+                    "ogg" -> "audio/ogg"
+                    else -> "audio/mpeg"
+                },
+            )
             val request = SpeechRequest(
                 input = text,
                 voice = voice.ifBlank { "baya" },
                 speed = speed.coerceIn(0.5f, 2f),
+                response_format = responseFormat,
             )
             val body = json.encodeToString(request).toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(body.size)

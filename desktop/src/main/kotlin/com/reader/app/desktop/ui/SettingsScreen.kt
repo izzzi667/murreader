@@ -1,0 +1,760 @@
+package com.reader.app.desktop.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.reader.app.data.AccentColor
+import com.reader.app.data.CertificateTrustMode
+import com.reader.app.data.KosyncChecksum
+import com.reader.app.data.KosyncConflict
+import com.reader.app.data.LibrarySort
+import com.reader.app.data.LibraryViewMode
+import com.reader.app.data.PageTurn
+import com.reader.app.data.ProgressDisplay
+import com.reader.app.data.ReaderAlign
+import com.reader.app.data.ReaderFont
+import com.reader.app.data.ReaderFontWeight
+import com.reader.app.data.ReaderTheme
+import com.reader.app.data.ReadingMode
+import com.reader.app.data.StartScreen
+import com.reader.app.data.TranslationEngine
+import com.reader.app.data.TtsNoteMode
+import com.reader.app.data.TranslationLanguage
+import com.reader.app.desktop.AppDirs
+import com.reader.app.desktop.AppState
+import java.io.File
+import javax.swing.JFileChooser
+import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.launch
+
+/** Полные настройки десктопного приложения по вкладкам, как в Android-версии. */
+@Composable
+fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
+    var tab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Читалка", "Библиотека", "Сервисы", "Синхронизация", "Копия", "О программе")
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "К чтению")
+                }
+            }
+            Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        TabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
+            tabs.forEachIndexed { index, title ->
+                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
+            }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+        ) {
+            when (tab) {
+                0 -> ReadingSettings(state)
+                1 -> LibrarySettings(state)
+                2 -> ServicesSettings(state)
+                3 -> SyncSettings(state)
+                4 -> BackupSettings(state)
+                5 -> AboutSettings(state)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingSettings(state: AppState) {
+    val settings = state.settings.reader
+    SectionTitle("Оформление текста")
+    SettingRow("Тема") {
+        DropdownPicker(settings.theme, ReaderTheme.entries, ::themeLabel) { value ->
+            state.updateReader { it.copy(theme = value) }
+        }
+    }
+    SettingRow("Акцент") {
+        DropdownPicker(settings.accent, AccentColor.entries, {
+            when (it) {
+                AccentColor.Default -> "Тёплый по умолчанию"
+                AccentColor.Amber -> "Янтарный"
+                AccentColor.Rose -> "Розовый"
+                AccentColor.Sage -> "Шалфей"
+                AccentColor.Sky -> "Небо"
+                AccentColor.Lilac -> "Сирень"
+            }
+        }) { value -> state.updateReader { it.copy(accent = value) } }
+    }
+    SettingRow("Шрифт") {
+        DropdownPicker(settings.font, ReaderFont.entries, ::fontLabel) { value ->
+            state.updateReader { it.copy(font = value) }
+        }
+    }
+    SettingRow("Насыщенность") {
+        DropdownPicker(settings.fontWeight, ReaderFontWeight.entries, ::weightLabel) { value ->
+            state.updateReader { it.copy(fontWeight = value) }
+        }
+    }
+    SettingRow("Выравнивание") {
+        DropdownPicker(settings.align, ReaderAlign.entries, ::alignLabel) { value ->
+            state.updateReader { it.copy(align = value) }
+        }
+    }
+    SettingRow("Режим чтения") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = settings.mode == ReadingMode.Scroll,
+                onClick = { state.updateReader { it.copy(mode = ReadingMode.Scroll) } },
+                label = { Text("Прокрутка") },
+            )
+            FilterChip(
+                selected = settings.mode == ReadingMode.Pages,
+                onClick = { state.updateReader { it.copy(mode = ReadingMode.Pages) } },
+                label = { Text("Страницы") },
+            )
+        }
+    }
+    SettingRow("Размер шрифта") {
+        NumberStepper(settings.fontSizeSp, 12f, 40f, 1f) { value ->
+            state.updateReader { it.copy(fontSizeSp = value) }
+        }
+    }
+    SettingRow("Межстрочный интервал") {
+        NumberStepper(settings.lineHeight, 1f, 2.5f, 0.1f) { value ->
+            state.updateReader { it.copy(lineHeight = value) }
+        }
+    }
+    SettingRow("Поля страницы") {
+        NumberStepper(settings.pageMarginHorizontal, 8f, 80f, 2f) { value ->
+            state.updateReader { it.copy(pageMarginHorizontal = value) }
+        }
+    }
+    SettingRow("Красная строка") {
+        FilterChip(
+            selected = settings.firstLineIndent,
+            onClick = { state.updateReader { it.copy(firstLineIndent = !settings.firstLineIndent) } },
+            label = { Text(if (settings.firstLineIndent) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingRow("Цель чтения, мин в день") {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = {
+                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes - 5).coerceAtLeast(0)) }
+            }) { Text("−") }
+            Text(
+                if (settings.dailyGoalMinutes <= 0) "Без цели" else "${settings.dailyGoalMinutes} мин",
+                modifier = Modifier.width(76.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = {
+                state.updateReader { it.copy(dailyGoalMinutes = (settings.dailyGoalMinutes + 5).coerceAtMost(240)) }
+            }) { Text("+") }
+        }
+    }
+    SettingRow("Переносы слов") {
+        FilterChip(
+            selected = settings.hyphenation,
+            onClick = { state.updateReader { it.copy(hyphenation = !settings.hyphenation) } },
+            label = { Text(if (settings.hyphenation) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingRow("Отступ между абзацами") {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            (0..2).forEach { gap ->
+                FilterChip(
+                    selected = settings.paragraphGap == gap,
+                    onClick = { state.updateReader { it.copy(paragraphGap = gap) } },
+                    label = { Text("$gap") },
+                )
+            }
+        }
+    }
+    SettingRow("Текстура фона") {
+        DropdownPicker(settings.texture, com.reader.app.data.PaperTexture.entries, ::textureLabel) { value ->
+            state.updateReader { it.copy(texture = value) }
+        }
+    }
+    SettingRow("Перелистывание") {
+        DropdownPicker(settings.pageTurn, PageTurn.entries, ::pageTurnLabel) { value ->
+            state.updateReader { it.copy(pageTurn = value) }
+        }
+    }
+    SettingRow("Сноски") {
+        DropdownPicker(settings.noteDisplay, com.reader.app.data.NoteDisplay.entries, ::noteLabel) { value ->
+            state.updateReader { it.copy(noteDisplay = value) }
+        }
+    }
+    SettingRow("Прогресс") {
+        DropdownPicker(settings.progressDisplay, ProgressDisplay.entries, {
+            when (it) {
+                ProgressDisplay.Percent -> "Процентом"
+                ProgressDisplay.Pages -> "Страницами"
+            }
+        }) { value -> state.updateReader { it.copy(progressDisplay = value) } }
+    }
+}
+
+@Composable
+private fun LibrarySettings(state: AppState) {
+    val settings = state.settings.reader
+    SectionTitle("Библиотека")
+    SettingRow("Вид по умолчанию") {
+        DropdownPicker(settings.libraryViewMode, LibraryViewMode.entries, {
+            when (it) {
+                LibraryViewMode.List -> "Список"
+                LibraryViewMode.Grid -> "Обложки"
+                LibraryViewMode.Shelf -> "Полка"
+            }
+        }) { value -> state.updateReader { it.copy(libraryViewMode = value) } }
+    }
+    SettingRow("Сортировка") {
+        DropdownPicker(settings.librarySort, LibrarySort.entries, {
+            when (it) {
+                LibrarySort.Added -> "Сначала новые"
+                LibrarySort.Title -> "По названию"
+                LibrarySort.Author -> "По автору"
+            }
+        }) { value -> state.updateReader { it.copy(librarySort = value) } }
+    }
+    SettingRow("Стартовый экран") {
+        DropdownPicker(settings.startScreen, StartScreen.entries, {
+            when (it) {
+                StartScreen.Library -> "Библиотека"
+                StartScreen.LastBook -> "Последняя книга"
+            }
+        }) { value -> state.updateReader { it.copy(startScreen = value) } }
+    }
+    SettingRow("Анимация открытия книги") {
+        FilterChip(
+            selected = settings.libraryOpenAnimation,
+            onClick = { state.updateReader { it.copy(libraryOpenAnimation = !settings.libraryOpenAnimation) } },
+            label = { Text(if (settings.libraryOpenAnimation) "Вкл." else "Выкл.") },
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        "Данные приложения: ${AppDirs.data.absolutePath}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SyncSettings(state: AppState) {
+    val kosync = state.settings.kosync
+    val scope = rememberCoroutineScope()
+    SectionTitle("KOSync — прогресс чтения")
+    Text(
+        "Совместимо с KOReader и другими читалками: сервер хранит позицию по MD5 книги.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SettingRow("Синхронизация включена") {
+        FilterChip(
+            selected = kosync.enabled,
+            onClick = { state.updateSettings { it.copy(kosync = kosync.copy(enabled = !kosync.enabled)) } },
+            label = { Text(if (kosync.enabled) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingTextField("Адрес сервера", kosync.serverUrl) { value ->
+        state.updateSettings { it.copy(kosync = kosync.copy(serverUrl = value)) }
+    }
+    SettingTextField("Логин", kosync.username) { value ->
+        state.updateSettings { it.copy(kosync = kosync.copy(username = value)) }
+    }
+    SettingTextField("Пароль", kosync.password, password = true) { value ->
+        state.updateSettings { it.copy(kosync = kosync.copy(password = value)) }
+    }
+    SettingRow("Как опознавать книгу") {
+        DropdownPicker(kosync.checksum, KosyncChecksum.entries, {
+            when (it) {
+                KosyncChecksum.Content -> "По содержимому файла"
+                KosyncChecksum.FileName -> "По имени файла"
+            }
+        }) { value -> state.updateSettings { it.copy(kosync = kosync.copy(checksum = value)) } }
+    }
+    SettingRow("При конфликте прогресса") {
+        DropdownPicker(kosync.conflict, KosyncConflict.entries, {
+            when (it) {
+                KosyncConflict.Newest -> "Брать самую свежую"
+                KosyncConflict.Ask -> "Спрашивать"
+            }
+        }) { value -> state.updateSettings { it.copy(kosync = kosync.copy(conflict = value)) } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        Button(
+            enabled = kosync.configured,
+            onClick = {
+                scope.launch {
+                    runCatching { state.kosync.authorize(kosync.serverUrl, kosync.username, kosync.password) }
+                        .onSuccess { state.showMessage("Подключение есть: $it") }
+                        .onFailure { state.showMessage("Ошибка: ${it.message}") }
+                }
+            },
+        ) { Text("Проверить подключение") }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 18.dp))
+    SectionTitle("Google Drive")
+    val drive = state.settings.drive
+    var driveBusy by remember { mutableStateOf(false) }
+    var driveMessage by remember { mutableStateOf<String?>(null) }
+    var authUrl by remember { mutableStateOf<String?>(null) }
+    Text(
+        "Общая скрытая папка приложения на Google Диске. Формат совместим с Android-версией: " +
+            "библиотека с файлами книг и обложками, настройки чтения, прогресс, статистика и достижения, " +
+            "заметки и фотоцитаты. Нужен OAuth-клиент типа «Desktop app» из Google Cloud Console.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SettingTextField("Client ID", drive.clientId) { value ->
+        state.updateSettings { it.copy(drive = drive.copy(clientId = value.trim())) }
+    }
+    SettingTextField("Client secret", drive.clientSecret, password = true) { value ->
+        state.updateSettings { it.copy(drive = drive.copy(clientSecret = value.trim())) }
+    }
+    SettingTextField(
+        "Пароль шифрования снапшотов (необязательно)",
+        drive.encryptionPassword,
+        password = true,
+    ) { value ->
+        state.updateSettings { it.copy(drive = drive.copy(encryptionPassword = value)) }
+    }
+    if (drive.refreshToken.isBlank()) {
+        Button(
+            enabled = !driveBusy && drive.clientId.isNotBlank(),
+            onClick = {
+                driveBusy = true
+                driveMessage = "Ожидаем подтверждения в браузере…"
+                scope.launch {
+                    state.driveAuth.connect(drive.clientId, drive.clientSecret, { authUrl = it })
+                        .onSuccess { driveMessage = "Google Drive подключён" }
+                        .onFailure { driveMessage = "Не удалось подключить: ${it.message}" }
+                    driveBusy = false
+                }
+            },
+            modifier = Modifier.padding(top = 8.dp),
+        ) { Text("Подключить Google Drive") }
+    } else {
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Подключено",
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                enabled = !driveBusy,
+                onClick = {
+                    driveBusy = true
+                    scope.launch {
+                        state.driveSync.sync { driveMessage = it }
+                            .onSuccess { driveMessage = it }
+                            .onFailure { driveMessage = "Ошибка синхронизации: ${it.message}" }
+                        driveBusy = false
+                    }
+                },
+            ) { Text("Синхронизировать сейчас") }
+            TextButton(
+                onClick = {
+                    state.driveAuth.disconnect()
+                    authUrl = null
+                    driveMessage = "Google Drive отключён"
+                },
+            ) { Text("Отключить") }
+        }
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = drive.syncLibrary,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncLibrary = !drive.syncLibrary)) } },
+                label = { Text("Библиотека") },
+            )
+            FilterChip(
+                selected = drive.syncProgress,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncProgress = !drive.syncProgress)) } },
+                label = { Text("Прогресс") },
+            )
+            FilterChip(
+                selected = drive.syncNotes,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncNotes = !drive.syncNotes)) } },
+                label = { Text("Заметки и фотоцитаты") },
+            )
+        }
+        Row(
+            Modifier.padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = drive.syncSettings,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncSettings = !drive.syncSettings)) } },
+                label = { Text("Настройки") },
+            )
+            FilterChip(
+                selected = drive.syncStats,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncStats = !drive.syncStats)) } },
+                label = { Text("Статистика") },
+            )
+            FilterChip(
+                selected = drive.syncCredentials,
+                onClick = { state.updateSettings { it.copy(drive = drive.copy(syncCredentials = !drive.syncCredentials)) } },
+                label = { Text("Ключи и пароли") },
+            )
+        }
+        if (drive.syncCredentials && drive.encryptionPassword.isBlank()) {
+            Text(
+                "Ключи API и пароли OPDS/KOSync синхронизируются только при заданном пароле шифрования снапшотов.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        drive.lastSyncResult.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+    authUrl?.let { url ->
+        Text(
+            "Если браузер не открылся, перейдите по адресу:",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (driveBusy) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(
+                driveMessage ?: "Синхронизация…",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    } else {
+        driveMessage?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServicesSettings(state: AppState) {
+    val settings = state.settings.reader
+    SectionTitle("Озвучка (Silero API)")
+    Text(
+        "Системный TTS на десктопе не используется: озвучка идёт через сервер Silero API.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SettingTextField("Адрес сервера", settings.ttsServerUrl) { value ->
+        state.updateReader { it.copy(ttsServerUrl = value) }
+    }
+    SettingTextField("API-ключ", settings.ttsApiKey, password = true) { value ->
+        state.updateReader { it.copy(ttsApiKey = value) }
+    }
+    SettingTextField("Голос", settings.ttsSileroVoice) { value ->
+        state.updateReader { it.copy(ttsSileroVoice = value) }
+    }
+    SettingRow("Скорость речи") {
+        NumberStepper(settings.ttsSpeed, 0.5f, 2f, 0.1f) { value ->
+            state.updateReader { it.copy(ttsSpeed = value) }
+        }
+    }
+    SettingRow("Примечания при озвучке") {
+        DropdownPicker(settings.ttsNoteMode, TtsNoteMode.entries, {
+            when (it) {
+                TtsNoteMode.Skip -> "Пропускать"
+                TtsNoteMode.SameVoice -> "Читать тем же голосом"
+                TtsNoteMode.LowerPitch -> "Читать ниже тоном"
+            }
+        }) { value -> state.updateReader { it.copy(ttsNoteMode = value) } }
+    }
+    SettingTextField("Словарь произношения", settings.ttsPronunciation) { value ->
+        state.updateReader { it.copy(ttsPronunciation = value) }
+    }
+    SettingRow("Проверка сертификата") {
+        DropdownPicker(settings.ttsCertificateTrust, CertificateTrustMode.entries, {
+            when (it) {
+                CertificateTrustMode.System -> "Системный"
+                CertificateTrustMode.Custom -> "Свой сертификат"
+                CertificateTrustMode.Insecure -> "Без проверки"
+            }
+        }) { value -> state.updateReader { it.copy(ttsCertificateTrust = value) } }
+    }
+    if (settings.ttsCertificateTrust == CertificateTrustMode.Custom) {
+        SettingTextField("Отпечаток SHA-256 или PEM", settings.ttsCustomCertificate) { value ->
+            state.updateReader { it.copy(ttsCustomCertificate = value) }
+        }
+    }
+
+    HorizontalDivider(Modifier.padding(vertical = 18.dp))
+    SectionTitle("Перевод выделенного текста")
+    SettingRow("Сервис") {
+        DropdownPicker(settings.translationEngine, TranslationEngine.entries, {
+            when (it) {
+                TranslationEngine.Google -> "Google Translate"
+                TranslationEngine.DeepL -> "DeepL"
+                TranslationEngine.Yandex -> "Yandex Translate"
+                TranslationEngine.LibreTranslate -> "LibreTranslate"
+            }
+        }) { value -> state.updateReader { it.copy(translationEngine = value) } }
+    }
+    SettingRow("Язык перевода") {
+        DropdownPicker(settings.translationTarget, TranslationLanguage.entries, {
+            when (it) {
+                TranslationLanguage.Russian -> "Русский"
+                TranslationLanguage.English -> "Английский"
+                TranslationLanguage.German -> "Немецкий"
+                TranslationLanguage.French -> "Французский"
+                TranslationLanguage.Spanish -> "Испанский"
+                TranslationLanguage.Italian -> "Итальянский"
+                TranslationLanguage.Portuguese -> "Португальский"
+                TranslationLanguage.Polish -> "Польский"
+                TranslationLanguage.Ukrainian -> "Украинский"
+                TranslationLanguage.Turkish -> "Турецкий"
+                TranslationLanguage.Chinese -> "Китайский"
+                TranslationLanguage.Japanese -> "Японский"
+                TranslationLanguage.Korean -> "Корейский"
+            }
+        }) { value -> state.updateReader { it.copy(translationTarget = value) } }
+    }
+    when (settings.translationEngine) {
+        TranslationEngine.DeepL -> SettingTextField("Ключ DeepL", settings.deeplApiKey, password = true) { value ->
+            state.updateReader { it.copy(deeplApiKey = value) }
+        }
+        TranslationEngine.Yandex -> {
+            SettingTextField("API-ключ Yandex", settings.yandexApiKey, password = true) { value ->
+                state.updateReader { it.copy(yandexApiKey = value) }
+            }
+            SettingTextField("Каталог (folder id)", settings.yandexFolderId) { value ->
+                state.updateReader { it.copy(yandexFolderId = value) }
+            }
+        }
+        TranslationEngine.LibreTranslate -> {
+            SettingTextField("Адрес сервера", settings.libreTranslateUrl) { value ->
+                state.updateReader { it.copy(libreTranslateUrl = value) }
+            }
+            SettingTextField("Ключ API", settings.libreTranslateApiKey, password = true) { value ->
+                state.updateReader { it.copy(libreTranslateApiKey = value) }
+            }
+        }
+        TranslationEngine.Google -> Text(
+            "Публичный Google Translate работает без ключа.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun BackupSettings(state: AppState) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<File?>(null) }
+    SectionTitle("Ручная резервная копия")
+    Text(
+        "JSON-копия настроек чтения, прогресса, заметок и статистики. " +
+            "Файлы книг, обложки, картинки фотоцитат, ключи API и токены сервисов в копию не входят.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 10.dp),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            enabled = !busy,
+            onClick = {
+                val chooser = JFileChooser().apply {
+                    dialogTitle = "Сохранить резервную копию"
+                    selectedFile = File("murreader-backup.json")
+                    fileFilter = FileNameExtensionFilter("JSON", "json")
+                }
+                if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return@Button
+                val target = chooser.selectedFile.let {
+                    if (it.name.endsWith(".json", true)) it else File(it.parentFile, it.name + ".json")
+                }
+                busy = true
+                scope.launch {
+                    runCatching { state.backupManager.exportTo(target) }
+                        .onSuccess { state.showMessage("Копия сохранена: ${target.name}") }
+                        .onFailure { state.showMessage("Не удалось сохранить копию: ${it.message}") }
+                    busy = false
+                }
+            },
+        ) { Text("Сохранить копию…") }
+        Button(
+            enabled = !busy,
+            onClick = {
+                val chooser = JFileChooser().apply {
+                    dialogTitle = "Восстановить из копии"
+                    fileFilter = FileNameExtensionFilter("JSON", "json")
+                }
+                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                    pendingImport = chooser.selectedFile
+                }
+            },
+        ) { Text("Восстановить из копии…") }
+    }
+    pendingImport?.let { file ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Восстановить из копии?") },
+            text = { Text("Текущие настройки, прогресс, заметки и статистика будут заменены данными из «${file.name}». Ключи API и пароли останутся прежними.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    pendingImport = null
+                    busy = true
+                    scope.launch {
+                        runCatching { state.backupManager.importFrom(file) }
+                            .onSuccess { state.showMessage("Восстановлено разделов: $it") }
+                            .onFailure { state.showMessage("Не удалось восстановить: ${it.message}") }
+                        busy = false
+                    }
+                }) { Text("Восстановить") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingImport = null }) { Text("Отмена") }
+            },
+        )
+    }
+    if (busy) {
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("Обработка…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 18.dp))
+    SectionTitle("Данные приложения")
+    Text(AppDirs.data.absolutePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        "Резервная копия хранится в выбранном вами файле и не отправляется в сеть.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun AboutSettings(state: AppState) {
+    SectionTitle("Мурридер для десктопа")
+    Text("Версия 1.0.0", style = MaterialTheme.typography.bodyLarge)
+    Text(
+        "Уютная читалка книг: Android-приложение и кроссплатформенный десктоп на Compose Multiplatform.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 8.dp),
+    )
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    Text("Данные", style = MaterialTheme.typography.titleSmall)
+    Text(
+        AppDirs.data.absolutePath,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        "Книги, обложки, прогресс и заметки хранятся локально в этом каталоге. Индекс библиотеки совместим с Android-версией.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    Text("Лицензия MIT. Кот-маскот и кошачьи иконки живут в Android-версии.", style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SettingTextField(
+    label: String,
+    value: String,
+    password: Boolean = false,
+    onChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    )
+}
+
+/** Ряд «− значение +» для чисел в настройках. */
+@Composable
+private fun NumberStepper(value: Float, min: Float, max: Float, step: Float, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(onClick = { onChange((value - step).coerceIn(min, max)) }) { Text("−") }
+        Text(
+            if (step < 1f) "%.1f".format(value) else value.toInt().toString(),
+            modifier = Modifier.width(44.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        TextButton(onClick = { onChange((value + step).coerceIn(min, max)) }) { Text("+") }
+    }
+}

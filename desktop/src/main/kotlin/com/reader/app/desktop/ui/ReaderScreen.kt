@@ -1,0 +1,1383 @@
+package com.reader.app.desktop.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.reader.app.data.Book
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
+import com.reader.app.data.NoteDisplay
+import com.reader.app.data.Quote
+import com.reader.app.data.QuoteCard
+import com.reader.app.data.ReaderAlign
+import com.reader.app.data.PageTurn
+import com.reader.app.data.ReaderSettings
+import com.reader.app.data.ReadingMode
+import com.reader.app.data.positionAtPercent
+import com.reader.app.data.translationConfig
+import com.reader.app.desktop.AppState
+import com.reader.app.desktop.percentAt
+import com.reader.app.parser.BookImages
+import com.reader.app.parser.BookNotes
+import com.reader.app.parser.ChapterImage
+import com.reader.app.parser.NoteLink
+import com.reader.app.parser.ParsedBook
+import com.reader.app.parser.withNoteDisplay
+import com.reader.app.ui.ChapterLayout
+import com.reader.app.ui.ChapterLineCache
+import com.reader.app.ui.ReaderPage
+import com.reader.app.ui.SearchMatch
+import com.reader.app.ui.layoutBook
+import com.reader.app.ui.measureChapterLines
+import com.reader.app.ui.paperTexture
+import com.reader.app.ui.paginateBook
+import com.reader.app.ui.searchBook
+import com.reader.app.ui.toAnnotatedString
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** Элемент прокручиваемой ленты книги. */
+internal sealed interface ReaderItem {
+    val chapter: Int
+
+    data class Header(override val chapter: Int, val title: String) : ReaderItem
+    data class Paragraph(override val chapter: Int, val index: Int, val text: String) : ReaderItem
+    data class Picture(override val chapter: Int, val after: Int, val image: ChapterImage) : ReaderItem
+}
+
+/** Открытая боковая панель читалки. */
+internal enum class ReaderPanel { Toc, Search, Notes, Bookmarks }
+
+internal data class NoteDialogData(val title: String, val text: String, val loading: Boolean = false)
+
+internal data class TranslationData(
+    val source: String,
+    val translated: String = "",
+    val loading: Boolean = true,
+    val detected: String? = null,
+)
+
+private const val NOTE_TAG = "mur_note"
+
+@Composable
+fun ReaderScreen(state: AppState, book: Book) {
+    var parsed by remember(book.id) { mutableStateOf<ParsedBook?>(null) }
+    var error by remember(book.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(book.id) {
+        runCatching { state.parsedBook(book) }
+            .onSuccess { parsed = it }
+            .onFailure { error = it.message ?: "Не удалось открыть книгу" }
+    }
+
+    when {
+        error != null -> Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Не удалось открыть книгу", style = MaterialTheme.typography.titleLarge)
+            Text(error ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
+            androidx.compose.material3.Button(onClick = { state.closeBook() }) { Text("Назад в библиотеку") }
+        }
+        parsed == null -> LoadingState("Открываем «${book.title}»…")
+        else -> ReaderContent(state, book, parsed!!)
+    }
+}
+
+@Composable
+private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
+    val settings = state.settings.reader
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val bookFile = remember(book.id) { state.library.booksFile(book) }
+
+    val initialProgress = remember(book.id) { state.progressStore.get(book.id) }
+    val initialPosition = remember(book.id) {
+        val pending = state.pendingPosition
+        pending
+            ?: (if (settings.mode == ReadingMode.Pages) initialProgress?.page else initialProgress?.scroll)
+            ?: initialProgress?.page
+            ?: initialProgress?.scroll
+            ?: initialProgress?.percent?.takeIf { it > 0f }?.let { parsed.positionAtPercent(it) }
+            ?: BookPosition(0, 0)
+    }
+    LaunchedEffect(book.id) { state.consumePendingPosition() }
+
+    var position by remember(book.id) { mutableStateOf(initialPosition) }
+    var percent by remember(book.id) { mutableStateOf(parsed.percentAt(initialPosition)) }
+    var panel by remember { mutableStateOf<ReaderPanel?>(null) }
+    var fullSettings by remember { mutableStateOf(false) }
+    val displayParsed = remember(parsed, settings.noteDisplay) { parsed.withNoteDisplay(settings.noteDisplay) }
+    var noteDialog by remember { mutableStateOf<NoteDialogData?>(null) }
+    var translation by remember { mutableStateOf<TranslationData?>(null) }
+    var photoCard by remember { mutableStateOf<QuoteCard?>(null) }
+    var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
+    var pageLabel by remember { mutableStateOf<String?>(null) }
+    val translationClient = remember { com.reader.app.data.TranslationClient() }
+    var jumpRequest by remember(book.id) { mutableIntStateOf(0) }
+    var jumpTarget by remember(book.id) { mutableStateOf(initialPosition) }
+
+    val listState = rememberLazyListState()
+    val items = remember(displayParsed) { flattenBook(displayParsed) }
+    val notes by state.notesStore.data.collectAsState()
+    val bookBookmarks = notes.bookmarks[book.id].orEmpty().sortedByDescending { it.createdAt }
+    val mode by rememberUpdatedState(settings.mode)
+    val latestPosition by rememberUpdatedState(position)
+    val tts = remember { DesktopTtsPlayer(scope) }
+    DisposableEffect(Unit) {
+        state.statsStore.beginReading(book)
+        onDispose {
+            tts.stop()
+            state.statsStore.setListening(false, book.id)
+            state.statsStore.endReading(book.id)
+        }
+    }
+    val modalOpen = panel != null || fullSettings || noteDialog != null || translation != null || photoCard != null || pendingBookmark != null
+    LaunchedEffect(modalOpen) {
+        if (modalOpen) state.statsStore.pauseReading(book.id) else state.statsStore.resumeReading(book.id)
+    }
+    LaunchedEffect(position) { state.statsStore.touchReading() }
+    LaunchedEffect(tts.active, tts.playing) {
+        state.statsStore.setListening(tts.active && tts.playing, book.id)
+        if (tts.active && tts.playing) state.statsStore.touchReading()
+    }
+
+    fun persist(pos: BookPosition, pageMode: Boolean = mode == ReadingMode.Pages) {
+        state.saveProgress(book, pos, pageMode, parsed.percentAt(pos))
+    }
+
+    fun goTo(target: BookPosition) {
+        position = target
+        percent = parsed.percentAt(target)
+        jumpTarget = target
+        jumpRequest++
+    }
+
+    // Позиция сохраняется с задержкой, а при закрытии книги — сразу.
+    LaunchedEffect(position, settings.mode) {
+        delay(700)
+        persist(position, settings.mode == ReadingMode.Pages)
+    }
+    // Смена режима из любого места (кнопка в шапке или полноценные настройки)
+    // переводит новое представление на текущую позицию, а не на начало книги.
+    var lastMode by remember(book.id) { mutableStateOf(settings.mode) }
+    LaunchedEffect(settings.mode) {
+        if (settings.mode != lastMode) {
+            lastMode = settings.mode
+            jumpTarget = latestPosition
+            jumpRequest++
+        }
+    }
+    LaunchedEffect(settings.mode) {
+        if (settings.mode == ReadingMode.Scroll) pageLabel = null
+    }
+    DisposableEffect(Unit) {
+        onDispose { persist(latestPosition, mode == ReadingMode.Pages) }
+    }
+
+    fun chapterTitle(index: Int): String =
+        parsed.chapters.getOrNull(index)?.title?.takeIf { it.isNotBlank() } ?: "Глава ${index + 1}"
+
+    fun requestAddBookmark(pos: BookPosition = position) {
+        val paragraph = parsed.chapters.getOrNull(pos.chapterIndex)?.paragraphs?.getOrNull(pos.paragraphIndex).orEmpty()
+        pendingBookmark = pos to bookmarkDefaultName(chapterTitle(pos.chapterIndex), paragraph)
+    }
+
+    fun confirmAddBookmark(pos: BookPosition, name: String, comment: String) {
+        val paragraph = parsed.chapters.getOrNull(pos.chapterIndex)?.paragraphs?.getOrNull(pos.paragraphIndex).orEmpty()
+        val exists = notes.bookmarks[book.id].orEmpty().any {
+            it.position.chapterIndex == pos.chapterIndex && it.position.paragraphIndex == pos.paragraphIndex
+        }
+        if (exists) {
+            state.showMessage("Закладка здесь уже есть")
+            return
+        }
+        state.notesStore.addBookmark(
+            book.id,
+            Bookmark(
+                id = UUID.randomUUID().toString(),
+                position = pos,
+                preview = name.trim().ifBlank { bookmarkDefaultName(chapterTitle(pos.chapterIndex), paragraph) },
+                createdAt = System.currentTimeMillis(),
+                bookTitle = book.title,
+                comment = comment.trim(),
+            ),
+        )
+        state.statsStore.recordFeature("bookmark")
+        state.showMessage("Закладка добавлена")
+    }
+
+    fun addQuote(pos: BookPosition, text: String) {
+        if (text.isBlank()) return
+        state.notesStore.addQuote(
+            book.id,
+            Quote(
+                id = UUID.randomUUID().toString(),
+                position = pos,
+                text = text,
+                createdAt = System.currentTimeMillis(),
+                bookTitle = book.title,
+                start = 0,
+                end = text.length,
+            ),
+        )
+        state.statsStore.recordFeature("quote")
+        state.showMessage("Цитата сохранена")
+    }
+
+    fun openPhotoQuote(pos: BookPosition, text: String) {
+        if (text.isBlank()) return
+        val quote = text.trim()
+        photoCard = QuoteCard(
+            id = UUID.randomUUID().toString(),
+            text = quote,
+            author = book.author.orEmpty(),
+            book = book.title,
+            createdAt = System.currentTimeMillis(),
+        )
+    }
+
+    fun openNote(link: NoteLink) {
+        state.statsStore.recordFeature("footnote")
+        val known = link.noteText?.takeIf { it.isNotBlank() }
+        if (known != null) {
+            noteDialog = NoteDialogData("Примечание", known)
+        } else {
+            noteDialog = NoteDialogData("Примечание", "", loading = true)
+            scope.launch {
+                val text = runCatching { BookNotes.load(bookFile, book.format, link.target) }.getOrNull()
+                noteDialog = NoteDialogData(
+                    "Примечание",
+                    text?.takeIf { it.isNotBlank() } ?: "Текст примечания не найден в книге.",
+                )
+            }
+        }
+    }
+
+    fun toggleMode() {
+        val next = if (settings.mode == ReadingMode.Scroll) ReadingMode.Pages else ReadingMode.Scroll
+        state.updateReader { it.copy(mode = next) }
+    }
+
+    fun translate(text: String) {
+        if (text.isBlank()) return
+        state.statsStore.recordFeature("translation")
+        translation = TranslationData(source = text)
+        scope.launch {
+            runCatching { translationClient.translate(text, settings.translationConfig()) }
+                .onSuccess {
+                    translation = TranslationData(source = text, translated = it.text, loading = false, detected = it.detectedSource)
+                }
+                .onFailure {
+                    translation = TranslationData(source = text, translated = it.message ?: "Ошибка перевода", loading = false)
+                }
+        }
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    val pageStep = remember { mutableStateOf<(Int) -> Unit>({}) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .paperTexture(settings.texture, MaterialTheme.colorScheme.onBackground)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when {
+                    event.key == Key.Escape && fullSettings -> { fullSettings = false; true }
+                    event.key == Key.Escape && panel != null -> { panel = null; true }
+                    event.key == Key.Escape && noteDialog != null -> { noteDialog = null; true }
+                    event.key == Key.Escape -> { state.closeBook(); true }
+                    event.key == Key.F && event.isCtrlPressed -> { panel = ReaderPanel.Search; true }
+                    event.key == Key.B && event.isCtrlPressed -> { requestAddBookmark(); true }
+                    event.key == Key.M && event.isCtrlPressed -> { toggleMode(); true }
+                    event.key == Key.Comma && event.isCtrlPressed -> { fullSettings = true; true }
+                    settings.mode == ReadingMode.Pages && event.key in setOf(Key.DirectionRight, Key.PageDown, Key.Spacebar) -> {
+                        pageStep.value(1); true
+                    }
+                    settings.mode == ReadingMode.Pages && event.key in setOf(Key.DirectionLeft, Key.PageUp) -> {
+                        pageStep.value(-1); true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+                ReaderTopBar(
+                    state = state,
+                    book = book,
+                    chapter = chapterTitle(position.chapterIndex),
+                    mode = settings.mode,
+                    bookmarked = bookBookmarks.any {
+                        it.position.chapterIndex == position.chapterIndex &&
+                            it.position.paragraphIndex == position.paragraphIndex
+                    },
+                    onPanel = { panel = it },
+                    onSettings = { fullSettings = true },
+                    onToggleMode = ::toggleMode,
+                    onTts = { tts.toggle(displayParsed, position, settings) { goTo(it) } },
+                    ttsActive = tts.active,
+                )
+
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (settings.mode == ReadingMode.Scroll) {
+                        ScrollReader(
+                            book = book,
+                            parsed = displayParsed,
+                            settings = settings,
+                            bookFile = bookFile,
+                            items = items,
+                            listState = listState,
+                            jumpRequest = jumpRequest,
+                            jumpTarget = jumpTarget,
+                            onPosition = {
+                                position = it
+                                percent = parsed.percentAt(it)
+                                jumpTarget = it
+                            },
+                            onNote = ::openNote,
+                            onQuote = { pos, text -> addQuote(pos, text) },
+                            onPhotoQuote = ::openPhotoQuote,
+                            onBookmark = { pos -> requestAddBookmark(pos) },
+                            onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                            onTranslate = ::translate,
+                        )
+                    } else {
+                        PageReader(
+                            book = book,
+                            parsed = displayParsed,
+                            settings = settings,
+                            bookFile = bookFile,
+                            position = position,
+                            jumpRequest = jumpRequest,
+                            jumpTarget = jumpTarget,
+                            onPosition = {
+                                position = it
+                                percent = parsed.percentAt(it)
+                                jumpTarget = it
+                            },
+                            onNote = ::openNote,
+                            registerStep = { pageStep.value = it },
+                            onPageLabel = { pageLabel = it },
+                            onQuote = { pos, text -> addQuote(pos, text) },
+                            onPhotoQuote = ::openPhotoQuote,
+                            onBookmark = { pos -> requestAddBookmark(pos) },
+                            onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                            onTranslate = ::translate,
+                        )
+                    }
+                }
+
+                if (tts.active) {
+                    TtsBar(tts, settings) { speed -> state.updateReader { it.copy(ttsSpeed = speed) } }
+                }
+                ReaderBottomBar(
+                    chapter = chapterTitle(position.chapterIndex),
+                    percent = percent,
+                    mode = settings.mode,
+                    pageLabel = pageLabel,
+                )
+        }
+
+        when (panel) {
+            ReaderPanel.Toc -> TocPanel(
+                parsed = displayParsed,
+                onDismiss = { panel = null },
+                onSelect = { goTo(it); panel = null },
+            )
+            ReaderPanel.Search -> SearchPanel(
+                parsed = displayParsed,
+                onDismiss = { panel = null },
+                onSelect = { match ->
+                    goTo(BookPosition(match.chapterIndex, match.paragraphIndex, match.matchStart))
+                    panel = null
+                },
+            )
+            ReaderPanel.Notes -> NotesPanel(
+                state = state,
+                book = book,
+                onDismiss = { panel = null },
+                onJump = { goTo(it); panel = null },
+                onDeleteBookmark = { state.notesStore.removeBookmark(book.id, it) },
+                onDeleteQuote = { state.notesStore.removeQuote(book.id, it) },
+            )
+            ReaderPanel.Bookmarks -> BookmarksSheet(
+                chapterTitles = parsed.chapters.map { it.title },
+                bookmarks = bookBookmarks,
+                onJump = { goTo(it); panel = null },
+                onDeleteBookmark = { state.notesStore.removeBookmark(book.id, it) },
+                onAddBookmark = {
+                    val pos = position
+                    val paragraph = parsed.chapters.getOrNull(pos.chapterIndex)
+                        ?.paragraphs?.getOrNull(pos.paragraphIndex).orEmpty()
+                    pendingBookmark = pos to bookmarkDefaultName(chapterTitle(pos.chapterIndex), paragraph)
+                    panel = null
+                },
+                onUpdateBookmark = { updated -> state.notesStore.updateBookmark(book.id, updated) },
+                onDismiss = { panel = null },
+            )
+            null -> Unit
+        }
+
+        noteDialog?.let { note ->
+            NoteDialog(note) { noteDialog = null }
+        }
+        translation?.let { value ->
+            TranslationDialog(value) { translation = null }
+        }
+        photoCard?.let { card ->
+            QuoteCardEditorDialog(
+                state = state,
+                initial = card,
+                onDismiss = { photoCard = null },
+                onSaved = { photoCard = null },
+            )
+        }
+
+        pendingBookmark?.let { (pos, defaultName) ->
+            BookmarkEditDialog(
+                title = "Новая закладка",
+                defaultName = defaultName,
+                onConfirm = { name, comment ->
+                    confirmAddBookmark(pos, name, comment)
+                    pendingBookmark = null
+                },
+                onDismiss = { pendingBookmark = null },
+            )
+        }
+
+        // Полноценные настройки поверх читалки: сама книга остаётся открытой
+        // и не пересчитывает страницы при возврате.
+        if (fullSettings) {
+            Surface(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                SettingsScreen(state, onBack = { fullSettings = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderTopBar(
+    state: AppState,
+    book: Book,
+    chapter: String,
+    mode: ReadingMode,
+    bookmarked: Boolean,
+    onPanel: (ReaderPanel) -> Unit,
+    onSettings: () -> Unit,
+    onToggleMode: () -> Unit,
+    onTts: () -> Unit,
+    ttsActive: Boolean,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { state.closeBook() }) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "В библиотеку")
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(book.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            Text(
+                chapter,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = { onPanel(ReaderPanel.Toc) }) {
+            Icon(Icons.Outlined.List, contentDescription = "Оглавление")
+        }
+        IconButton(onClick = { onPanel(ReaderPanel.Search) }) {
+            Icon(Icons.Outlined.Search, contentDescription = "Поиск по книге")
+        }
+        IconButton(onClick = { onPanel(ReaderPanel.Bookmarks) }) {
+            Icon(
+                if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                contentDescription = "Закладки",
+                tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(onClick = onTts) {
+            Icon(
+                Icons.Outlined.RecordVoiceOver,
+                contentDescription = "Озвучка",
+                tint = if (ttsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(onClick = { onPanel(ReaderPanel.Notes) }) {
+            Icon(Icons.Outlined.FormatQuote, contentDescription = "Заметки книги")
+        }
+        IconButton(onClick = onToggleMode) {
+            Icon(Icons.Outlined.AutoStories, contentDescription = if (mode == ReadingMode.Scroll) "Постранично" else "Прокрутка")
+        }
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Outlined.Tune, contentDescription = "Настройки")
+        }
+    }
+}
+
+@Composable
+private fun ReaderBottomBar(chapter: String, percent: Float, mode: ReadingMode, pageLabel: String? = null) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        // Глава, счётчик страниц и процент стоят в одной строке прямо над линейкой.
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                chapter,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (pageLabel != null) {
+                Text(
+                    pageLabel,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "${formatPercent(percent)} · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        ProgressLine(percent, Modifier.padding(top = 6.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Режим прокрутки
+// ---------------------------------------------------------------------------------------------
+
+private fun flattenBook(book: ParsedBook): List<ReaderItem> {
+    val result = ArrayList<ReaderItem>()
+    book.chapters.forEachIndexed { chapterIndex, chapter ->
+        result += ReaderItem.Header(chapterIndex, chapter.title?.takeIf { it.isNotBlank() } ?: "Глава ${chapterIndex + 1}")
+        val imagesByParagraph = chapter.images.groupBy { it.afterParagraph }
+        chapter.paragraphs.forEachIndexed { index, paragraph ->
+            result += ReaderItem.Paragraph(chapterIndex, index, paragraph)
+            imagesByParagraph[index]?.forEach { image ->
+                result += ReaderItem.Picture(chapterIndex, index, image)
+            }
+        }
+        imagesByParagraph.filterKeys { it > chapter.paragraphs.lastIndex }.values.flatten().forEach { image ->
+            result += ReaderItem.Picture(chapterIndex, chapter.paragraphs.lastIndex.coerceAtLeast(0), image)
+        }
+    }
+    return result
+}
+
+private fun List<ReaderItem>.indexOfPosition(position: BookPosition): Int {
+    val found = indexOfFirst { item ->
+        item.chapter == position.chapterIndex && when (item) {
+            is ReaderItem.Header -> position.paragraphIndex == 0
+            is ReaderItem.Paragraph -> item.index >= position.paragraphIndex
+            is ReaderItem.Picture -> item.after >= position.paragraphIndex
+        }
+    }
+    return if (found >= 0) found else 0
+}
+
+private fun ReaderItem.positionOf(): BookPosition = when (this) {
+    is ReaderItem.Header -> BookPosition(chapter, 0)
+    is ReaderItem.Paragraph -> BookPosition(chapter, index)
+    is ReaderItem.Picture -> BookPosition(chapter, after)
+}
+
+@Composable
+private fun ScrollReader(
+    book: Book,
+    parsed: ParsedBook,
+    settings: ReaderSettings,
+    bookFile: java.io.File,
+    items: List<ReaderItem>,
+    listState: LazyListState,
+    jumpRequest: Int,
+    jumpTarget: BookPosition,
+    onPosition: (BookPosition) -> Unit,
+    onNote: (NoteLink) -> Unit,
+    onQuote: (BookPosition, String) -> Unit,
+    onPhotoQuote: (BookPosition, String) -> Unit,
+    onBookmark: (BookPosition) -> Unit,
+    onCopy: (String) -> Unit,
+    onTranslate: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var ready by remember { mutableStateOf(false) }
+
+    // Однократное восстановление позиции при открытии.
+    LaunchedEffect(Unit) {
+        listState.scrollToItem(items.indexOfPosition(jumpTarget))
+        ready = true
+    }
+    // Переходы из оглавления/поиска/заметок.
+    LaunchedEffect(jumpRequest) {
+        if (jumpRequest > 0) {
+            scope.launch { listState.animateScrollToItem(items.indexOfPosition(jumpTarget)) }
+        }
+    }
+    LaunchedEffect(listState, items, ready) {
+        if (!ready) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { index ->
+                items.getOrNull(index)?.let { onPosition(it.positionOf()) }
+            }
+    }
+
+    val bodyStyle = readerTextStyle(settings)
+    val headingColor = MaterialTheme.colorScheme.primary
+    val containerWidth = 760.dp
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.widthIn(max = containerWidth).fillMaxHeight(),
+            contentPadding = PaddingValues(
+                start = settings.pageMarginHorizontal.dp,
+                end = settings.pageMarginHorizontal.dp,
+                top = settings.pageMarginVertical.dp,
+                bottom = 56.dp,
+            ),
+        ) {
+            items(items) { item ->
+                when (item) {
+                    is ReaderItem.Header -> {
+                        Column(Modifier.padding(top = 8.dp, bottom = 14.dp)) {
+                            HorizontalDivider(Modifier.padding(bottom = 12.dp))
+                            Text(
+                                item.title,
+                                fontSize = (settings.fontSizeSp * 1.3f).sp,
+                                fontFamily = settings.font.family,
+                                fontWeight = FontWeight.Bold,
+                                color = headingColor,
+                            )
+                        }
+                    }
+                    is ReaderItem.Paragraph -> {
+                        val chapter = parsed.chapters[item.chapter]
+                        val isHeading = chapter?.headingParagraphs?.contains(item.index) == true
+                        val links = chapter?.noteLinks?.filter { it.paragraphIndex == item.index }.orEmpty()
+                        val annotated = buildParagraphText(item.text, links, settings.noteDisplay)
+                        ParagraphView(
+                            position = BookPosition(item.chapter, item.index),
+                            annotated = annotated,
+                            style = if (isHeading) {
+                                bodyStyle.copy(fontWeight = FontWeight.Bold, color = headingColor)
+                            } else {
+                                bodyStyle.copy(
+                                    textIndent = if (settings.firstLineIndent) androidx.compose.ui.text.style.TextIndent(20.sp) else androidx.compose.ui.text.style.TextIndent.None,
+                                )
+                            },
+                            spacing = settings.paragraphGap,
+                            onNote = onNote,
+                            onQuote = onQuote,
+                            onPhotoQuote = onPhotoQuote,
+                            onBookmark = onBookmark,
+                            onCopy = onCopy,
+                            onTranslate = onTranslate,
+                        )
+                    }
+                    is ReaderItem.Picture -> {
+                        BookPicture(book, bookFile, item.image)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParagraphView(
+    position: BookPosition,
+    annotated: AnnotatedString,
+    style: TextStyle,
+    spacing: Int,
+    onNote: (NoteLink) -> Unit,
+    onQuote: (BookPosition, String) -> Unit,
+    onPhotoQuote: (BookPosition, String) -> Unit,
+    onBookmark: (BookPosition) -> Unit,
+    onCopy: (String) -> Unit,
+    onTranslate: (String) -> Unit,
+) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val plain = annotated.text
+
+    @OptIn(ExperimentalFoundationApi::class)
+    ContextMenuArea(
+        items = {
+            listOf(
+                ContextMenuItem("Цитата") { onQuote(position, plain) },
+                ContextMenuItem("Фотоцитата") { onPhotoQuote(position, plain) },
+                ContextMenuItem("Закладка") { onBookmark(position) },
+                ContextMenuItem("Копировать") { onCopy(plain) },
+                ContextMenuItem("Перевести") { onTranslate(plain) },
+            )
+        },
+    ) {
+        androidx.compose.material3.Text(
+            text = annotated,
+            style = style,
+            onTextLayout = { layout = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = (4 + spacing * 4).dp)
+                .pointerInput(annotated) {
+                    detectTapGestures { offset ->
+                        val result = layout ?: return@detectTapGestures
+                        val index = result.getOffsetForPosition(offset)
+                        val annotations = result.layoutInput.text
+                        val note = listOf(index, index - 1, index + 1).firstNotNullOfOrNull { i ->
+                            val pos = i.coerceIn(0, annotated.length)
+                            annotations.getStringAnnotations(NOTE_TAG, pos, pos).firstOrNull()?.item
+                        }
+                        if (note != null) onNote(noteFromAnnotation(note))
+                    }
+                },
+        )
+    }
+}
+
+/** Стилизует и размечает маркеры примечаний в тексте (сами маркеры уже подготовлены withNoteDisplay). */
+private fun buildParagraphText(text: String, links: List<NoteLink>, display: NoteDisplay): AnnotatedString {
+    if (links.isEmpty() || display == NoteDisplay.Hidden) return AnnotatedString(text)
+    val superscript = display == NoteDisplay.Superscript
+    return buildAnnotatedString {
+        append(text)
+        links.forEach { link ->
+            val start = link.start.coerceIn(0, text.length)
+            val end = link.end.coerceIn(start, text.length)
+            if (end > start) {
+                addStringAnnotation(NOTE_TAG, encodeNoteForUi(link), start, end)
+                addStyle(
+                    SpanStyle(
+                        color = Color(0xFF7C6BD6),
+                        baselineShift = if (superscript) BaselineShift.Superscript else null,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    start,
+                    end,
+                )
+            }
+        }
+    }
+}
+
+private fun encodeNoteForUi(link: NoteLink): String =
+    link.target + "\u0001" + (link.noteText ?: "")
+
+private fun noteFromAnnotation(value: String): NoteLink {
+    val target = value.substringBefore('\u0001')
+    val noteText = value.substringAfter('\u0001').takeIf { it.isNotEmpty() }
+    return NoteLink(0, 0, 0, target, noteText)
+}
+
+@Composable
+private fun BookPicture(book: Book, bookFile: java.io.File, image: ChapterImage) {
+    var bitmap by remember(image.sourceRef) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(image.sourceRef) {
+        bitmap = runCatching { BookImages.load(bookFile, book.format, image) }.getOrNull()?.let(::decodeImage)
+    }
+    val picture = bitmap ?: return
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Image(
+            bitmap = picture,
+            contentDescription = image.alt,
+            modifier = Modifier.widthIn(max = 640.dp).heightIn(max = 560.dp),
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Постраничный режим
+// ---------------------------------------------------------------------------------------------
+
+private fun ReaderPage.toPosition(layouts: List<ChapterLayout>): BookPosition {
+    val paragraph = layouts.getOrNull(chapterIndex)?.paragraphAt(chapterOffset) ?: 0
+    return BookPosition(chapterIndex, paragraph, chapterOffset)
+}
+
+private fun List<ReaderPage>.indexOfPosition(layouts: List<ChapterLayout>, position: BookPosition): Int {
+    val offset = layouts.getOrNull(position.chapterIndex)?.paragraphStarts?.getOrNull(position.paragraphIndex) ?: 0
+    val found = indexOfFirst { it.chapterIndex == position.chapterIndex && it.chapterOffset >= offset }
+    if (found >= 0) return found
+    val chapterStart = indexOfFirst { it.chapterIndex == position.chapterIndex }
+    return if (chapterStart >= 0) chapterStart else 0
+}
+
+@Composable
+private fun PageReader(
+    book: Book,
+    parsed: ParsedBook,
+    settings: ReaderSettings,
+    bookFile: java.io.File,
+    position: BookPosition,
+    jumpRequest: Int,
+    jumpTarget: BookPosition,
+    onPosition: (BookPosition) -> Unit,
+    onNote: (NoteLink) -> Unit,
+    registerStep: ((Int) -> Unit) -> Unit,
+    onPageLabel: (String?) -> Unit,
+    onQuote: (BookPosition, String) -> Unit,
+    onPhotoQuote: (BookPosition, String) -> Unit,
+    onBookmark: (BookPosition) -> Unit,
+    onCopy: (String) -> Unit,
+    onTranslate: (String) -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val headingColor = MaterialTheme.colorScheme.primary
+    val headingSize = (settings.fontSizeSp * 1.3f).sp
+    val bodyStyle = readerTextStyle(settings)
+    val currentPosition by rememberUpdatedState(position)
+
+    val layouts = remember(parsed, settings.paragraphGap, settings.firstLineIndent) {
+        layoutBook(parsed, indent = if (settings.firstLineIndent) "\u2003\u2003" else "", paragraphGap = settings.paragraphGap)
+    }
+    val texts = remember(layouts, headingSize, headingColor) {
+        layouts.map { it.toAnnotatedString(headingSize, headingColor) }
+    }
+    val lineCache = remember(settings.fontSizeSp, settings.lineHeight, settings.font, settings.fontWeight, settings.align) {
+        ChapterLineCache(parsed.chapters.size)
+    }
+
+    var pages by remember { mutableStateOf<List<ReaderPage>>(emptyList()) }
+    var pageIndex by remember { mutableIntStateOf(0) }
+    var paginating by remember { mutableStateOf(true) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // Плавное перелистывание: старый лист уезжает/поворачивается, новый приходит.
+    var shownIndex by remember { mutableIntStateOf(0) }
+    var outgoingIndex by remember { mutableStateOf<Int?>(null) }
+    var direction by remember { mutableIntStateOf(1) }
+    var knownPages by remember { mutableStateOf<List<ReaderPage>?>(null) }
+    val turnProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(pageIndex, paginating, pages) {
+        if (knownPages !== pages) {
+            knownPages = pages
+            shownIndex = pageIndex
+            outgoingIndex = null
+            turnProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val old = shownIndex
+        if (pageIndex == old) return@LaunchedEffect
+        if (paginating || old !in pages.indices || pageIndex !in pages.indices) {
+            shownIndex = pageIndex
+            outgoingIndex = null
+            turnProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        direction = if (pageIndex > old) 1 else -1
+        outgoingIndex = old
+        shownIndex = pageIndex
+        turnProgress.snapTo(0f)
+        turnProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(if (settings.pageTurn == PageTurn.Flip) 320 else 220),
+        )
+        outgoingIndex = null
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val widthPx = with(density) {
+            (minOf(maxWidth, 760.dp) - settings.pageMarginHorizontal.dp * 2).roundToPx().coerceAtLeast(1)
+        }
+        val heightPx = with(density) {
+            (maxHeight - settings.pageMarginVertical.dp * 2).roundToPx().coerceAtLeast(1)
+        }
+
+        LaunchedEffect(widthPx, heightPx, texts, bodyStyle) {
+            paginating = true
+            pages = emptyList()
+            val anchorPosition = currentPosition
+            val anchorOffset = layouts.getOrNull(anchorPosition.chapterIndex)
+                ?.paragraphStarts?.getOrNull(anchorPosition.paragraphIndex) ?: 0
+            val result = withContext(Dispatchers.Default) {
+                paginateBook(
+                    chapters = parsed.chapters,
+                    layouts = layouts,
+                    chapterTexts = texts,
+                    height = heightPx,
+                    lineCache = lineCache,
+                    measureLines = { index, text ->
+                        measureChapterLines(text, measurer, widthPx, bodyStyle)
+                    },
+                    anchor = anchorPosition.chapterIndex to anchorOffset,
+                    hyphenate = settings.hyphenation,
+                )
+            }
+            val targetIndex = result.indexOfPosition(layouts, anchorPosition)
+            pageIndex = targetIndex
+            pages = result
+            paginating = false
+            result.getOrNull(targetIndex)?.let { onPosition(it.toPosition(layouts)) }
+            onPageLabel("${targetIndex + 1} / ${result.size}")
+        }
+
+        LaunchedEffect(jumpRequest) {
+            if (pages.isNotEmpty()) {
+                pageIndex = pages.indexOfPosition(layouts, jumpTarget)
+                pages.getOrNull(pageIndex)?.let { onPosition(it.toPosition(layouts)) }
+            }
+        }
+
+        LaunchedEffect(pages, pageIndex, paginating) {
+            onPageLabel(if (paginating || pages.isEmpty()) null else "${pageIndex + 1} / ${pages.size}")
+        }
+
+        DisposableEffect(Unit) {
+            onDispose { onPageLabel(null) }
+        }
+
+        fun step(delta: Int) {
+            if (pages.isEmpty()) return
+            pageIndex = (pageIndex + delta).coerceIn(0, pages.lastIndex)
+            onPosition(pages[pageIndex].toPosition(layouts))
+        }
+
+        LaunchedEffect(layouts, onPosition) {
+            registerStep { delta ->
+                if (pages.isNotEmpty()) {
+                    pageIndex = (pageIndex + delta).coerceIn(0, pages.lastIndex)
+                    onPosition(pages[pageIndex].toPosition(layouts))
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxSize()) {
+            if (paginating && pages.isEmpty()) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LinearProgressIndicator(Modifier.widthIn(max = 220.dp))
+                    Text("Разбиваем на страницы…", modifier = Modifier.padding(top = 10.dp))
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(
+                            horizontal = settings.pageMarginHorizontal.dp,
+                            vertical = settings.pageMarginVertical.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { step(-1) }, enabled = pageIndex > 0) {
+                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "Назад")
+                    }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxSize()) {
+                        val areaWidth = constraints.maxWidth.toFloat()
+                        val progress = turnProgress.value
+                        val flip = settings.pageTurn == PageTurn.Flip
+                        val flipOrigin = if (direction > 0) TransformOrigin(0f, 0.5f) else TransformOrigin(1f, 0.5f)
+                        // Перелистывание идёт по очереди: старый лист складывается и исчезает,
+                        // затем из-за корешка появляется новый. Сдвиг оставляет плавный обмен.
+                        outgoingIndex?.takeIf { !flip || progress <= 0.5f }?.let { oldIndex ->
+                            pages.getOrNull(oldIndex)?.let { oldPage ->
+                                PageLeaf(
+                                    page = oldPage,
+                                    pagePosition = oldPage.toPosition(layouts),
+                                    book = book,
+                                    bookFile = bookFile,
+                                    layouts = layouts,
+                                    parsed = parsed,
+                                    settings = settings,
+                                    bodyStyle = bodyStyle,
+                                    onNote = onNote,
+                                    onQuote = onQuote,
+                                    onPhotoQuote = onPhotoQuote,
+                                    onBookmark = onBookmark,
+                                    onCopy = onCopy,
+                                    onTranslate = onTranslate,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        if (flip) {
+                                            transformOrigin = flipOrigin
+                                            rotationY = -direction * (progress / 0.5f).coerceIn(0f, 1f) * 90f
+                                            cameraDistance = 12f * density.density
+                                            alpha = (1f - (progress / 0.5f).coerceIn(0f, 1f)).coerceAtLeast(0.15f)
+                                        } else {
+                                            translationX = -direction * progress * areaWidth
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        if (!flip || progress >= 0.5f) pages.getOrNull(shownIndex)?.let { currentPage ->
+                            val appear = if (flip) ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f) else 1f
+                            PageLeaf(
+                                page = currentPage,
+                                pagePosition = currentPage.toPosition(layouts),
+                                book = book,
+                                bookFile = bookFile,
+                                layouts = layouts,
+                                parsed = parsed,
+                                settings = settings,
+                                bodyStyle = bodyStyle,
+                                onNote = onNote,
+                                onQuote = onQuote,
+                                onPhotoQuote = onPhotoQuote,
+                                onBookmark = onBookmark,
+                                onCopy = onCopy,
+                                onTranslate = onTranslate,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    if (flip) {
+                                        transformOrigin = flipOrigin
+                                        rotationY = direction * (1f - appear) * 90f
+                                        cameraDistance = 12f * density.density
+                                        alpha = appear.coerceAtLeast(0.15f)
+                                    } else {
+                                        translationX = direction * (1f - progress) * areaWidth
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    IconButton(onClick = { step(1) }, enabled = pageIndex < pages.lastIndex) {
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = "Вперёд")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageLeaf(
+    page: ReaderPage,
+    pagePosition: BookPosition,
+    book: Book,
+    bookFile: java.io.File,
+    layouts: List<ChapterLayout>,
+    parsed: ParsedBook,
+    settings: ReaderSettings,
+    bodyStyle: TextStyle,
+    onNote: (NoteLink) -> Unit,
+    onQuote: (BookPosition, String) -> Unit,
+    onPhotoQuote: (BookPosition, String) -> Unit,
+    onBookmark: (BookPosition) -> Unit,
+    onCopy: (String) -> Unit,
+    onTranslate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (page.image != null) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            BookPicture(book, bookFile, page.image)
+        }
+    } else {
+        @OptIn(ExperimentalFoundationApi::class)
+        ContextMenuArea(
+            items = {
+                listOf(
+                    ContextMenuItem("Цитата") { onQuote(pagePosition, page.content.text) },
+                    ContextMenuItem("Фотоцитата") { onPhotoQuote(pagePosition, page.content.text) },
+                    ContextMenuItem("Закладка") { onBookmark(pagePosition) },
+                    ContextMenuItem("Копировать") { onCopy(page.content.text) },
+                    ContextMenuItem("Перевести") { onTranslate(page.content.text) },
+                )
+            },
+        ) {
+            Box(modifier, contentAlignment = Alignment.TopCenter) {
+                PageText(
+                    page = page,
+                    chapter = parsed.chapters.getOrNull(page.chapterIndex),
+                    layout = layouts.getOrNull(page.chapterIndex),
+                    settings = settings,
+                    style = bodyStyle,
+                    onNote = onNote,
+                )
+            }
+        }
+    }
+}
+
+/** Ссылки примечаний страницы в координатах её текста. */
+private fun pageNoteLinks(
+    page: ReaderPage,
+    layout: ChapterLayout?,
+    chapter: ParsedBook.Chapter?,
+): List<Pair<IntRange, NoteLink>> {
+    if (chapter == null || layout == null) return emptyList()
+    val pageStart = page.chapterOffset
+    val pageEnd = pageStart + page.content.length
+    return chapter.noteLinks.mapNotNull { link ->
+        val paragraphStart = layout.paragraphStarts.getOrNull(link.paragraphIndex) ?: return@mapNotNull null
+        val start = maxOf(paragraphStart + link.start, pageStart)
+        val end = minOf(paragraphStart + link.end, pageEnd)
+        if (end <= start) null else (start - pageStart until end - pageStart) to link
+    }
+}
+
+@Composable
+private fun PageText(
+    page: ReaderPage,
+    chapter: ParsedBook.Chapter?,
+    layout: ChapterLayout?,
+    settings: ReaderSettings,
+    style: TextStyle,
+    onNote: (NoteLink) -> Unit,
+) {
+    val links = remember(page, chapter, layout) { pageNoteLinks(page, layout, chapter) }
+    val display = remember(page) { page.displayContent }
+    val superscript = settings.noteDisplay == NoteDisplay.Superscript
+    val annotated = remember(display, links, superscript) {
+        buildAnnotatedString {
+            append(display)
+            links.forEach { (range, link) ->
+                val start = range.first.coerceIn(0, length)
+                val end = (range.last + 1).coerceIn(start, length)
+                if (end > start) {
+                    addStringAnnotation(NOTE_TAG, encodeNoteForUi(link), start, end)
+                    addStyle(
+                        SpanStyle(
+                            color = Color(0xFF7C6BD6),
+                            baselineShift = if (superscript) BaselineShift.Superscript else null,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        start,
+                        end,
+                    )
+                }
+            }
+        }
+    }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    androidx.compose.material3.Text(
+        text = annotated,
+        style = style,
+        onTextLayout = { textLayout = it },
+        modifier = Modifier
+            .widthIn(max = 760.dp)
+            .fillMaxWidth()
+            .pointerInput(annotated) {
+                detectTapGestures { position ->
+                    val result = textLayout ?: return@detectTapGestures
+                    val index = result.getOffsetForPosition(position)
+                    val annotations = result.layoutInput.text
+                    val note = listOf(index, index - 1, index + 1).firstNotNullOfOrNull { i ->
+                        val pos = i.coerceIn(0, annotated.length)
+                        annotations.getStringAnnotations(NOTE_TAG, pos, pos).firstOrNull()?.item
+                    }
+                    if (note != null) onNote(noteFromAnnotation(note))
+                }
+            },
+    )
+}
+
+/** Строка управления озвучкой над нижней панелью. */
+@Composable
+private fun TtsBar(player: DesktopTtsPlayer, settings: ReaderSettings, onSpeed: (Float) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { player.previousChapter(settings) }) {
+            Icon(Icons.Filled.SkipPrevious, contentDescription = "Предыдущая глава")
+        }
+        IconButton(onClick = { if (player.playing) player.pause() else player.resume() }) {
+            Icon(
+                if (player.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (player.playing) "Пауза" else "Продолжить",
+            )
+        }
+        IconButton(onClick = { player.stop() }) {
+            Icon(Icons.Filled.Stop, contentDescription = "Остановить озвучку")
+        }
+        IconButton(onClick = { player.nextChapter(settings) }) {
+            Icon(Icons.Filled.SkipNext, contentDescription = "Следующая глава")
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(
+                player.segment?.text ?: "Озвучка",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                when {
+                    player.loading -> "Синтез речи…"
+                    player.error != null -> player.error ?: ""
+                    player.segment != null -> "Глава ${(player.segment?.chapterIndex ?: 0) + 1} · " +
+                        if (player.playing) "играет" else "пауза"
+                    else -> ""
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (player.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+        DropdownPicker(
+            value = settings.ttsSpeed,
+            options = listOf(0.75f, 1f, 1.25f, 1.5f, 2f),
+            label = { "%.2fx".format(it) },
+            onSelect = onSpeed,
+        )
+    }
+}
+
+/** Имя закладки по умолчанию: глава, а если её нет — короткий фрагмент. */
+private fun bookmarkDefaultName(chapterTitle: String?, text: String, limit: Int = 60): String {
+    val title = chapterTitle?.trim().orEmpty()
+    if (title.isNotEmpty()) return title
+    val normalized = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    if (normalized.isEmpty()) return ""
+    return if (normalized.length <= limit) normalized else normalized.take(limit).trimEnd() + "…"
+}
+
+/** Общий стиль текста книги по настройкам чтения. */
+@Composable
+internal fun readerTextStyle(settings: ReaderSettings): TextStyle = TextStyle(
+    color = MaterialTheme.colorScheme.onBackground,
+    fontFamily = settings.font.family,
+    fontSize = settings.fontSizeSp.sp,
+    lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,
+    fontWeight = settings.fontWeight.weight,
+    textAlign = when (settings.align) {
+        com.reader.app.data.ReaderAlign.Start -> TextAlign.Start
+        com.reader.app.data.ReaderAlign.Justify -> TextAlign.Justify
+        com.reader.app.data.ReaderAlign.Center -> TextAlign.Center
+    },
+)

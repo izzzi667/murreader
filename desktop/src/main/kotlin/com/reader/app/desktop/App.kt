@@ -1,0 +1,231 @@
+package com.reader.app.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.reader.app.data.StartScreen
+import com.reader.app.desktop.ui.LibraryScreen
+import com.reader.app.desktop.ui.NotesScreen
+import com.reader.app.desktop.ui.OpdsScreen
+import com.reader.app.desktop.ui.ReaderScreen
+import com.reader.app.desktop.ui.SettingsScreen
+import com.reader.app.desktop.ui.StatsScreen
+
+/** Корневой экран: боковая навигация или открытая книга поверх неё. */
+@Composable
+fun AppRoot(state: AppState) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            state.showMessage(null)
+        }
+    }
+    // «Стартовый экран: последняя книга» из настроек.
+    LaunchedEffect(Unit) {
+        if (state.settings.reader.startScreen == StartScreen.LastBook) {
+            state.settings.lastBookId?.let { id ->
+                state.books.firstOrNull { it.id == id }?.let { state.openBook(it) }
+            }
+        }
+    }
+
+    val libraryBooks by state.library.books.collectAsState()
+    val notes by state.notesStore.data.collectAsState()
+    val authorCount = remember(libraryBooks) {
+        libraryBooks.map { it.author?.takeIf { a -> a.isNotBlank() } ?: "Без автора" }.distinct().size
+    }
+    val quoteCount = notes.quotes.values.sumOf { it.size }
+    val bookmarkCount = notes.bookmarks.values.sumOf { it.size }
+
+    val book = state.readingBook
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize()) {
+            if (book != null) {
+                ReaderScreen(state, book)
+            } else {
+                Row(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier
+                            .width(108.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 8.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            Modifier.padding(bottom = 14.dp).size(54.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            com.reader.app.desktop.ui.ResourceImage(
+                                path = "logo.png",
+                                contentDescription = "Мурридер",
+                                modifier = Modifier.size(54.dp),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            )
+                        }
+                        NavItem(Icons.Outlined.MenuBook, "Книги", state.section == AppSection.Library, libraryBooks.size.takeIf { it > 0 }?.toString()) {
+                            state.navigate(AppSection.Library)
+                        }
+                        NavItem(Icons.Outlined.People, "Авторы", state.section == AppSection.Authors, authorCount.takeIf { it > 0 }?.toString()) {
+                            state.navigate(AppSection.Authors)
+                        }
+                        NavItem(Icons.Outlined.FormatQuote, "Цитаты", state.section == AppSection.Quotes, quoteCount.takeIf { it > 0 }?.toString()) {
+                            state.navigate(AppSection.Quotes)
+                        }
+                        NavItem(Icons.Outlined.Bookmarks, "Закладки", state.section == AppSection.Bookmarks, bookmarkCount.takeIf { it > 0 }?.toString()) {
+                            state.navigate(AppSection.Bookmarks)
+                        }
+                        NavItem(Icons.Outlined.EmojiEvents, "Прогресс", state.section == AppSection.Stats) {
+                            state.navigate(AppSection.Stats)
+                        }
+                        NavItem(Icons.Outlined.CloudDownload, "OPDS", state.section == AppSection.Opds) {
+                            state.navigate(AppSection.Opds)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        NavItem(Icons.Outlined.Settings, "Настройки", state.section == AppSection.Settings) {
+                            state.navigate(AppSection.Settings)
+                        }
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        when (state.section) {
+                            AppSection.Library -> LibraryScreen(state, authorsMode = false)
+                            AppSection.Authors -> LibraryScreen(state, authorsMode = true)
+                            AppSection.Quotes -> NotesScreen(state, quotesTab = true)
+                            AppSection.Bookmarks -> NotesScreen(state, quotesTab = false)
+                            AppSection.Opds -> OpdsScreen(state)
+                            AppSection.Stats -> StatsScreen(state)
+                            AppSection.Settings -> SettingsScreen(state)
+                        }
+                    }
+                }
+            }
+            SnackbarHost(
+                snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
+            )
+
+            state.conflict?.let { conflict ->
+                AlertDialog(
+                    onDismissRequest = { state.resolveConflict(takeRemote = false) },
+                    title = { Text("Прогресс отличается") },
+                    text = {
+                        Text(
+                            "«${conflict.book.title}»: на сервере позиция " +
+                                "«${(conflict.remote.percent * 100).toInt()}%»" +
+                                (conflict.remote.device?.let { ", устройство: $it" } ?: "") +
+                                ". Оставить локальную позицию или перейти на серверную?",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { state.resolveConflict(takeRemote = true) }) {
+                            Text("Взять серверную")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { state.resolveConflict(takeRemote = false) }) {
+                            Text("Оставить мою")
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    badge: String? = null,
+    onClick: () -> Unit,
+) {
+    val content = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .width(92.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            Icon(
+                icon,
+                contentDescription = label,
+                modifier = Modifier.size(22.dp),
+                tint = content,
+            )
+            if (badge != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(start = 14.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        badge,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Text(
+            label,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 3.dp),
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

@@ -125,6 +125,30 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
 
 Минимальная версия: **Android 8.0 (API 26)**, целевая — **Android 15 (API 35)**.
 
+## Десктопная версия
+
+Тот же код парсеров и чистой JVM-логики собирается в кроссплатформенное приложение
+на Compose Desktop для Linux, Windows и macOS (модуль `desktop`).
+
+```bash
+# Запуск
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:run
+
+# Тесты десктопного модуля (включая общие тесты парсеров и синхронизации)
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:test
+
+# Портативная сборка и установщики (на своей ОС)
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:createDistributable
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:packageDeb   # нужен dpkg-deb
+```
+
+Данные лежат в `~/.local/share/MurReader` (Linux), `%APPDATA%\MurReader` (Windows) или
+`~/Library/Application Support/MurReader` (macOS); путь можно переопределить переменной
+`MURREADER_HOME`. Индекс библиотеки совместим с Android-версией. В десктопной версии есть
+редактор фотоцитат, статистика с достижениями и ручная резервная копия. Синхронизация:
+KOSync и Google Drive (библиотека, настройки, прогресс, статистика, заметки и фотоцитаты)
+в том же формате, что и на Android. Подробности и текущее состояние функций — в `AGENTS.md`.
+
 ## Структура проекта
 
 - `app/src/main/java/com/reader/app/data` — модели, настройки DataStore, репозитории,
@@ -132,7 +156,9 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
 - `app/src/main/java/com/reader/app/parser` — парсеры книг и извлечение изображений/сносок;
 - `app/src/main/java/com/reader/app/ui` — экраны Compose, вьюмодели, читалка, плеер TTS,
   темы и иконки;
-- `app/src/test` — юнит-тесты парсеров, разбивки на страницы, TTS, перевода и синхронизации.
+- `app/src/test` — юнит-тесты парсеров, разбивки на страницы, TTS, перевода и синхронизации;
+- `desktop` — кроссплатформенное десктопное приложение (Compose Multiplatform), общее ядро
+  и десктопный интерфейс.
 
 ## Лицензия
 

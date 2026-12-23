@@ -1,0 +1,576 @@
+package com.reader.app.desktop.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.reader.app.data.Book
+import com.reader.app.data.Bookmark
+import com.reader.app.data.BookmarkExport
+import com.reader.app.data.NotesExportFormat
+import com.reader.app.data.Quote
+import com.reader.app.data.QuoteCard
+import com.reader.app.data.QuoteColor
+import com.reader.app.data.QuoteExport
+import com.reader.app.desktop.AppState
+import java.io.File
+import java.util.UUID
+import javax.swing.JFileChooser
+
+private enum class NotesSort(val label: String) { Newest("Сначала новые"), Oldest("Сначала старые"), Book("По книге") }
+
+@Composable
+fun NotesScreen(state: AppState, quotesTab: Boolean) {
+    var tab by remember { mutableIntStateOf(if (quotesTab) 0 else 1) }
+    LaunchedEffect(quotesTab) { tab = if (quotesTab) 0 else 1 }
+    var query by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(NotesSort.Newest) }
+    var colorFilter by remember { mutableStateOf<Set<QuoteColor>>(emptySet()) }
+    var exportMenu by remember { mutableStateOf(false) }
+    var deleteQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
+    var deleteBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
+    var editingCard by remember { mutableStateOf<QuoteCard?>(null) }
+    var deleteCard by remember { mutableStateOf<QuoteCard?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val notes = state.notes
+    val books = state.books
+    val quoteCards by state.quoteCardsStore.data.collectAsState()
+    val visibleCards = quoteCards.cards
+        .filter { card ->
+            query.isBlank() || card.text.contains(query, true) || card.author.contains(query, true) ||
+                card.book.contains(query, true)
+        }
+        .sortedWith(
+            when (sort) {
+                NotesSort.Newest -> compareByDescending { it.createdAt }
+                NotesSort.Oldest -> compareBy { it.createdAt }
+                NotesSort.Book -> compareBy { it.book.lowercase() }
+            },
+        )
+
+    val quotes = notes.quotes.flatMap { (bookId, list) -> list.map { bookId to it } }
+        .filter { (_, quote) ->
+            (colorFilter.isEmpty() || quote.displayColors.any { it in colorFilter }) &&
+                (query.isBlank() || quote.text.contains(query, true) || quote.bookTitle.contains(query, true))
+        }
+        .sortedWith(
+            when (sort) {
+                NotesSort.Newest -> compareByDescending { it.second.createdAt }
+                NotesSort.Oldest -> compareBy { it.second.createdAt }
+                NotesSort.Book -> compareBy { it.second.bookTitle.lowercase() }
+            },
+        )
+    val bookmarks = notes.bookmarks.flatMap { (bookId, list) -> list.map { bookId to it } }
+        .filter { (_, bookmark) ->
+            query.isBlank() || bookmark.preview.contains(query, true) || bookmark.bookTitle.contains(query, true)
+        }
+        .sortedWith(
+            when (sort) {
+                NotesSort.Newest -> compareByDescending { it.second.createdAt }
+                NotesSort.Oldest -> compareBy { it.second.createdAt }
+                NotesSort.Book -> compareBy { it.second.bookTitle.lowercase() }
+            },
+        )
+
+    fun bookFor(bookId: String): Book? = books.firstOrNull { it.id == bookId }
+
+    fun export(quotesFormat: Boolean, format: NotesExportFormat) {
+        val chooser = JFileChooser().apply {
+            dialogTitle = "Выгрузить заметки"
+            selectedFile = File(if (quotesFormat) "quotes.${format.extension}" else "bookmarks.${format.extension}")
+        }
+        if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return
+        val target = chooser.selectedFile
+        val text = if (quotesFormat) {
+            QuoteExport.render(format, notes.quotes, books, quoteColorNames(state), "Книга удалена")
+        } else {
+            BookmarkExport.render(format, notes.bookmarks, books, "Книга удалена")
+        }
+        runCatching { target.writeText(text) }
+            .onSuccess { state.showMessage("Сохранено: ${target.name}") }
+            .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Заметки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${pluralRu(quotes.size, "цитата", "цитаты", "цитат")} · " +
+                        "${pluralRu(bookmarks.size, "закладка", "закладки", "закладок")} · " +
+                        pluralRu(quoteCards.cards.size, "фотоцитата", "фотоцитаты", "фотоцитат"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SearchField(query, { query = it }, "Поиск по заметкам", Modifier.width(250.dp))
+            DropdownPicker(sort, NotesSort.entries, { it.label }, onSelect = { sort = it })
+            Box {
+                IconButton(onClick = { exportMenu = true }) {
+                    Icon(Icons.Outlined.FileDownload, contentDescription = "Выгрузить")
+                }
+                DropdownMenu(exportMenu, onDismissRequest = { exportMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Цитаты в TXT") },
+                        onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Txt) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Цитаты в CSV") },
+                        onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Csv) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Закладки в TXT") },
+                        onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Txt) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Закладки в CSV") },
+                        onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Csv) },
+                    )
+                }
+            }
+        }
+
+        TabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Цитаты (${quotes.size})") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Закладки (${bookmarks.size})") })
+            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Фотоцитаты (${quoteCards.cards.size})") })
+        }
+
+        if (tab == 0) {
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                QuoteColor.entries.forEach { color ->
+                    FilterChip(
+                        selected = color in colorFilter,
+                        onClick = {
+                            colorFilter = if (color in colorFilter) colorFilter - color else colorFilter + color
+                        },
+                        label = { Text(quoteColorNames(state)[color] ?: color.name) },
+                        leadingIcon = {
+                            Box(Modifier.size(10.dp).background(quoteColorValue(color), RoundedCornerShape(5.dp)))
+                        },
+                    )
+                }
+                if (colorFilter.isNotEmpty()) {
+                    TextButton(onClick = { colorFilter = emptySet() }) { Text("Сбросить") }
+                }
+            }
+            if (quotes.isEmpty()) {
+                EmptyState(
+                    title = "Цитат нет",
+                    text = "Выделите фрагмент в читалке и сохраните его как цитату.",
+                    icon = Icons.Outlined.MenuBook,
+                )
+            } else {
+                LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)) {
+                    items(quotes, key = { it.second.id }) { (bookId, quote) ->
+                        NoteCard(
+                            text = quote.text,
+                            meta = buildString {
+                                append(quote.bookTitle.ifBlank { bookFor(bookId)?.title ?: "Книга удалена" })
+                                append(" · глава ${quote.position.chapterIndex + 1}")
+                                append(" · ${formatDate(quote.createdAt)}")
+                            },
+                            colors = quote.displayColors,
+                            colorsNames = quoteColorNames(state),
+                            onClick = {
+                                bookFor(bookId)?.let { state.openBook(it, quote.position) }
+                                    ?: state.showMessage("Книга удалена из библиотеки")
+                            },
+                            actions = {
+                                NoteMenu(
+                                    onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
+                                    onJump = bookFor(bookId)?.let { book -> { state.openBook(book, quote.position) } },
+                                    onDelete = { deleteQuote = bookId to quote },
+                                    onPhotoQuote = {
+                                        editingCard = QuoteCard(
+                                            id = UUID.randomUUID().toString(),
+                                            text = quote.text,
+                                            author = bookFor(bookId)?.author.orEmpty(),
+                                            book = quote.bookTitle.ifBlank { bookFor(bookId)?.title.orEmpty() },
+                                            createdAt = System.currentTimeMillis(),
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        } else if (tab == 1) {
+            if (bookmarks.isEmpty()) {
+                EmptyState(
+                    title = "Закладок нет",
+                    text = "Нажмите на закладку в шапке читалки, чтобы сохранить место.",
+                    icon = Icons.Outlined.MenuBook,
+                )
+            } else {
+                LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)) {
+                    items(bookmarks, key = { it.second.id }) { (bookId, bookmark) ->
+                        NoteCard(
+                            text = bookmark.preview,
+                            meta = buildString {
+                                append(bookmark.bookTitle.ifBlank { bookFor(bookId)?.title ?: "Книга удалена" })
+                                append(" · глава ${bookmark.position.chapterIndex + 1}")
+                                append(" · ${formatDate(bookmark.createdAt)}")
+                            },
+                            colors = emptyList(),
+                            colorsNames = emptyMap(),
+                            onClick = {
+                                bookFor(bookId)?.let { state.openBook(it, bookmark.position) }
+                                    ?: state.showMessage("Книга удалена из библиотеки")
+                            },
+                            actions = {
+                                NoteMenu(
+                                    onCopy = { clipboard.setText(AnnotatedString(bookmark.preview)) },
+                                    onJump = bookFor(bookId)?.let { book -> { state.openBook(book, bookmark.position) } },
+                                    onDelete = { deleteBookmark = bookId to bookmark },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        } else {
+            if (visibleCards.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    EmptyState(
+                        title = "Фотоцитат нет",
+                        text = "Создайте красивую карточку из цитаты: выберите фон, шрифт и подпись.",
+                        icon = Icons.Outlined.Image,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = {
+                        editingCard = QuoteCard(
+                            id = UUID.randomUUID().toString(),
+                            text = "",
+                            author = "",
+                            book = "",
+                            createdAt = System.currentTimeMillis(),
+                        )
+                    }, modifier = Modifier.padding(bottom = 28.dp)) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Новая фотоцитата")
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Нажмите на карточку, чтобы изменить",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = {
+                        editingCard = QuoteCard(
+                            id = UUID.randomUUID().toString(),
+                            text = "",
+                            author = "",
+                            book = "",
+                            createdAt = System.currentTimeMillis(),
+                        )
+                    }) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Новая фотоцитата")
+                    }
+                }
+                LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp)) {
+                    items(visibleCards.chunked(4), key = { it.joinToString { c -> c.id } }) { rowCards ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rowCards.forEach { card ->
+                                Column(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                        .clickable { editingCard = card }
+                                        .padding(8.dp),
+                                ) {
+                                    SavedQuoteCardImage(
+                                        state,
+                                        card,
+                                        Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(10.dp)),
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                card.text.ifBlank { "Без текста" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                buildString {
+                                                    if (card.author.isNotBlank()) append(card.author)
+                                                    if (card.book.isNotBlank()) {
+                                                        if (isNotEmpty()) append(" · ")
+                                                        append(card.book)
+                                                    }
+                                                    if (isNotEmpty()) append(" · ")
+                                                    append(formatDate(card.createdAt))
+                                                }.trim(' ', '·'),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Box {
+                                            var cardMenu by remember(card.id) { mutableStateOf(false) }
+                                            IconButton(onClick = { cardMenu = true }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Outlined.MoreVert, "Действия", Modifier.size(18.dp))
+                                            }
+                                            DropdownMenu(cardMenu, onDismissRequest = { cardMenu = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Изменить") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                                    onClick = { cardMenu = false; editingCard = card },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Сохранить PNG…") },
+                                                    leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
+                                                    onClick = {
+                                                        cardMenu = false
+                                                        val chooser = JFileChooser().apply {
+                                                            dialogTitle = "Сохранить фотоцитату"
+                                                            selectedFile = File("quote_${card.id.take(8)}.png")
+                                                        }
+                                                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+                                                            val target = chooser.selectedFile.let {
+                                                                if (it.name.endsWith(".png", true)) it else File(it.parentFile, it.name + ".png")
+                                                            }
+                                                            val source = state.quoteCardsStore.imageFile(card)
+                                                            runCatching {
+                                                                if (source.isFile) source.copyTo(target, overwrite = true)
+                                                                else target.writeBytes(
+                                                                    com.reader.app.desktop.DesktopQuoteCardRenderer.renderPng(
+                                                                        card,
+                                                                        backgroundFile = { id -> state.quoteCardsStore.backgroundFile(id) },
+                                                                    ),
+                                                                )
+                                                            }.onSuccess { state.showMessage("Сохранено: ${target.name}") }
+                                                                .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
+                                                        }
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Удалить") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                                                    onClick = { cardMenu = false; deleteCard = card },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(4 - rowCards.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deleteQuote?.let { (bookId, quote) ->
+        ConfirmDialog(
+            title = "Удалить цитату?",
+            text = "«${quote.text.take(120)}…»",
+            onConfirm = { state.notesStore.removeQuote(bookId, quote.id); deleteQuote = null },
+            onDismiss = { deleteQuote = null },
+        )
+    }
+    deleteBookmark?.let { (bookId, bookmark) ->
+        ConfirmDialog(
+            title = "Удалить закладку?",
+            text = "«${bookmark.preview.take(120)}»",
+            onConfirm = { state.notesStore.removeBookmark(bookId, bookmark.id); deleteBookmark = null },
+            onDismiss = { deleteBookmark = null },
+        )
+    }
+    deleteCard?.let { card ->
+        ConfirmDialog(
+            title = "Удалить фотоцитату?",
+            text = "«${card.text.take(120)}»",
+            onConfirm = { state.quoteCardsStore.remove(card.id); deleteCard = null },
+            onDismiss = { deleteCard = null },
+        )
+    }
+    editingCard?.let { card ->
+        QuoteCardEditorDialog(
+            state = state,
+            initial = card,
+            onDismiss = { editingCard = null },
+            onSaved = { editingCard = null },
+        )
+    }
+}
+
+@Composable
+private fun NoteCard(
+    text: String,
+    meta: String,
+    colors: List<QuoteColor>,
+    colorsNames: Map<QuoteColor, String>,
+    onClick: () -> Unit,
+    actions: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (colors.isNotEmpty()) {
+                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    colors.forEach { color ->
+                        Box(Modifier.size(9.dp).background(quoteColorValue(color), RoundedCornerShape(5.dp)))
+                    }
+                    Text(
+                        colors.mapNotNull { colorsNames[it] }.joinToString(", "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Text(
+                meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        actions()
+    }
+}
+
+@Composable
+private fun NoteMenu(
+    onCopy: () -> Unit,
+    onJump: (() -> Unit)?,
+    onDelete: () -> Unit,
+    onPhotoQuote: (() -> Unit)? = null,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Outlined.MoreVert, contentDescription = "Действия")
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            if (onJump != null) {
+                DropdownMenuItem(
+                    text = { Text("Перейти") },
+                    leadingIcon = { Icon(Icons.Outlined.MenuBook, null) },
+                    onClick = { expanded = false; onJump() },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Копировать") },
+                leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
+                onClick = { expanded = false; onCopy() },
+            )
+            if (onPhotoQuote != null) {
+                DropdownMenuItem(
+                    text = { Text("Фотоцитата") },
+                    leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                    onClick = { expanded = false; onPhotoQuote() },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Удалить") },
+                leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                onClick = { expanded = false; onDelete() },
+            )
+        }
+    }
+}
+
+fun quoteColorNames(state: AppState): Map<QuoteColor, String> =
+    QuoteColor.entries.associateWith { color ->
+        state.settings.reader.quoteColorNames[color]?.takeIf { it.isNotBlank() } ?: when (color) {
+            QuoteColor.Default -> "Обычная"
+            QuoteColor.Yellow -> "Жёлтая"
+            QuoteColor.Green -> "Зелёная"
+            QuoteColor.Blue -> "Синяя"
+            QuoteColor.Pink -> "Розовая"
+        }
+    }
+
+fun quoteColorValue(color: QuoteColor) = when (color) {
+    QuoteColor.Default -> androidx.compose.ui.graphics.Color(0xFF9E9E9E)
+    QuoteColor.Yellow -> androidx.compose.ui.graphics.Color(0xFFF2C14E)
+    QuoteColor.Green -> androidx.compose.ui.graphics.Color(0xFF7DB48A)
+    QuoteColor.Blue -> androidx.compose.ui.graphics.Color(0xFF7FA7D9)
+    QuoteColor.Pink -> androidx.compose.ui.graphics.Color(0xFFD98FB0)
+}

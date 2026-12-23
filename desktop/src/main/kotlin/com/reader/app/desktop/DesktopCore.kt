@@ -1,0 +1,538 @@
+package com.reader.app.desktop
+
+import com.reader.app.data.Book
+import com.reader.app.data.BookFormat
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
+import com.reader.app.data.KosyncSettings
+import com.reader.app.data.OpdsCatalog
+import com.reader.app.data.Quote
+import com.reader.app.data.QuoteColor
+import com.reader.app.data.ReaderSettings
+import com.reader.app.data.SyncTombstone
+import com.reader.app.data.SyncTombstoneType
+import com.reader.app.parser.CoverExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
+
+/** Каталоги данных приложения на десктопе (по правилам каждой ОС). */
+object AppDirs {
+    private val home: File = File(System.getProperty("user.home"))
+
+    val data: File = run {
+        System.getenv("MURREADER_HOME")?.takeIf { it.isNotBlank() }?.let { return@run File(it) }
+        val os = System.getProperty("os.name").lowercase()
+        when {
+            os.contains("win") -> File(System.getenv("APPDATA")?.let(::File) ?: home, "MurReader")
+            os.contains("mac") -> File(home, "Library/Application Support/MurReader")
+            else -> File(System.getenv("XDG_DATA_HOME") ?: File(home, ".local/share").path, "MurReader")
+        }
+    }.apply { mkdirs(); restrictToOwner(this) }
+
+    val books: File get() = dir("books")
+    val covers: File get() = dir("covers")
+    val cacheText: File get() = dir("cache/text")
+    val quoteCards: File get() = dir("quote_cards")
+    val quoteCardsMeta: File get() = File(data, "quote_cards.json")
+    val stats: File get() = dir("stats")
+
+    val indexFile: File get() = File(data, "library.json")
+    val indexBackup: File get() = File(data, "library.json.bak")
+    val settingsFile: File get() = File(data, "settings.json")
+    val progressFile: File get() = File(data, "progress.json")
+    val notesFile: File get() = File(data, "notes.json")
+
+    private fun dir(name: String): File = File(data, name).apply { mkdirs(); restrictToOwner(this) }
+}
+
+/**
+ * Ограничивает доступ к личным данным владельцем (на POSIX-системах).
+ * В каталоге лежат пароли сервисов и токены синхронизации.
+ */
+fun restrictToOwner(file: File) {
+    runCatching {
+        if (file.toPath().fileSystem.supportedFileAttributeViews().contains("posix")) {
+            val perms = if (file.isDirectory) "rwx------" else "rw-------"
+            Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString(perms))
+        }
+    }
+}
+
+/** Настройки десктопного приложения: общая модель чтения плюс десктопные разделы. */
+@Serializable
+data class DesktopSettings(
+    val reader: ReaderSettings = ReaderSettings(),
+    val opdsCatalogs: List<OpdsCatalog> = emptyList(),
+    val kosync: KosyncSettings = KosyncSettings(),
+    val kosyncDeviceId: String = "",
+    val lastBookId: String? = null,
+    val windowWidth: Int = 1280,
+    val windowHeight: Int = 860,
+    val updatesLastCheckAt: Long = 0L,
+    val updatesSkippedVersion: String = "",
+    val drive: DriveSettings = DriveSettings(),
+)
+
+/** Настройки синхронизации через Google Drive (OAuth и выбор данных). */
+@Serializable
+data class DriveSettings(
+    val enabled: Boolean = true,
+    val clientId: String = "",
+    /** Секрет клиента типа «Desktop app» из Google Cloud Console. */
+    val clientSecret: String = "",
+    val refreshToken: String = "",
+    val accessToken: String = "",
+    val accessTokenExpiresAt: Long = 0L,
+    /** Постоянный идентификатор устройства в облаке. */
+    val deviceId: String = "",
+    val syncLibrary: Boolean = true,
+    val syncSettings: Boolean = true,
+    val syncProgress: Boolean = true,
+    val syncStats: Boolean = true,
+    val syncNotes: Boolean = true,
+    /** Синхронизировать ключи API и прочие секреты в настройках (только с паролем шифрования). */
+    val syncCredentials: Boolean = false,
+    /** Пароль шифрования снапшотов на Диске (пусто — без шифрования). */
+    val encryptionPassword: String = "",
+    /** База последнего слияния настроек для трёхстороннего слияния. */
+    val settingsSyncBase: Map<String, String> = emptyMap(),
+    val lastSyncAt: Long = 0L,
+    val lastSyncResult: String = "",
+)
+
+/**
+ * Хранилище настроек в JSON: один файл, атомарная запись во временный файл.
+ * Изменения сразу видны подписчикам через [StateFlow].
+ */
+class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<DesktopSettings> = _settings.asStateFlow()
+
+    val current: DesktopSettings get() = _settings.value
+
+    fun update(transform: (DesktopSettings) -> DesktopSettings) {
+        var next: DesktopSettings? = null
+        _settings.update { old -> transform(old).also { next = it } }
+        next?.let(::save)
+    }
+
+    fun replace(settings: DesktopSettings) {
+        _settings.value = settings
+        save(settings)
+    }
+
+    private fun load(): DesktopSettings {
+        if (!file.exists()) return DesktopSettings()
+        return runCatching { json.decodeFromString<DesktopSettings>(file.readText()) }
+            .getOrElse { DesktopSettings() }
+    }
+
+    @Synchronized
+    private fun save(settings: DesktopSettings) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(settings))
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            restrictToOwner(file)
+        }
+    }
+}
+
+/** Прогресс чтения книги: позиции обоих режимов и процент. */
+@Serializable
+data class LocalProgress(
+    val scroll: BookPosition? = null,
+    val page: BookPosition? = null,
+    val percent: Float = 0f,
+    val updatedAt: Long = 0L,
+)
+
+/** Прогресс всех книг в одном JSON-файле. */
+class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _all = MutableStateFlow(load())
+    val all: StateFlow<Map<String, LocalProgress>> = _all.asStateFlow()
+
+    fun get(bookId: String): LocalProgress? = _all.value[bookId]
+
+    fun save(bookId: String, position: BookPosition, isPageMode: Boolean, percent: Float) {
+        val old = _all.value[bookId] ?: LocalProgress()
+        // Позиция не зависит от вёрстки, поэтому обе формы хранят последнее место:
+        // переключение прокрутки и страниц не должно откатывать прогресс.
+        val updated = old.copy(
+            scroll = position,
+            page = position,
+            percent = percent.coerceIn(0f, 1f),
+            updatedAt = System.currentTimeMillis(),
+        )
+        _all.update { it + (bookId to updated) }
+        persist()
+    }
+
+    /** Записывает прогресс, пришедший с другого устройства (KOSync/Drive). */
+    fun applyRemote(bookId: String, position: BookPosition, percent: Float, updatedAt: Long) {
+        val old = _all.value[bookId] ?: LocalProgress()
+        if (updatedAt < old.updatedAt) return
+        _all.update {
+            it + (bookId to old.copy(
+                scroll = position,
+                page = position,
+                percent = percent.coerceIn(0f, 1f),
+                updatedAt = updatedAt,
+            ))
+        }
+        persist()
+    }
+
+    fun replaceAll(values: Map<String, LocalProgress>) {
+        _all.value = values
+        persist()
+    }
+
+    /** Помечает книгу прочитанной, не теряя последнюю позицию. */
+    fun markFinished(bookId: String) {
+        val old = _all.value[bookId] ?: LocalProgress()
+        _all.update { it + (bookId to old.copy(percent = 1f, updatedAt = System.currentTimeMillis())) }
+        persist()
+    }
+
+    /** Сбрасывает прогресс книги (пометить непрочитанной). */
+    fun clear(bookId: String) {
+        _all.update { it - bookId }
+        persist()
+    }
+
+    private fun load(): Map<String, LocalProgress> {
+        if (!file.exists()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, LocalProgress>>(file.readText()) }
+            .getOrDefault(emptyMap())
+    }
+
+    @Synchronized
+    private fun persist() {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(_all.value))
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            restrictToOwner(file)
+        }
+    }
+}
+
+/** Закладки и цитаты всех книг. */
+@Serializable
+data class NotesData(
+    val bookmarks: Map<String, List<Bookmark>> = emptyMap(),
+    val quotes: Map<String, List<Quote>> = emptyMap(),
+    /** Надгробия удалённых заметок: не дают им вернуться с другого устройства. */
+    val tombstones: List<SyncTombstone> = emptyList(),
+)
+
+class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val _data = MutableStateFlow(load())
+    val data: StateFlow<NotesData> = _data.asStateFlow()
+
+    fun addBookmark(bookId: String, bookmark: Bookmark) {
+        val stored = bookmark.copy(updatedAt = bookmark.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
+        _data.update { current ->
+            current.copy(bookmarks = current.bookmarks + (bookId to (current.bookmarks[bookId].orEmpty() + stored)))
+        }
+        persist()
+    }
+
+    fun updateBookmark(bookId: String, bookmark: Bookmark) {
+        val updated = bookmark.copy(updatedAt = System.currentTimeMillis())
+        _data.update { current ->
+            current.copy(
+                bookmarks = current.bookmarks + (
+                    bookId to current.bookmarks[bookId].orEmpty().map {
+                        if (it.id == bookmark.id) updated else it
+                    }
+                ),
+            )
+        }
+        persist()
+    }
+
+    fun removeBookmark(bookId: String, id: String) {
+        _data.update { current ->
+            current.copy(
+                bookmarks = current.bookmarks + (bookId to current.bookmarks[bookId].orEmpty().filterNot { it.id == id }),
+                tombstones = current.tombstones + SyncTombstone(SyncTombstoneType.BOOKMARK, id, System.currentTimeMillis()),
+            )
+        }
+        persist()
+    }
+
+    fun addQuote(bookId: String, quote: Quote) {
+        val stored = quote.copy(updatedAt = quote.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
+        _data.update { current ->
+            current.copy(quotes = current.quotes + (bookId to (current.quotes[bookId].orEmpty() + stored)))
+        }
+        persist()
+    }
+
+    fun removeQuote(bookId: String, id: String) {
+        _data.update { current ->
+            current.copy(
+                quotes = current.quotes + (bookId to current.quotes[bookId].orEmpty().filterNot { it.id == id }),
+                tombstones = current.tombstones + SyncTombstone(SyncTombstoneType.QUOTE, id, System.currentTimeMillis()),
+            )
+        }
+        persist()
+    }
+
+    fun setQuoteColors(bookId: String, id: String, colors: List<QuoteColor>) {
+        _data.update { current ->
+            val updated = current.quotes[bookId].orEmpty().map {
+                if (it.id == id) it.copy(colors = colors, color = colors.firstOrNull() ?: it.color, updatedAt = System.currentTimeMillis()) else it
+            }
+            current.copy(quotes = current.quotes + (bookId to updated))
+        }
+        persist()
+    }
+
+    fun replaceAll(values: NotesData) {
+        _data.value = values
+        persist()
+    }
+
+    private fun load(): NotesData {
+        if (!file.exists()) return NotesData()
+        return runCatching { json.decodeFromString<NotesData>(file.readText()) }.getOrDefault(NotesData())
+    }
+
+    @Synchronized
+    private fun persist() {
+        val data = _data.value
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(data))
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            restrictToOwner(file)
+        }
+    }
+}
+
+/**
+ * Библиотека книг на десктопе: тот же формат индекса, что и на Android
+ * (`library.json` со списком Book), файлы книг `<id>_<имя>` и обложки.
+ */
+class DesktopLibrary(
+    private val booksDir: File = AppDirs.books,
+    private val coversDir: File = AppDirs.covers,
+    private val indexFile: File = AppDirs.indexFile,
+    private val backupFile: File = AppDirs.indexBackup,
+) {
+    sealed interface ImportResult {
+        data class Imported(val book: Book) : ImportResult
+        data object Duplicate : ImportResult
+        data class Failed(val message: String) : ImportResult
+    }
+
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val _books = MutableStateFlow(readIndex())
+    val books: StateFlow<List<Book>> = _books.asStateFlow()
+
+    private val tombstonesFile = File(indexFile.parentFile, "tombstones.json")
+    private var tombstonesCache: List<SyncTombstone> = readTombstones()
+
+    fun booksFile(book: Book): File = File(booksDir, safeFileName(book.fileName, "book_${book.id.hashCode()}.bin"))
+
+    fun coverFile(book: Book): File? =
+        book.coverFileName?.let { File(coversDir, safeFileName(it, "cover.img")) }?.takeIf { it.exists() }
+
+    suspend fun importFiles(files: List<File>): List<ImportResult> = withContext(Dispatchers.IO) {
+        val results = files.map { file ->
+            try {
+                file.inputStream().use { importStream(file.name, it) }
+            } catch (e: Exception) {
+                ImportResult.Failed(e.message ?: "Не удалось импортировать ${file.name}")
+            }
+        }
+        // Обложки извлекаем один раз после записи индекса.
+        results.filterIsInstance<ImportResult.Imported>().forEach { result ->
+            runCatching {
+                val cover = CoverExtractor.extract(booksFile(result.book), result.book.format)
+                if (cover != null) saveCover(result.book, cover)
+            }
+        }
+        results
+    }
+
+    suspend fun importBook(name: String, input: InputStream): ImportResult = withContext(Dispatchers.IO) {
+        try {
+            input.use { importStream(name, it) }
+        } catch (e: Exception) {
+            ImportResult.Failed(e.message ?: "Не удалось сохранить книгу")
+        }
+    }
+
+    private fun importStream(rawName: String, input: InputStream): ImportResult {
+        val name = rawName.replace(Regex("[/\\\\\\u0000]"), "_").trim()
+        if (name.isBlank()) return ImportResult.Failed("Пустое имя файла")
+        val format = BookFormat.fromFileName(name)
+            ?: return ImportResult.Failed("Формат не поддерживается")
+        val existing = _books.value
+        val id = UUID.randomUUID().toString()
+        booksDir.mkdirs()
+        val target = File(booksDir, "${id}_$name")
+        input.copyTo(target.outputStream())
+        val size = target.length()
+        if (existing.any { it.sourceFileName == name && it.sizeBytes == size }) {
+            target.delete()
+            return ImportResult.Duplicate
+        }
+        val now = System.currentTimeMillis()
+        val book = Book(
+            id = id,
+            title = Book.defaultTitleOf(name),
+            fileName = target.name,
+            format = format,
+            sizeBytes = size,
+            addedAt = now,
+            updatedAt = now,
+        )
+        commit(_books.value + book)
+        return ImportResult.Imported(book)
+    }
+
+    fun delete(book: Book) {
+        booksFile(book).delete()
+        coverFile(book)?.delete()
+        commit(_books.value.filterNot { it.id == book.id })
+        tombstonesCache = tombstonesCache + SyncTombstone(SyncTombstoneType.BOOK, book.id, System.currentTimeMillis())
+        writeTombstones()
+    }
+
+    fun tombstones(): List<SyncTombstone> = tombstonesCache
+
+    fun replaceTombstones(values: List<SyncTombstone>) {
+        tombstonesCache = values
+        writeTombstones()
+    }
+
+    private fun readTombstones(): List<SyncTombstone> {
+        if (!tombstonesFile.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<SyncTombstone>>(tombstonesFile.readText()) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun writeTombstones() {
+        runCatching {
+            tombstonesFile.writeText(json.encodeToString(tombstonesCache))
+            restrictToOwner(tombstonesFile)
+        }
+    }
+
+    fun update(book: Book) {
+        commit(_books.value.map { if (it.id == book.id) book else it })
+    }
+
+    fun saveCover(book: Book, bytes: ByteArray): Book {
+        coversDir.mkdirs()
+        val name = "${book.id}.img"
+        File(coversDir, name).writeBytes(bytes)
+        val updated = book.copy(coverFileName = name, updatedAt = System.currentTimeMillis())
+        update(updated)
+        return updated
+    }
+
+    fun replaceAll(books: List<Book>) = commit(books)
+
+    /** Записывает файл книги, пришедший с другого устройства. */
+    fun writeBookFile(book: Book, source: File) {
+        booksDir.mkdirs()
+        val target = booksFile(book)
+        val tmp = File(booksDir, "${target.name}.tmp")
+        source.copyTo(tmp, overwrite = true)
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** Записывает файл обложки с другим устройств. */
+    fun writeCoverFile(name: String, bytes: ByteArray) {
+        coversDir.mkdirs()
+        File(coversDir, safeFileName(name, "cover.img")).writeBytes(bytes)
+    }
+
+    private fun readIndex(): List<Book> {
+        readIndexFile(indexFile)?.let { return it }
+        readIndexFile(backupFile)?.let { return it }
+        val recovered = rebuildIndex()
+        if (recovered.isNotEmpty()) runCatching { writeIndex(recovered) }
+        return recovered
+    }
+
+    private fun readIndexFile(file: File): List<Book>? {
+        if (!file.exists()) return null
+        return runCatching { json.decodeFromString<List<Book>>(file.readText()) }.getOrNull()
+    }
+
+    private fun rebuildIndex(): List<Book> = booksDir.listFiles()?.filter { it.isFile }.orEmpty().mapNotNull { file ->
+        val format = BookFormat.fromFileName(file.name) ?: return@mapNotNull null
+        val id = Book.uuidPrefixOf(file.name) ?: UUID.nameUUIDFromBytes(file.name.toByteArray()).toString()
+        Book(
+            id = id,
+            title = Book.defaultTitleOf(Book.sourceFileNameOf(file.name)),
+            fileName = file.name,
+            format = format,
+            sizeBytes = file.length(),
+            addedAt = file.lastModified(),
+        )
+    }
+
+    private fun writeIndex(books: List<Book>) {
+        booksDir.mkdirs()
+        val text = json.encodeToString(books)
+        val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
+        tmp.writeText(text)
+        if (indexFile.exists() && readIndexFile(indexFile) != null) {
+            runCatching { indexFile.copyTo(backupFile, overwrite = true) }
+        }
+        try {
+            Files.move(tmp.toPath(), indexFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            indexFile.writeText(text)
+            tmp.delete()
+        }
+        restrictToOwner(indexFile)
+    }
+
+    /** Запись индекса с обновлением подписчиков (во время init _books ещё не создан). */
+    private fun commit(books: List<Book>) {
+        writeIndex(books)
+        _books.value = books
+    }
+}
+
+/** Простое имя файла: без разделителей пути и переходов вверх. */
+fun safeFileName(name: String?, fallback: String): String {
+    val trimmed = name?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed == "." || trimmed == ".." ||
+        trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\u0000')
+    ) {
+        return fallback
+    }
+    return trimmed
+}

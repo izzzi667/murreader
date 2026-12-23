@@ -1,0 +1,153 @@
+package com.reader.app.desktop
+
+import com.reader.app.data.BookPosition
+import com.reader.app.data.Bookmark
+import com.reader.app.data.Quote
+import com.reader.app.parser.BookParser
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/** Сквозная проверка десктопного ядра: импорт, разбор, прогресс и заметки. */
+class DesktopCoreTest {
+
+    private fun tempDir(): File = Files.createTempDirectory("murreader-test").toFile()
+
+    /** Каталог samples лежит в корне репозитория, а тесты запускаются из каталога модуля. */
+    private fun sample(name: String): File {
+        val root = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .first { File(it, "samples").isDirectory }
+        return File(root, "samples/$name")
+    }
+
+    @Test
+    fun importsParsesAndPersistsProgressAndNotes() = runBlocking {
+        val root = tempDir()
+        val booksDir = File(root, "books")
+        val library = DesktopLibrary(
+            booksDir = booksDir,
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val sample = sample("pushkin.fb2")
+        assertTrue("нет тестовой книги $sample", sample.exists())
+
+        val import = sample.inputStream().use { library.importBook("pushkin.fb2", it) }
+        assertTrue(import is DesktopLibrary.ImportResult.Imported)
+        val book = (import as DesktopLibrary.ImportResult.Imported).book
+        assertEquals(1, library.books.value.size)
+        assertTrue(library.booksFile(book).exists())
+
+        // Повторный импорт того же файла отсеивается как дубликат.
+        val duplicate = sample.inputStream().use { library.importBook("pushkin.fb2", it) }
+        assertEquals(DesktopLibrary.ImportResult.Duplicate, duplicate)
+
+        val parsed = BookParser.parse(library.booksFile(book), book.format, book.defaultTitle)
+        assertTrue(parsed.chapters.isNotEmpty())
+        assertTrue(parsed.chapters.sumOf { it.paragraphs.size } > 0)
+
+        val progressFile = File(root, "progress.json")
+        val progress = DesktopProgressStore(progressFile)
+        progress.save(book.id, BookPosition(0, 1), isPageMode = false, percent = 0.25f)
+        val reopened = DesktopProgressStore(progressFile)
+        assertEquals(0.25f, reopened.get(book.id)?.percent ?: 0f, 0.001f)
+        assertEquals(1, reopened.get(book.id)?.scroll?.paragraphIndex)
+        assertEquals(1, reopened.get(book.id)?.page?.paragraphIndex)
+
+        val notesFile = File(root, "notes.json")
+        val notes = DesktopNotesStore(notesFile)
+        notes.addBookmark(book.id, Bookmark(id = "b1", position = BookPosition(0, 2), preview = "фрагмент"))
+        notes.addQuote(book.id, Quote(id = "q1", position = BookPosition(0, 3), text = "цитата"))
+        val reopenedNotes = DesktopNotesStore(notesFile)
+        assertNotNull(reopenedNotes.data.value.bookmarks[book.id]?.firstOrNull { it.id == "b1" })
+        assertNotNull(reopenedNotes.data.value.quotes[book.id]?.firstOrNull { it.id == "q1" })
+    }
+
+    @Test
+    fun libraryIndexIsRecoveredFromBookFiles() {
+        val root = tempDir()
+        val booksDir = File(root, "books").apply { mkdirs() }
+        sample("pushkin.txt").copyTo(File(booksDir, "12345678-1234-1234-1234-123456789012_pushkin.txt"))
+        val library = DesktopLibrary(
+            booksDir = booksDir,
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val recovered = library.books.value
+        assertEquals(1, recovered.size)
+        assertEquals("12345678-1234-1234-1234-123456789012", recovered.first().id)
+        assertEquals("pushkin", recovered.first().title)
+    }
+
+    @Test
+    fun settingsRoundTripKeepsNestedModels() {
+        val file = File(tempDir(), "settings.json")
+        val store = DesktopSettingsStore(file)
+        store.update {
+            it.copy(
+                reader = it.reader.copy(
+                    theme = com.reader.app.data.ReaderTheme.Cocoa,
+                    quoteColorNames = mapOf(com.reader.app.data.QuoteColor.Yellow to "Солнце"),
+                ),
+                kosync = com.reader.app.data.KosyncSettings(username = "reader"),
+                drive = DriveSettings(clientId = "client"),
+                opdsCatalogs = listOf(
+                    com.reader.app.data.OpdsCatalog(id = "c1", name = "Каталог", url = "http://example.org/opds"),
+                ),
+            )
+        }
+        val reopened = DesktopSettingsStore(file)
+        assertEquals(com.reader.app.data.ReaderTheme.Cocoa, reopened.current.reader.theme)
+        assertEquals("Солнце", reopened.current.reader.quoteColorNames[com.reader.app.data.QuoteColor.Yellow])
+        assertEquals("reader", reopened.current.kosync.username)
+        assertEquals("client", reopened.current.drive.clientId)
+        assertEquals(1, reopened.current.opdsCatalogs.size)
+    }
+
+    @Test
+    fun progressRecordsMergeBySharedDocumentHash() {
+        val root = tempDir()
+        val settings = DesktopSettingsStore(File(root, "settings.json"))
+        val library = DesktopLibrary(
+            booksDir = File(root, "books"),
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val sync = DriveSync(
+            settings,
+            library,
+            DesktopProgressStore(File(root, "progress.json")),
+            DesktopNotesStore(File(root, "notes.json")),
+            DesktopStatsStore(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), File(root, "stats.json")),
+            DesktopQuoteCardsStore(File(root, "quote_cards"), File(root, "quote_cards.json")),
+            DriveAuth(settings),
+        )
+        val local = com.reader.app.data.SyncProgressRecord(
+            bookId = "local-id",
+            documents = listOf("doc-1"),
+            scrollPosition = BookPosition(0, 1),
+            percent = 0.1f,
+            updatedAt = 100,
+        )
+        val remote = com.reader.app.data.SyncProgressRecord(
+            bookId = "remote-id",
+            documents = listOf("doc-1"),
+            pagePosition = BookPosition(3, 5),
+            percent = 0.6f,
+            updatedAt = 200,
+        )
+        val merged = sync.mergeProgressRecords(listOf(local), listOf(listOf(remote)))
+        assertEquals(1, merged.size)
+        assertEquals("remote-id", merged.first().bookId)
+        assertEquals(listOf("doc-1"), merged.first().documents)
+        assertEquals(BookPosition(3, 5), merged.first().preferredPosition)
+        assertEquals(200, merged.first().updatedAt)
+    }
+}
