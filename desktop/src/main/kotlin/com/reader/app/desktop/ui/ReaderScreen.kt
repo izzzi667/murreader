@@ -243,6 +243,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     var noteDialog by remember { mutableStateOf<NoteDialogData?>(null) }
     var translation by remember { mutableStateOf<TranslationData?>(null) }
     var photoCard by remember { mutableStateOf<QuoteCard?>(null) }
+    var viewerImage by remember(book.id) { mutableStateOf<ChapterImage?>(null) }
     var pendingBookmark by remember { mutableStateOf<Pair<BookPosition, String>?>(null) }
     var pageLabel by remember { mutableStateOf<String?>(null) }
     val translationClient = remember { com.reader.app.data.TranslationClient() }
@@ -504,6 +505,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     event.key == Key.Escape && quickSettings -> { quickSettings = false; true }
                     event.key == Key.Escape && panel != null -> { panel = null; true }
                     event.key == Key.Escape && noteDialog != null -> { noteDialog = null; true }
+                    event.key == Key.Escape && viewerImage != null -> { viewerImage = null; true }
                     event.key == Key.Escape && !chromeVisible -> { chromeVisible = true; true }
                     event.key == Key.Escape -> { state.closeBook(); true }
                     event.key == Key.F11 -> { chromeVisible = !chromeVisible; true }
@@ -552,6 +554,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onGlobalSelectionDrag = ::updateFreeSelection,
                     onGlobalSelectionDragEnd = {},
                     onClearSelection = ::clearSelection,
+                    onImageOpen = { viewerImage = it },
                 )
             } else {
                 PageReader(
@@ -584,6 +587,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     onGlobalSelectionDrag = ::updateFreeSelection,
                     onGlobalSelectionDragEnd = {},
                     onClearSelection = ::clearSelection,
+                    onImageOpen = { viewerImage = it },
                 )
             }
 
@@ -715,6 +719,15 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                 onDismiss = { panel = null },
             )
             null -> Unit
+        }
+
+        viewerImage?.let { image ->
+            DesktopImageViewer(
+                book = book,
+                bookFile = bookFile,
+                image = image,
+                onDismiss = { viewerImage = null },
+            )
         }
 
         noteDialog?.let { note ->
@@ -1036,6 +1049,7 @@ private fun ScrollReader(
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
     onClearSelection: () -> Unit,
+    onImageOpen: (ChapterImage) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
@@ -1150,7 +1164,7 @@ private fun ScrollReader(
                         )
                     }
                     is ReaderItem.Picture -> {
-                        BookPicture(book, bookFile, item.image)
+                        BookPicture(book, bookFile, item.image) { onImageOpen(item.image) }
                     }
                 }
             }
@@ -1253,13 +1267,24 @@ private fun noteFromAnnotation(value: String): NoteLink {
 }
 
 @Composable
-private fun BookPicture(book: Book, bookFile: java.io.File, image: ChapterImage) {
+private fun BookPicture(
+    book: Book,
+    bookFile: java.io.File,
+    image: ChapterImage,
+    onOpen: (() -> Unit)? = null,
+) {
     var bitmap by remember(image.sourceRef) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(image.sourceRef) {
         bitmap = runCatching { BookImages.load(bookFile, book.format, image) }.getOrNull()?.let(::decodeImage)
     }
     val picture = bitmap ?: return
-    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
         androidx.compose.foundation.Image(
             bitmap = picture,
             contentDescription = image.alt,
@@ -1313,6 +1338,7 @@ private fun PageReader(
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
     onClearSelection: () -> Unit,
+    onImageOpen: (ChapterImage) -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val headingColor = MaterialTheme.colorScheme.primary
@@ -1484,6 +1510,7 @@ private fun PageReader(
                                     onGlobalSelectionDrag = onGlobalSelectionDrag,
                                     onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
                                     onClearSelection = onClearSelection,
+                                    onImageOpen = onImageOpen,
                                     onNote = onNote,
                                     onQuote = onQuote,
                                     onPhotoQuote = onPhotoQuote,
@@ -1523,6 +1550,7 @@ private fun PageReader(
                                 onGlobalSelectionDrag = onGlobalSelectionDrag,
                                 onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
                                 onClearSelection = onClearSelection,
+                                onImageOpen = onImageOpen,
                                 onNote = onNote,
                                 onQuote = onQuote,
                                 onPhotoQuote = onPhotoQuote,
@@ -1570,6 +1598,7 @@ private fun PageLeaf(
     onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
     onClearSelection: () -> Unit,
+    onImageOpen: (ChapterImage) -> Unit,
     onNote: (NoteLink) -> Unit,
     onQuote: (BookPosition, String) -> Unit,
     onPhotoQuote: (BookPosition, String) -> Unit,
@@ -1580,7 +1609,7 @@ private fun PageLeaf(
 ) {
     if (page.image != null) {
         Box(modifier, contentAlignment = Alignment.Center) {
-            BookPicture(book, bookFile, page.image)
+            BookPicture(book, bookFile, page.image) { onImageOpen(page.image) }
         }
     } else {
         val layout = layouts.getOrNull(page.chapterIndex)
