@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -27,12 +28,14 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.reader.app.data.Book
 import com.reader.app.data.Bookmark
 import com.reader.app.data.BookmarkExport
@@ -71,12 +75,18 @@ import javax.swing.JFileChooser
 
 private enum class NotesSort(val label: String) { Newest("Сначала новые"), Oldest("Сначала старые"), Book("По книге") }
 
+private enum class QuoteCardsSort(val label: String) {
+    Newest("Сначала новые"),
+    Author("По автору"),
+}
+
 @Composable
 fun NotesScreen(state: AppState, quotesTab: Boolean) {
     var tab by remember { mutableIntStateOf(if (quotesTab) 0 else 1) }
     LaunchedEffect(quotesTab) { tab = if (quotesTab) 0 else 1 }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(NotesSort.Newest) }
+    var cardSort by remember { mutableStateOf(QuoteCardsSort.Newest) }
     var colorFilter by remember { mutableStateOf<Set<QuoteColor>>(emptySet()) }
     var exportMenu by remember { mutableStateOf(false) }
     var deleteQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
@@ -84,6 +94,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
     var deleteBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
     var editingBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
     var editingCard by remember { mutableStateOf<QuoteCard?>(null) }
+    var viewingCard by remember { mutableStateOf<QuoteCard?>(null) }
     var deleteCard by remember { mutableStateOf<QuoteCard?>(null) }
     val clipboard = LocalClipboardManager.current
     val notes = state.notes
@@ -95,10 +106,13 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                 card.book.contains(query, true)
         }
         .sortedWith(
-            when (sort) {
-                NotesSort.Newest -> compareByDescending { it.createdAt }
-                NotesSort.Oldest -> compareBy { it.createdAt }
-                NotesSort.Book -> compareBy { it.book.lowercase() }
+            when (cardSort) {
+                QuoteCardsSort.Newest -> compareByDescending { it.createdAt }
+                QuoteCardsSort.Author -> compareBy<QuoteCard> {
+                    it.author.trim().lowercase().ifBlank {
+                        it.book.trim().lowercase().ifBlank { "\uFFFF" }
+                    }
+                }.thenByDescending { it.createdAt }
             },
         )
 
@@ -145,6 +159,31 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
             .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
     }
 
+    fun saveCardPng(card: QuoteCard) {
+        val chooser = JFileChooser().apply {
+            dialogTitle = "Сохранить фотоцитату"
+            selectedFile = File("quote_${card.id.take(8)}.png")
+        }
+        if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return
+        val target = chooser.selectedFile.let {
+            if (it.name.endsWith(".png", true)) it else File(it.parentFile, it.name + ".png")
+        }
+        val source = state.quoteCardsStore.imageFile(card)
+        runCatching {
+            if (source.isFile) {
+                source.copyTo(target, overwrite = true)
+            } else {
+                target.writeBytes(
+                    com.reader.app.desktop.DesktopQuoteCardRenderer.renderPng(
+                        card,
+                        backgroundFile = { id -> state.quoteCardsStore.backgroundFile(id) },
+                    ),
+                )
+            }
+        }.onSuccess { state.showMessage("Сохранено: ${target.name}") }
+            .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -162,7 +201,11 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                 )
             }
             SearchField(query, { query = it }, "Поиск по заметкам", Modifier.width(250.dp))
-            DropdownPicker(sort, NotesSort.entries, { it.label }, onSelect = { sort = it })
+            if (tab == 2) {
+                DropdownPicker(cardSort, QuoteCardsSort.entries, { it.label }, onSelect = { cardSort = it })
+            } else {
+                DropdownPicker(sort, NotesSort.entries, { it.label }, onSelect = { sort = it })
+            }
             Box {
                 IconButton(onClick = { exportMenu = true }) {
                     Icon(Icons.Outlined.FileDownload, contentDescription = "Выгрузить")
@@ -219,40 +262,60 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                     icon = Icons.Outlined.MenuBook,
                 )
             } else {
+                val groupedQuotes = quotes.groupBy { it.first }.toList()
+                    .sortedBy { (bookId, list) ->
+                        (bookFor(bookId)?.title ?: list.first().second.bookTitle).lowercase()
+                    }
                 LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)) {
-                    items(quotes, key = { it.second.id }) { (bookId, quote) ->
-                        NoteCard(
-                            text = quote.text,
-                            meta = buildString {
-                                append(quote.bookTitle.ifBlank { bookFor(bookId)?.title ?: "Книга удалена" })
-                                append(" · глава ${quote.position.chapterIndex + 1}")
-                                append(" · ${formatDate(quote.createdAt)}")
-                            },
-                            colors = quote.displayColors,
-                            colorsNames = quoteColorNames(state),
-                            comment = quote.comment,
-                            onClick = {
-                                bookFor(bookId)?.let { state.openBook(it, quote.position) }
-                                    ?: state.showMessage("Книга удалена из библиотеки")
-                            },
-                            actions = {
-                                NoteMenu(
-                                    onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
-                                    onJump = bookFor(bookId)?.let { book -> { state.openBook(book, quote.position) } },
-                                    onEdit = { editingQuote = bookId to quote },
-                                    onDelete = { deleteQuote = bookId to quote },
-                                    onPhotoQuote = {
-                                        editingCard = QuoteCard(
-                                            id = UUID.randomUUID().toString(),
-                                            text = quote.text,
-                                            author = bookFor(bookId)?.author.orEmpty(),
-                                            book = quote.bookTitle.ifBlank { bookFor(bookId)?.title.orEmpty() },
-                                            createdAt = System.currentTimeMillis(),
-                                        )
-                                    },
-                                )
-                            },
-                        )
+                    groupedQuotes.forEach { (bookId, list) ->
+                        item(key = "quote-head-$bookId") {
+                            NotesGroupHeader(
+                                title = list.first().second.bookTitle.ifBlank {
+                                    bookFor(bookId)?.title ?: "Книга удалена"
+                                },
+                                count = list.size,
+                            )
+                        }
+                        items(list, key = { "${bookId}-${it.second.id}" }) { (_, quote) ->
+                            NoteCard(
+                                text = quote.text,
+                                meta = buildString {
+                                    append("глава ${quote.position.chapterIndex + 1}")
+                                    append(" · ${formatDate(quote.createdAt)}")
+                                },
+                                colors = quote.displayColors,
+                                colorsNames = quoteColorNames(state),
+                                comment = quote.comment,
+                                onClick = {
+                                    bookFor(bookId)?.let { state.openBook(it, quote.position) }
+                                        ?: state.showMessage("Книга удалена из библиотеки")
+                                },
+                                actions = {
+                                    NoteMenu(
+                                        onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
+                                        onJump = bookFor(bookId)?.let { book -> { state.openBook(book, quote.position) } },
+                                        onEdit = { editingQuote = bookId to quote },
+                                        onDelete = { deleteQuote = bookId to quote },
+                                        onShare = {
+                                            shareTextToFile(
+                                                state,
+                                                quote.text,
+                                                "quote_${quote.id.take(8)}.txt",
+                                            )
+                                        },
+                                        onPhotoQuote = {
+                                            editingCard = QuoteCard(
+                                                id = UUID.randomUUID().toString(),
+                                                text = quote.text,
+                                                author = bookFor(bookId)?.author.orEmpty(),
+                                                book = quote.bookTitle.ifBlank { bookFor(bookId)?.title.orEmpty() },
+                                                createdAt = System.currentTimeMillis(),
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -264,31 +327,57 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                     icon = Icons.Outlined.MenuBook,
                 )
             } else {
+                val groupedBookmarks = bookmarks.groupBy { it.first }.toList()
+                    .sortedBy { (bookId, list) ->
+                        (bookFor(bookId)?.title ?: list.first().second.bookTitle).lowercase()
+                    }
                 LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)) {
-                    items(bookmarks, key = { it.second.id }) { (bookId, bookmark) ->
-                        NoteCard(
-                            text = bookmark.preview,
-                            meta = buildString {
-                                append(bookmark.bookTitle.ifBlank { bookFor(bookId)?.title ?: "Книга удалена" })
-                                append(" · глава ${bookmark.position.chapterIndex + 1}")
-                                append(" · ${formatDate(bookmark.createdAt)}")
-                            },
-                            colors = emptyList(),
-                            colorsNames = emptyMap(),
-                            comment = bookmark.comment,
-                            onClick = {
-                                bookFor(bookId)?.let { state.openBook(it, bookmark.position) }
-                                    ?: state.showMessage("Книга удалена из библиотеки")
-                            },
-                            actions = {
-                                NoteMenu(
-                                    onCopy = { clipboard.setText(AnnotatedString(bookmark.preview)) },
-                                    onJump = bookFor(bookId)?.let { book -> { state.openBook(book, bookmark.position) } },
-                                    onEdit = { editingBookmark = bookId to bookmark },
-                                    onDelete = { deleteBookmark = bookId to bookmark },
-                                )
-                            },
-                        )
+                    groupedBookmarks.forEach { (bookId, list) ->
+                        item(key = "bookmark-head-$bookId") {
+                            NotesGroupHeader(
+                                title = list.first().second.bookTitle.ifBlank {
+                                    bookFor(bookId)?.title ?: "Книга удалена"
+                                },
+                                count = list.size,
+                            )
+                        }
+                        items(list, key = { "${bookId}-${it.second.id}" }) { (_, bookmark) ->
+                            NoteCard(
+                                text = bookmark.preview,
+                                meta = buildString {
+                                    append("глава ${bookmark.position.chapterIndex + 1}")
+                                    append(" · ${formatDate(bookmark.createdAt)}")
+                                },
+                                colors = emptyList(),
+                                colorsNames = emptyMap(),
+                                comment = bookmark.comment,
+                                onClick = {
+                                    bookFor(bookId)?.let { state.openBook(it, bookmark.position) }
+                                        ?: state.showMessage("Книга удалена из библиотеки")
+                                },
+                                actions = {
+                                    NoteMenu(
+                                        onCopy = { clipboard.setText(AnnotatedString(bookmark.preview)) },
+                                        onJump = bookFor(bookId)?.let { book -> { state.openBook(book, bookmark.position) } },
+                                        onEdit = { editingBookmark = bookId to bookmark },
+                                        onDelete = { deleteBookmark = bookId to bookmark },
+                                        onShare = {
+                                            shareTextToFile(
+                                                state,
+                                                buildString {
+                                                    append(bookmark.preview)
+                                                    if (bookmark.comment.isNotBlank()) {
+                                                        append("\n\n")
+                                                        append(bookmark.comment)
+                                                    }
+                                                },
+                                                "bookmark_${bookmark.id.take(8)}.txt",
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -354,7 +443,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                                 Column(
                                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                        .clickable { editingCard = card }
+                                        .clickable { viewingCard = card }
                                         .padding(8.dp),
                                 ) {
                                     SavedQuoteCardImage(
@@ -396,36 +485,19 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                                             }
                                             DropdownMenu(cardMenu, onDismissRequest = { cardMenu = false }) {
                                                 DropdownMenuItem(
+                                                    text = { Text("Просмотреть") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                                                    onClick = { cardMenu = false; viewingCard = card },
+                                                )
+                                                DropdownMenuItem(
                                                     text = { Text("Изменить") },
                                                     leadingIcon = { Icon(Icons.Outlined.Edit, null) },
                                                     onClick = { cardMenu = false; editingCard = card },
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("Сохранить PNG…") },
+                                                    text = { Text("Поделиться PNG…") },
                                                     leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
-                                                    onClick = {
-                                                        cardMenu = false
-                                                        val chooser = JFileChooser().apply {
-                                                            dialogTitle = "Сохранить фотоцитату"
-                                                            selectedFile = File("quote_${card.id.take(8)}.png")
-                                                        }
-                                                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                                            val target = chooser.selectedFile.let {
-                                                                if (it.name.endsWith(".png", true)) it else File(it.parentFile, it.name + ".png")
-                                                            }
-                                                            val source = state.quoteCardsStore.imageFile(card)
-                                                            runCatching {
-                                                                if (source.isFile) source.copyTo(target, overwrite = true)
-                                                                else target.writeBytes(
-                                                                    com.reader.app.desktop.DesktopQuoteCardRenderer.renderPng(
-                                                                        card,
-                                                                        backgroundFile = { id -> state.quoteCardsStore.backgroundFile(id) },
-                                                                    ),
-                                                                )
-                                                            }.onSuccess { state.showMessage("Сохранено: ${target.name}") }
-                                                                .onFailure { state.showMessage("Не удалось сохранить: ${it.message}") }
-                                                        }
-                                                    },
+                                                    onClick = { cardMenu = false; saveCardPng(card) },
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text("Удалить") },
@@ -469,6 +541,22 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
             onDismiss = { deleteCard = null },
         )
     }
+    viewingCard?.let { card ->
+        QuoteCardDetailDialog(
+            state = state,
+            card = card,
+            onEdit = {
+                viewingCard = null
+                editingCard = card
+            },
+            onShare = { saveCardPng(card) },
+            onDelete = {
+                viewingCard = null
+                deleteCard = card
+            },
+            onDismiss = { viewingCard = null },
+        )
+    }
     editingCard?.let { card ->
         QuoteCardEditorDialog(
             state = state,
@@ -509,6 +597,82 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                 editingBookmark = null
             },
             onDismiss = { editingBookmark = null },
+        )
+    }
+}
+
+@Composable
+private fun QuoteCardDetailDialog(
+    state: AppState,
+    card: QuoteCard,
+    onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            modifier = Modifier.widthIn(max = 520.dp),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                SavedQuoteCardImage(
+                    state = state,
+                    card = card,
+                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                )
+                Text(
+                    card.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 12.dp),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val signature = com.reader.app.desktop.DesktopQuoteCardRenderer
+                    .signatureText(card.author, card.book)
+                if (signature.isNotBlank()) {
+                    Text(
+                        signature,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 14.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onShare) { Text("Поделиться") }
+                    TextButton(onClick = onEdit) { Text("Изменить") }
+                    TextButton(onClick = onDelete) { Text("Удалить") }
+                    TextButton(onClick = onDismiss) { Text("Закрыть") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesGroupHeader(title: String, count: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            pluralRu(count, "заметка", "заметки", "заметок"),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -575,6 +739,7 @@ private fun NoteMenu(
     onJump: (() -> Unit)?,
     onDelete: () -> Unit,
     onEdit: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     onPhotoQuote: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -595,6 +760,13 @@ private fun NoteMenu(
                 leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
                 onClick = { expanded = false; onCopy() },
             )
+            if (onShare != null) {
+                DropdownMenuItem(
+                    text = { Text("Поделиться…") },
+                    leadingIcon = { Icon(Icons.Outlined.Share, null) },
+                    onClick = { expanded = false; onShare() },
+                )
+            }
             if (onPhotoQuote != null) {
                 DropdownMenuItem(
                     text = { Text("Фотоцитата") },

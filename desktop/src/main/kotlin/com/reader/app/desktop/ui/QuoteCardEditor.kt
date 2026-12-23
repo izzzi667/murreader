@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -453,6 +454,26 @@ private fun BackgroundPicker(
             ) {
                 if (bitmap != null) {
                     Image(bitmap, file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+                IconButton(
+                    onClick = {
+                        if (state.quoteCardsStore.deleteUserBackground(id)) {
+                            userFiles = backgroundsDir.listFiles()?.filter { it.isFile }.orEmpty().toList()
+                            if (selectedId == id) {
+                                onSelect(DesktopQuoteBackgrounds.all.firstOrNull()?.id.orEmpty())
+                            }
+                        } else {
+                            state.showMessage("Фон используется в сохранённых фотоцитатах")
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).size(22.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = "Удалить фон",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }

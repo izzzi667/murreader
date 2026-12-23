@@ -76,6 +76,14 @@ class DesktopQuoteCardsStore(
         writeAtomically(File(backgroundsDir, name), bytes)
     }
 
+    /** Удаляет пользовательский фон, если он больше не используется карточками. */
+    fun deleteUserBackground(backgroundId: String): Boolean {
+        if (!backgroundId.startsWith(QuoteCard.USER_BACKGROUND_PREFIX)) return false
+        if (_data.value.cards.any { it.backgroundId == backgroundId }) return false
+        val file = backgroundFile(backgroundId) ?: return false
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
     /** Сохраняет PNG и добавляет или обновляет запись с тем же id. */
     fun save(card: QuoteCard, png: ByteArray): QuoteCard {
         val stored = card.copy(updatedAt = System.currentTimeMillis())
