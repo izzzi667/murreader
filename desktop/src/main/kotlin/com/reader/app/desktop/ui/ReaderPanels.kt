@@ -68,6 +68,7 @@ import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderFontWeight
 import com.reader.app.data.ReaderTheme
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.TranslationLanguage
 import com.reader.app.desktop.AppState
 import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.TocEntry
@@ -151,13 +152,18 @@ fun TocPanel(parsed: ParsedBook, onDismiss: () -> Unit, onSelect: (BookPosition)
 }
 
 @Composable
-fun SearchPanel(parsed: ParsedBook, onDismiss: () -> Unit, onSelect: (SearchMatch) -> Unit) {
-    var query by remember { mutableStateOf("") }
+fun SearchPanel(
+    parsed: ParsedBook,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSelect: (SearchMatch) -> Unit,
+) {
     val results = remember(query) { searchBook(parsed, query, limit = 200) }
     SidePanel("Поиск по книге", onDismiss) {
         SearchField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = onQueryChange,
             placeholder = "Что найти?",
             modifier = Modifier.fillMaxWidth(),
         )
@@ -709,8 +715,29 @@ internal fun pageTurnLabel(turn: PageTurn): String = when (turn) {
     PageTurn.Flip -> "Перелистывание"
 }
 
+private fun translationLanguageLabel(language: TranslationLanguage): String = when (language) {
+    TranslationLanguage.Russian -> "Русский"
+    TranslationLanguage.English -> "Английский"
+    TranslationLanguage.German -> "Немецкий"
+    TranslationLanguage.French -> "Французский"
+    TranslationLanguage.Spanish -> "Испанский"
+    TranslationLanguage.Italian -> "Итальянский"
+    TranslationLanguage.Portuguese -> "Португальский"
+    TranslationLanguage.Polish -> "Польский"
+    TranslationLanguage.Ukrainian -> "Украинский"
+    TranslationLanguage.Turkish -> "Турецкий"
+    TranslationLanguage.Chinese -> "Китайский"
+    TranslationLanguage.Japanese -> "Японский"
+    TranslationLanguage.Korean -> "Корейский"
+}
+
 @Composable
-internal fun TranslationDialog(data: TranslationData, onDismiss: () -> Unit) {
+internal fun TranslationDialog(
+    data: TranslationData,
+    onTargetChange: (TranslationLanguage) -> Unit,
+    onShare: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Box(
         Modifier
@@ -745,6 +772,22 @@ internal fun TranslationDialog(data: TranslationData, onDismiss: () -> Unit) {
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
+            Row(
+                Modifier.padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Язык перевода",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                DropdownPicker(
+                    value = data.target,
+                    options = TranslationLanguage.entries,
+                    label = ::translationLanguageLabel,
+                    onSelect = onTargetChange,
+                )
+            }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             if (data.loading) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -767,6 +810,7 @@ internal fun TranslationDialog(data: TranslationData, onDismiss: () -> Unit) {
                     TextButton(onClick = {
                         clipboard.setText(androidx.compose.ui.text.AnnotatedString(data.translated))
                     }) { Text("Копировать") }
+                    TextButton(onClick = { onShare(data.translated) }) { Text("Поделиться") }
                 }
             }
         }

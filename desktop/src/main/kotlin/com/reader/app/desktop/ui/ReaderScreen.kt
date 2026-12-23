@@ -106,10 +106,12 @@ import com.reader.app.data.Bookmark
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteCard
+import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderAlign
 import com.reader.app.data.PageTurn
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.TranslationLanguage
 import com.reader.app.data.positionAtPercent
 import com.reader.app.data.translationConfig
 import com.reader.app.desktop.AppState
@@ -122,9 +124,23 @@ import com.reader.app.parser.ParsedBook
 import com.reader.app.parser.withNoteDisplay
 import com.reader.app.ui.ChapterLayout
 import com.reader.app.ui.ChapterLineCache
+import com.reader.app.ui.QuoteHighlight
 import com.reader.app.ui.ReaderPage
+import com.reader.app.ui.ReaderSelection
+import com.reader.app.ui.ReaderTextSelectionBinding
 import com.reader.app.ui.SearchMatch
+import com.reader.app.ui.SelectionRegistry
+import com.reader.app.ui.chapterOffsetToPosition
+import com.reader.app.ui.chapterTextOffset
+import com.reader.app.ui.compareBookPositions
+import com.reader.app.ui.compareParagraphs
 import com.reader.app.ui.layoutBook
+import com.reader.app.ui.localRange
+import com.reader.app.ui.localRangeOnPage
+import com.reader.app.ui.normalizeSelection
+import com.reader.app.ui.rangeInParagraph
+import com.reader.app.ui.selectionText
+import com.reader.app.ui.trimmedQuote
 import com.reader.app.ui.measureChapterLines
 import com.reader.app.ui.paperTexture
 import com.reader.app.ui.paginateBook
@@ -152,6 +168,7 @@ internal data class NoteDialogData(val title: String, val text: String, val load
 
 internal data class TranslationData(
     val source: String,
+    val target: TranslationLanguage,
     val translated: String = "",
     val loading: Boolean = true,
     val detected: String? = null,
@@ -206,6 +223,11 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
 
     var position by remember(book.id) { mutableStateOf(initialPosition) }
     var percent by remember(book.id) { mutableStateOf(parsed.percentAt(initialPosition)) }
+    var selection by remember(book.id) { mutableStateOf<ReaderSelection?>(null) }
+    var selectionAnchor by remember(book.id) { mutableStateOf<BookPosition?>(null) }
+    var selectionBaseEnd by remember(book.id) { mutableStateOf<BookPosition?>(null) }
+    val selectionRegistry = remember(book.id) { SelectionRegistry() }
+    var searchQuery by remember(book.id) { mutableStateOf("") }
     var panel by remember { mutableStateOf<ReaderPanel?>(null) }
     var fullSettings by remember { mutableStateOf(false) }
     val displayParsed = remember(parsed, settings.noteDisplay) { parsed.withNoteDisplay(settings.noteDisplay) }
@@ -222,6 +244,10 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     val items = remember(displayParsed) { flattenBook(displayParsed) }
     val notes by state.notesStore.data.collectAsState()
     val bookBookmarks = notes.bookmarks[book.id].orEmpty().sortedByDescending { it.createdAt }
+    val bookQuotes = notes.quotes[book.id].orEmpty()
+    val selectedText = remember(selection, displayParsed) {
+        selection?.let { displayParsed.selectionText(it) }.orEmpty()
+    }
     val mode by rememberUpdatedState(settings.mode)
     val latestPosition by rememberUpdatedState(position)
     val tts = remember { DesktopTtsPlayer(scope) }
@@ -252,6 +278,59 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         percent = parsed.percentAt(target)
         jumpTarget = target
         jumpRequest++
+    }
+
+    fun clearSelection() {
+        selection = null
+        selectionAnchor = null
+        selectionBaseEnd = null
+    }
+
+    fun startSelection(start: BookPosition, end: BookPosition) {
+        selectionAnchor = start
+        selectionBaseEnd = end
+        selection = normalizeSelection(start, end)
+    }
+
+    fun updateFreeSelection(root: androidx.compose.ui.geometry.Offset) {
+        val current = selectionRegistry.positionAt(root) ?: return
+        val anchor = selectionAnchor ?: return
+        val baseEnd = selectionBaseEnd ?: return
+        selection = when {
+            compareBookPositions(current, anchor) < 0 -> normalizeSelection(current, baseEnd)
+            compareBookPositions(current, baseEnd) > 0 -> normalizeSelection(anchor, current)
+            else -> ReaderSelection(anchor, baseEnd)
+        }
+    }
+
+    fun saveQuoteFromSelection(colors: List<QuoteColor>) {
+        val range = selection ?: return
+        val (trimmedRange, text) = displayParsed.trimmedQuote(range) ?: return
+        if (text.isBlank()) return
+        val sameParagraph = compareParagraphs(trimmedRange.start, trimmedRange.end) == 0
+        val picked = colors.ifEmpty { listOf(QuoteColor.Default) }
+        state.notesStore.addQuote(
+            book.id,
+            Quote(
+                id = UUID.randomUUID().toString(),
+                position = BookPosition(
+                    trimmedRange.start.chapterIndex,
+                    trimmedRange.start.paragraphIndex,
+                    0,
+                ),
+                text = text,
+                createdAt = System.currentTimeMillis(),
+                color = picked.first(),
+                colors = picked,
+                start = trimmedRange.start.offset,
+                end = if (sameParagraph) trimmedRange.end.offset else -1,
+                endPosition = trimmedRange.end,
+                bookTitle = book.title,
+            ),
+        )
+        state.statsStore.recordFeature("quote")
+        clearSelection()
+        state.showMessage("Цитата сохранена")
     }
 
     // Позиция сохраняется с задержкой, а при закрытии книги — сразу.
@@ -360,20 +439,38 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         state.updateReader { it.copy(mode = next) }
     }
 
-    fun translate(text: String) {
+    fun translateTo(text: String, target: TranslationLanguage) {
         if (text.isBlank()) return
         state.statsStore.recordFeature("translation")
-        translation = TranslationData(source = text)
+        translation = TranslationData(source = text, target = target)
         scope.launch {
-            runCatching { translationClient.translate(text, settings.translationConfig()) }
+            runCatching {
+                translationClient.translate(
+                    text,
+                    state.settings.reader.translationConfig().copy(target = target),
+                )
+            }
                 .onSuccess {
-                    translation = TranslationData(source = text, translated = it.text, loading = false, detected = it.detectedSource)
+                    translation = TranslationData(
+                        source = text,
+                        target = target,
+                        translated = it.text,
+                        loading = false,
+                        detected = it.detectedSource,
+                    )
                 }
                 .onFailure {
-                    translation = TranslationData(source = text, translated = it.message ?: "Ошибка перевода", loading = false)
+                    translation = TranslationData(
+                        source = text,
+                        target = target,
+                        translated = it.message ?: "Ошибка перевода",
+                        loading = false,
+                    )
                 }
         }
     }
+
+    fun translate(text: String) = translateTo(text, settings.translationTarget)
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
@@ -446,6 +543,15 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                             onBookmark = { pos -> requestAddBookmark(pos) },
                             onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
                             onTranslate = ::translate,
+                            selection = selection,
+                            selectionRegistry = selectionRegistry,
+                            searchQuery = searchQuery,
+                            quotes = bookQuotes,
+                            onSelectionStart = ::startSelection,
+                            onSelectionChange = { selection = it },
+                            onGlobalSelectionDrag = ::updateFreeSelection,
+                            onGlobalSelectionDragEnd = {},
+                            onClearSelection = ::clearSelection,
                         )
                     } else {
                         PageReader(
@@ -469,6 +575,36 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                             onBookmark = { pos -> requestAddBookmark(pos) },
                             onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
                             onTranslate = ::translate,
+                            selection = selection,
+                            selectionRegistry = selectionRegistry,
+                            searchQuery = searchQuery,
+                            quotes = bookQuotes,
+                            onSelectionStart = ::startSelection,
+                            onSelectionChange = { selection = it },
+                            onGlobalSelectionDrag = ::updateFreeSelection,
+                            onGlobalSelectionDragEnd = {},
+                            onClearSelection = ::clearSelection,
+                        )
+                    }
+                    if (selectedText.isNotBlank()) {
+                        DesktopSelectionActionBar(
+                            colorNames = quoteColorNames(state),
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(selectedText))
+                                clearSelection()
+                            },
+                            onQuote = ::saveQuoteFromSelection,
+                            onTranslate = {
+                                clearSelection()
+                                translate(selectedText)
+                            },
+                            onShare = {
+                                clipboard.setText(AnnotatedString(selectedText))
+                                state.showMessage("Текст скопирован — вставьте его в нужное приложение")
+                                clearSelection()
+                            },
+                            onDismiss = ::clearSelection,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
                         )
                     }
                 }
@@ -492,6 +628,8 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
             )
             ReaderPanel.Search -> SearchPanel(
                 parsed = displayParsed,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
                 onDismiss = { panel = null },
                 onSelect = { match ->
                     goTo(BookPosition(match.chapterIndex, match.paragraphIndex, match.matchStart))
@@ -528,7 +666,18 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
             NoteDialog(note) { noteDialog = null }
         }
         translation?.let { value ->
-            TranslationDialog(value) { translation = null }
+            TranslationDialog(
+                data = value,
+                onTargetChange = { target ->
+                    state.updateReader { it.copy(translationTarget = target) }
+                    translateTo(value.source, target)
+                },
+                onShare = { text ->
+                    clipboard.setText(AnnotatedString(text))
+                    state.showMessage("Перевод скопирован — вставьте его в нужное приложение")
+                },
+                onDismiss = { translation = null },
+            )
         }
         photoCard?.let { card ->
             QuoteCardEditorDialog(
@@ -737,6 +886,15 @@ private fun ScrollReader(
     onBookmark: (BookPosition) -> Unit,
     onCopy: (String) -> Unit,
     onTranslate: (String) -> Unit,
+    selection: ReaderSelection?,
+    selectionRegistry: SelectionRegistry,
+    searchQuery: String,
+    quotes: List<Quote>,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
+    onClearSelection: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var ready by remember { mutableStateOf(false) }
@@ -794,8 +952,36 @@ private fun ScrollReader(
                         val isHeading = chapter?.headingParagraphs?.contains(item.index) == true
                         val links = chapter?.noteLinks?.filter { it.paragraphIndex == item.index }.orEmpty()
                         val annotated = buildParagraphText(item.text, links, settings.noteDisplay)
+                        val binding = remember(item.chapter, item.index, item.text, selectionRegistry) {
+                            ReaderTextSelectionBinding(
+                                registry = selectionRegistry,
+                                key = "scroll:${item.chapter}:${item.index}",
+                                rangeStart = BookPosition(item.chapter, item.index, 0),
+                                rangeEnd = BookPosition(item.chapter, item.index, item.text.length),
+                                toPosition = { offset -> BookPosition(item.chapter, item.index, offset) },
+                                toLocalOffset = { position ->
+                                    if (position.chapterIndex == item.chapter &&
+                                        position.paragraphIndex == item.index
+                                    ) {
+                                        position.offset
+                                    } else {
+                                        null
+                                    }
+                                },
+                            )
+                        }
+                        val localSelection = remember(selection, item.chapter, item.index, item.text) {
+                            selection?.localRange(item.chapter, item.index, item.text.length)
+                        }
+                        val quoteHighlights = remember(quotes, item.chapter, item.index, item.text) {
+                            quotes.mapNotNull { quote ->
+                                quote.rangeInParagraph(item.chapter, item.index, item.text)
+                                    ?.let { QuoteHighlight(it, quote.displayColors) }
+                            }
+                        }
                         ParagraphView(
                             position = BookPosition(item.chapter, item.index),
+                            plainText = item.text,
                             annotated = annotated,
                             style = if (isHeading) {
                                 bodyStyle.copy(fontWeight = FontWeight.Bold, color = headingColor)
@@ -805,6 +991,15 @@ private fun ScrollReader(
                                 )
                             },
                             spacing = settings.paragraphGap,
+                            selectionRange = localSelection,
+                            searchQuery = searchQuery,
+                            quoteHighlights = quoteHighlights,
+                            binding = binding,
+                            onSelectionStart = onSelectionStart,
+                            onSelectionChange = onSelectionChange,
+                            onGlobalSelectionDrag = onGlobalSelectionDrag,
+                            onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                            onClearSelection = onClearSelection,
                             onNote = onNote,
                             onQuote = onQuote,
                             onPhotoQuote = onPhotoQuote,
@@ -825,9 +1020,19 @@ private fun ScrollReader(
 @Composable
 private fun ParagraphView(
     position: BookPosition,
+    plainText: String,
     annotated: AnnotatedString,
     style: TextStyle,
     spacing: Int,
+    selectionRange: IntRange?,
+    searchQuery: String,
+    quoteHighlights: List<QuoteHighlight>,
+    binding: ReaderTextSelectionBinding,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
+    onClearSelection: () -> Unit,
     onNote: (NoteLink) -> Unit,
     onQuote: (BookPosition, String) -> Unit,
     onPhotoQuote: (BookPosition, String) -> Unit,
@@ -835,7 +1040,6 @@ private fun ParagraphView(
     onCopy: (String) -> Unit,
     onTranslate: (String) -> Unit,
 ) {
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val plain = annotated.text
 
     @OptIn(ExperimentalFoundationApi::class)
@@ -850,25 +1054,24 @@ private fun ParagraphView(
             )
         },
     ) {
-        androidx.compose.material3.Text(
+        DesktopSelectableText(
             text = annotated,
+            plainText = plainText,
             style = style,
-            onTextLayout = { layout = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = (4 + spacing * 4).dp)
-                .pointerInput(annotated) {
-                    detectTapGestures { offset ->
-                        val result = layout ?: return@detectTapGestures
-                        val index = result.getOffsetForPosition(offset)
-                        val annotations = result.layoutInput.text
-                        val note = listOf(index, index - 1, index + 1).firstNotNullOfOrNull { i ->
-                            val pos = i.coerceIn(0, annotated.length)
-                            annotations.getStringAnnotations(NOTE_TAG, pos, pos).firstOrNull()?.item
-                        }
-                        if (note != null) onNote(noteFromAnnotation(note))
-                    }
-                },
+                .padding(vertical = (4 + spacing * 4).dp),
+            selectionRange = selectionRange,
+            searchQuery = searchQuery,
+            quoteHighlights = quoteHighlights,
+            binding = binding,
+            onSelectionStart = onSelectionStart,
+            onSelectionChange = onSelectionChange,
+            onGlobalSelectionDrag = onGlobalSelectionDrag,
+            onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+            noteTag = NOTE_TAG,
+            onNote = { value -> onNote(noteFromAnnotation(value)) },
+            onTap = onClearSelection,
         )
     }
 }
@@ -960,6 +1163,15 @@ private fun PageReader(
     onBookmark: (BookPosition) -> Unit,
     onCopy: (String) -> Unit,
     onTranslate: (String) -> Unit,
+    selection: ReaderSelection?,
+    selectionRegistry: SelectionRegistry,
+    searchQuery: String,
+    quotes: List<Quote>,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
+    onClearSelection: () -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val headingColor = MaterialTheme.colorScheme.primary
@@ -1122,6 +1334,15 @@ private fun PageReader(
                                     parsed = parsed,
                                     settings = settings,
                                     bodyStyle = bodyStyle,
+                                    selection = selection,
+                                    selectionRegistry = selectionRegistry,
+                                    searchQuery = searchQuery,
+                                    quotes = quotes,
+                                    onSelectionStart = onSelectionStart,
+                                    onSelectionChange = onSelectionChange,
+                                    onGlobalSelectionDrag = onGlobalSelectionDrag,
+                                    onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                                    onClearSelection = onClearSelection,
                                     onNote = onNote,
                                     onQuote = onQuote,
                                     onPhotoQuote = onPhotoQuote,
@@ -1152,6 +1373,15 @@ private fun PageReader(
                                 parsed = parsed,
                                 settings = settings,
                                 bodyStyle = bodyStyle,
+                                selection = selection,
+                                selectionRegistry = selectionRegistry,
+                                searchQuery = searchQuery,
+                                quotes = quotes,
+                                onSelectionStart = onSelectionStart,
+                                onSelectionChange = onSelectionChange,
+                                onGlobalSelectionDrag = onGlobalSelectionDrag,
+                                onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                                onClearSelection = onClearSelection,
                                 onNote = onNote,
                                 onQuote = onQuote,
                                 onPhotoQuote = onPhotoQuote,
@@ -1190,6 +1420,15 @@ private fun PageLeaf(
     parsed: ParsedBook,
     settings: ReaderSettings,
     bodyStyle: TextStyle,
+    selection: ReaderSelection?,
+    selectionRegistry: SelectionRegistry,
+    searchQuery: String,
+    quotes: List<Quote>,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
+    onClearSelection: () -> Unit,
     onNote: (NoteLink) -> Unit,
     onQuote: (BookPosition, String) -> Unit,
     onPhotoQuote: (BookPosition, String) -> Unit,
@@ -1203,6 +1442,83 @@ private fun PageLeaf(
             BookPicture(book, bookFile, page.image)
         }
     } else {
+        val layout = layouts.getOrNull(page.chapterIndex)
+        val paragraphs = parsed.chapters.getOrNull(page.chapterIndex)?.paragraphs
+        val binding = remember(page, layouts, parsed, selectionRegistry) {
+            val l = layout
+            val ps = paragraphs
+            if (l == null || ps == null) {
+                null
+            } else {
+                ReaderTextSelectionBinding(
+                    registry = selectionRegistry,
+                    key = "page:${page.chapterIndex}:${page.chapterOffset}",
+                    rangeStart = chapterOffsetToPosition(page.chapterIndex, l, ps, page.chapterOffset),
+                    rangeEnd = chapterOffsetToPosition(
+                        page.chapterIndex,
+                        l,
+                        ps,
+                        page.chapterOffset + page.content.length,
+                    ),
+                    toPosition = { offset ->
+                        chapterOffsetToPosition(
+                            page.chapterIndex,
+                            l,
+                            ps,
+                            page.chapterOffset + offset.coerceIn(0, page.content.length),
+                        )
+                    },
+                    toLocalOffset = { position ->
+                        if (position.chapterIndex == page.chapterIndex) {
+                            val local = chapterTextOffset(position, l) - page.chapterOffset
+                            if (local in 0..page.content.length) local else null
+                        } else {
+                            null
+                        }
+                    },
+                )
+            }
+        }
+        val localSelection = remember(selection, page, layout, paragraphs) {
+            if (selection != null && layout != null && paragraphs != null) {
+                selection.localRangeOnPage(
+                    page.chapterIndex,
+                    page.chapterOffset,
+                    page.content.length,
+                    layout,
+                    paragraphs,
+                )
+            } else {
+                null
+            }
+        }
+        val quoteHighlights = remember(quotes, page, layouts, parsed) {
+            val chapter = parsed.chapters.getOrNull(page.chapterIndex) ?: return@remember emptyList()
+            val l = layouts.getOrNull(page.chapterIndex) ?: return@remember emptyList()
+            val pageStart = page.chapterOffset
+            val pageEnd = pageStart + page.content.length
+            if (pageEnd <= pageStart) return@remember emptyList()
+            val firstParagraph = l.paragraphAt(pageStart)
+            val lastParagraph = l.paragraphAt((pageEnd - 1).coerceAtLeast(0))
+            quotes.flatMap { quote ->
+                val ranges = mutableListOf<IntRange>()
+                for (paragraphIndex in firstParagraph..lastParagraph) {
+                    val paragraph = chapter.paragraphs.getOrNull(paragraphIndex) ?: continue
+                    val local = quote.rangeInParagraph(
+                        page.chapterIndex,
+                        paragraphIndex,
+                        paragraph,
+                    ) ?: continue
+                    val paragraphStart = l.paragraphStarts.getOrNull(paragraphIndex) ?: continue
+                    val paragraphEnd = paragraphStart + paragraph.length
+                    if (paragraphEnd <= pageStart || paragraphStart >= pageEnd) continue
+                    val from = maxOf(paragraphStart + local.first, pageStart)
+                    val to = minOf(paragraphStart + local.last + 1, pageEnd)
+                    if (from < to) ranges += (from - pageStart) until (to - pageStart)
+                }
+                ranges.map { QuoteHighlight(it, quote.displayColors) }
+            }
+        }
         @OptIn(ExperimentalFoundationApi::class)
         ContextMenuArea(
             items = {
@@ -1219,9 +1535,18 @@ private fun PageLeaf(
                 PageText(
                     page = page,
                     chapter = parsed.chapters.getOrNull(page.chapterIndex),
-                    layout = layouts.getOrNull(page.chapterIndex),
+                    layout = layout,
                     settings = settings,
                     style = bodyStyle,
+                    selectionRange = localSelection,
+                    searchQuery = searchQuery,
+                    quoteHighlights = quoteHighlights,
+                    binding = binding,
+                    onSelectionStart = onSelectionStart,
+                    onSelectionChange = onSelectionChange,
+                    onGlobalSelectionDrag = onGlobalSelectionDrag,
+                    onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+                    onClearSelection = onClearSelection,
                     onNote = onNote,
                 )
             }
@@ -1253,6 +1578,15 @@ private fun PageText(
     layout: ChapterLayout?,
     settings: ReaderSettings,
     style: TextStyle,
+    selectionRange: IntRange?,
+    searchQuery: String,
+    quoteHighlights: List<QuoteHighlight>,
+    binding: ReaderTextSelectionBinding?,
+    onSelectionStart: (BookPosition, BookPosition) -> Unit,
+    onSelectionChange: (ReaderSelection) -> Unit,
+    onGlobalSelectionDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onGlobalSelectionDragEnd: () -> Unit,
+    onClearSelection: () -> Unit,
     onNote: (NoteLink) -> Unit,
 ) {
     val links = remember(page, chapter, layout) { pageNoteLinks(page, layout, chapter) }
@@ -1280,26 +1614,22 @@ private fun PageText(
             }
         }
     }
-    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    androidx.compose.material3.Text(
+    DesktopSelectableText(
         text = annotated,
+        plainText = display.text,
         style = style,
-        onTextLayout = { textLayout = it },
-        modifier = Modifier
-            .widthIn(max = 760.dp)
-            .fillMaxWidth()
-            .pointerInput(annotated) {
-                detectTapGestures { position ->
-                    val result = textLayout ?: return@detectTapGestures
-                    val index = result.getOffsetForPosition(position)
-                    val annotations = result.layoutInput.text
-                    val note = listOf(index, index - 1, index + 1).firstNotNullOfOrNull { i ->
-                        val pos = i.coerceIn(0, annotated.length)
-                        annotations.getStringAnnotations(NOTE_TAG, pos, pos).firstOrNull()?.item
-                    }
-                    if (note != null) onNote(noteFromAnnotation(note))
-                }
-            },
+        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+        selectionRange = selectionRange,
+        searchQuery = searchQuery,
+        quoteHighlights = quoteHighlights,
+        binding = binding,
+        onSelectionStart = onSelectionStart,
+        onSelectionChange = onSelectionChange,
+        onGlobalSelectionDrag = onGlobalSelectionDrag,
+        onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
+        noteTag = NOTE_TAG,
+        onNote = { value -> onNote(noteFromAnnotation(value)) },
+        onTap = onClearSelection,
     )
 }
 

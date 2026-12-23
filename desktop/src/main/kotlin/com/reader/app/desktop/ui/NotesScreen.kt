@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -26,10 +27,12 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +80,9 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
     var colorFilter by remember { mutableStateOf<Set<QuoteColor>>(emptySet()) }
     var exportMenu by remember { mutableStateOf(false) }
     var deleteQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
+    var editingQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var deleteBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
+    var editingBookmark by remember { mutableStateOf<Pair<String, Bookmark>?>(null) }
     var editingCard by remember { mutableStateOf<QuoteCard?>(null) }
     var deleteCard by remember { mutableStateOf<QuoteCard?>(null) }
     val clipboard = LocalClipboardManager.current
@@ -225,6 +230,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                             },
                             colors = quote.displayColors,
                             colorsNames = quoteColorNames(state),
+                            comment = quote.comment,
                             onClick = {
                                 bookFor(bookId)?.let { state.openBook(it, quote.position) }
                                     ?: state.showMessage("Книга удалена из библиотеки")
@@ -233,6 +239,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                                 NoteMenu(
                                     onCopy = { clipboard.setText(AnnotatedString(quote.text)) },
                                     onJump = bookFor(bookId)?.let { book -> { state.openBook(book, quote.position) } },
+                                    onEdit = { editingQuote = bookId to quote },
                                     onDelete = { deleteQuote = bookId to quote },
                                     onPhotoQuote = {
                                         editingCard = QuoteCard(
@@ -268,6 +275,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                             },
                             colors = emptyList(),
                             colorsNames = emptyMap(),
+                            comment = bookmark.comment,
                             onClick = {
                                 bookFor(bookId)?.let { state.openBook(it, bookmark.position) }
                                     ?: state.showMessage("Книга удалена из библиотеки")
@@ -276,6 +284,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                                 NoteMenu(
                                     onCopy = { clipboard.setText(AnnotatedString(bookmark.preview)) },
                                     onJump = bookFor(bookId)?.let { book -> { state.openBook(book, bookmark.position) } },
+                                    onEdit = { editingBookmark = bookId to bookmark },
                                     onDelete = { deleteBookmark = bookId to bookmark },
                                 )
                             },
@@ -468,6 +477,40 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
             onSaved = { editingCard = null },
         )
     }
+    editingQuote?.let { (bookId, quote) ->
+        QuoteEditDialog(
+            quote = quote,
+            colorNames = quoteColorNames(state),
+            onSave = { text, colors, comment ->
+                state.notesStore.updateQuote(
+                    bookId,
+                    quote.copy(
+                        text = text,
+                        colors = colors,
+                        color = colors.firstOrNull() ?: QuoteColor.Default,
+                        comment = comment,
+                    ),
+                )
+                editingQuote = null
+            },
+            onDismiss = { editingQuote = null },
+        )
+    }
+    editingBookmark?.let { (bookId, bookmark) ->
+        BookmarkEditDialog(
+            title = "Изменить закладку",
+            defaultName = bookmark.preview,
+            initialComment = bookmark.comment,
+            onConfirm = { name, comment ->
+                state.notesStore.updateBookmark(
+                    bookId,
+                    bookmark.copy(preview = name, comment = comment),
+                )
+                editingBookmark = null
+            },
+            onDismiss = { editingBookmark = null },
+        )
+    }
 }
 
 @Composable
@@ -476,6 +519,7 @@ private fun NoteCard(
     meta: String,
     colors: List<QuoteColor>,
     colorsNames: Map<QuoteColor, String>,
+    comment: String = "",
     onClick: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
@@ -503,6 +547,16 @@ private fun NoteCard(
                 }
             }
             Text(text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            if (comment.isNotBlank()) {
+                Text(
+                    comment,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 meta,
                 style = MaterialTheme.typography.labelSmall,
@@ -520,6 +574,7 @@ private fun NoteMenu(
     onCopy: () -> Unit,
     onJump: (() -> Unit)?,
     onDelete: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onPhotoQuote: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -547,6 +602,13 @@ private fun NoteMenu(
                     onClick = { expanded = false; onPhotoQuote() },
                 )
             }
+            if (onEdit != null) {
+                DropdownMenuItem(
+                    text = { Text("Изменить") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                    onClick = { expanded = false; onEdit() },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Удалить") },
                 leadingIcon = { Icon(Icons.Outlined.Delete, null) },
@@ -554,6 +616,72 @@ private fun NoteMenu(
             )
         }
     }
+}
+
+@Composable
+private fun QuoteEditDialog(
+    quote: Quote,
+    colorNames: Map<QuoteColor, String>,
+    onSave: (String, List<QuoteColor>, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(quote.id) { mutableStateOf(quote.text) }
+    var comment by remember(quote.id) { mutableStateOf(quote.comment) }
+    var picked by remember(quote.id) { mutableStateOf(quote.displayColors.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Изменить цитату") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Текст цитаты") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("Комментарий") },
+                    minLines = 1,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                QuoteColor.entries.forEach { color ->
+                    FilterChip(
+                        selected = color in picked,
+                        onClick = {
+                            picked = if (color in picked) picked - color else picked + color
+                        },
+                        label = { Text(colorNames[color] ?: color.name) },
+                        leadingIcon = {
+                            Box(
+                                Modifier
+                                    .size(12.dp)
+                                    .background(quoteColorValue(color), CircleShape),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = text.isNotBlank(),
+                onClick = {
+                    onSave(
+                        text.trim(),
+                        picked.toList().ifEmpty { listOf(QuoteColor.Default) },
+                        comment.trim(),
+                    )
+                },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 fun quoteColorNames(state: AppState): Map<QuoteColor, String> =

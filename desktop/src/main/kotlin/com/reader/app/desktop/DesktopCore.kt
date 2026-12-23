@@ -292,6 +292,20 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    fun updateQuote(bookId: String, quote: Quote) {
+        val updated = quote.copy(updatedAt = System.currentTimeMillis())
+        _data.update { current ->
+            current.copy(
+                quotes = current.quotes + (
+                    bookId to current.quotes[bookId].orEmpty().map {
+                        if (it.id == quote.id) updated else it
+                    }
+                ),
+            )
+        }
+        persist()
+    }
+
     fun removeQuote(bookId: String, id: String) {
         _data.update { current ->
             current.copy(
