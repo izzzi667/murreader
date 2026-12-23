@@ -135,7 +135,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run desktop tests and build DEB
-        run: ./gradlew :desktop:test :desktop:packageDeb
+        run: ./gradlew :desktop:test :desktop:packageDeb :desktop:createDistributable
 
       - name: Collect Linux packages
         run: |
