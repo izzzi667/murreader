@@ -230,6 +230,43 @@ private fun ReadingSettings(state: AppState) {
             }
         }) { value -> state.updateReader { it.copy(progressDisplay = value) } }
     }
+    SectionTitle("Строка состояния")
+    SettingRow("Часы") {
+        FilterChip(
+            selected = settings.showClock,
+            onClick = { state.updateReader { it.copy(showClock = !settings.showClock) } },
+            label = { Text(if (settings.showClock) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingRow("Глава и страница") {
+        FilterChip(
+            selected = settings.showStatus,
+            onClick = { state.updateReader { it.copy(showStatus = !settings.showStatus) } },
+            label = { Text(if (settings.showStatus) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingRow("Процент и полоса прогресса") {
+        FilterChip(
+            selected = settings.showProgress,
+            onClick = { state.updateReader { it.copy(showProgress = !settings.showProgress) } },
+            label = { Text(if (settings.showProgress) "Вкл." else "Выкл.") },
+        )
+    }
+    SectionTitle("Полноэкранный режим")
+    SettingRow("Часы") {
+        FilterChip(
+            selected = settings.fullscreenClock,
+            onClick = { state.updateReader { it.copy(fullscreenClock = !settings.fullscreenClock) } },
+            label = { Text(if (settings.fullscreenClock) "Вкл." else "Выкл.") },
+        )
+    }
+    SettingRow("Процент и полоса прогресса") {
+        FilterChip(
+            selected = settings.fullscreenProgress,
+            onClick = { state.updateReader { it.copy(fullscreenProgress = !settings.fullscreenProgress) } },
+            label = { Text(if (settings.fullscreenProgress) "Вкл." else "Выкл.") },
+        )
+    }
 }
 
 @Composable

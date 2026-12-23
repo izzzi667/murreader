@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -39,10 +40,13 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -55,6 +59,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -150,6 +155,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /** Элемент прокручиваемой ленты книги. */
@@ -230,6 +237,8 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
     var searchQuery by remember(book.id) { mutableStateOf("") }
     var panel by remember { mutableStateOf<ReaderPanel?>(null) }
     var fullSettings by remember { mutableStateOf(false) }
+    var quickSettings by remember { mutableStateOf(false) }
+    var chromeVisible by remember(book.id) { mutableStateOf(true) }
     val displayParsed = remember(parsed, settings.noteDisplay) { parsed.withNoteDisplay(settings.noteDisplay) }
     var noteDialog by remember { mutableStateOf<NoteDialogData?>(null) }
     var translation by remember { mutableStateOf<TranslationData?>(null) }
@@ -259,7 +268,7 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
             state.statsStore.endReading(book.id)
         }
     }
-    val modalOpen = panel != null || fullSettings || noteDialog != null || translation != null || photoCard != null || pendingBookmark != null
+    val modalOpen = panel != null || fullSettings || quickSettings || noteDialog != null || translation != null || photoCard != null || pendingBookmark != null
     LaunchedEffect(modalOpen) {
         if (modalOpen) state.statsStore.pauseReading(book.id) else state.statsStore.resumeReading(book.id)
     }
@@ -284,6 +293,11 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
         selection = null
         selectionAnchor = null
         selectionBaseEnd = null
+    }
+
+    fun seek(target: Float) {
+        clearSelection()
+        parsed.positionAtPercent(target.coerceIn(0f, 1f))?.let(::goTo)
     }
 
     fun startSelection(start: BookPosition, end: BookPosition) {
@@ -487,9 +501,12 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
                     event.key == Key.Escape && fullSettings -> { fullSettings = false; true }
+                    event.key == Key.Escape && quickSettings -> { quickSettings = false; true }
                     event.key == Key.Escape && panel != null -> { panel = null; true }
                     event.key == Key.Escape && noteDialog != null -> { noteDialog = null; true }
+                    event.key == Key.Escape && !chromeVisible -> { chromeVisible = true; true }
                     event.key == Key.Escape -> { state.closeBook(); true }
+                    event.key == Key.F11 -> { chromeVisible = !chromeVisible; true }
                     event.key == Key.F && event.isCtrlPressed -> { panel = ReaderPanel.Search; true }
                     event.key == Key.B && event.isCtrlPressed -> { requestAddBookmark(); true }
                     event.key == Key.M && event.isCtrlPressed -> { toggleMode(); true }
@@ -504,7 +521,115 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                 }
             },
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+            if (settings.mode == ReadingMode.Scroll) {
+                ScrollReader(
+                    book = book,
+                    parsed = displayParsed,
+                    settings = settings,
+                    bookFile = bookFile,
+                    items = items,
+                    listState = listState,
+                    jumpRequest = jumpRequest,
+                    jumpTarget = jumpTarget,
+                    onPosition = {
+                        position = it
+                        percent = parsed.percentAt(it)
+                        jumpTarget = it
+                    },
+                    onNote = ::openNote,
+                    onQuote = { pos, text -> addQuote(pos, text) },
+                    onPhotoQuote = ::openPhotoQuote,
+                    onBookmark = { pos -> requestAddBookmark(pos) },
+                    onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                    onTranslate = ::translate,
+                    selection = selection,
+                    selectionRegistry = selectionRegistry,
+                    searchQuery = searchQuery,
+                    quotes = bookQuotes,
+                    onSelectionStart = ::startSelection,
+                    onSelectionChange = { selection = it },
+                    onGlobalSelectionDrag = ::updateFreeSelection,
+                    onGlobalSelectionDragEnd = {},
+                    onClearSelection = ::clearSelection,
+                )
+            } else {
+                PageReader(
+                    book = book,
+                    parsed = displayParsed,
+                    settings = settings,
+                    bookFile = bookFile,
+                    position = position,
+                    jumpRequest = jumpRequest,
+                    jumpTarget = jumpTarget,
+                    onPosition = {
+                        position = it
+                        percent = parsed.percentAt(it)
+                        jumpTarget = it
+                    },
+                    onNote = ::openNote,
+                    registerStep = { pageStep.value = it },
+                    onPageLabel = { pageLabel = it },
+                    onQuote = { pos, text -> addQuote(pos, text) },
+                    onPhotoQuote = ::openPhotoQuote,
+                    onBookmark = { pos -> requestAddBookmark(pos) },
+                    onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
+                    onTranslate = ::translate,
+                    selection = selection,
+                    selectionRegistry = selectionRegistry,
+                    searchQuery = searchQuery,
+                    quotes = bookQuotes,
+                    onSelectionStart = ::startSelection,
+                    onSelectionChange = { selection = it },
+                    onGlobalSelectionDrag = ::updateFreeSelection,
+                    onGlobalSelectionDragEnd = {},
+                    onClearSelection = ::clearSelection,
+                )
+            }
+
+            if (!chromeVisible && (settings.fullscreenClock || settings.fullscreenProgress)) {
+                ReaderFullscreenOverlay(
+                    settings = settings,
+                    percent = percent,
+                    onSeek = ::seek,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (selectedText.isNotBlank()) {
+                DesktopSelectionActionBar(
+                    colorNames = quoteColorNames(state),
+                    onCopy = {
+                        clipboard.setText(AnnotatedString(selectedText))
+                        clearSelection()
+                    },
+                    onQuote = ::saveQuoteFromSelection,
+                    onTranslate = {
+                        clearSelection()
+                        translate(selectedText)
+                    },
+                    onShare = {
+                        clipboard.setText(AnnotatedString(selectedText))
+                        state.showMessage("Текст скопирован — вставьте его в нужное приложение")
+                        clearSelection()
+                    },
+                    onDismiss = ::clearSelection,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = if (chromeVisible) 96.dp else 16.dp)
+                        .padding(horizontal = 12.dp),
+                )
+            }
+
+            if (tts.active) {
+                TtsBar(
+                    player = tts,
+                    settings = settings,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = if (chromeVisible) 64.dp else 8.dp),
+                ) { speed -> state.updateReader { it.copy(ttsSpeed = speed) } }
+            }
+
+            if (chromeVisible) {
                 ReaderTopBar(
                     state = state,
                     book = book,
@@ -516,108 +641,38 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                     },
                     onPanel = { panel = it },
                     onSettings = { fullSettings = true },
+                    onQuickSettings = { quickSettings = true },
+                    onHideChrome = { chromeVisible = false },
                     onToggleMode = ::toggleMode,
                     onTts = { tts.toggle(displayParsed, position, settings) { goTo(it) } },
                     ttsActive = tts.active,
+                    modifier = Modifier.align(Alignment.TopCenter),
                 )
-
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (settings.mode == ReadingMode.Scroll) {
-                        ScrollReader(
-                            book = book,
-                            parsed = displayParsed,
-                            settings = settings,
-                            bookFile = bookFile,
-                            items = items,
-                            listState = listState,
-                            jumpRequest = jumpRequest,
-                            jumpTarget = jumpTarget,
-                            onPosition = {
-                                position = it
-                                percent = parsed.percentAt(it)
-                                jumpTarget = it
-                            },
-                            onNote = ::openNote,
-                            onQuote = { pos, text -> addQuote(pos, text) },
-                            onPhotoQuote = ::openPhotoQuote,
-                            onBookmark = { pos -> requestAddBookmark(pos) },
-                            onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
-                            onTranslate = ::translate,
-                            selection = selection,
-                            selectionRegistry = selectionRegistry,
-                            searchQuery = searchQuery,
-                            quotes = bookQuotes,
-                            onSelectionStart = ::startSelection,
-                            onSelectionChange = { selection = it },
-                            onGlobalSelectionDrag = ::updateFreeSelection,
-                            onGlobalSelectionDragEnd = {},
-                            onClearSelection = ::clearSelection,
-                        )
-                    } else {
-                        PageReader(
-                            book = book,
-                            parsed = displayParsed,
-                            settings = settings,
-                            bookFile = bookFile,
-                            position = position,
-                            jumpRequest = jumpRequest,
-                            jumpTarget = jumpTarget,
-                            onPosition = {
-                                position = it
-                                percent = parsed.percentAt(it)
-                                jumpTarget = it
-                            },
-                            onNote = ::openNote,
-                            registerStep = { pageStep.value = it },
-                            onPageLabel = { pageLabel = it },
-                            onQuote = { pos, text -> addQuote(pos, text) },
-                            onPhotoQuote = ::openPhotoQuote,
-                            onBookmark = { pos -> requestAddBookmark(pos) },
-                            onCopy = { text -> clipboard.setText(AnnotatedString(text)) },
-                            onTranslate = ::translate,
-                            selection = selection,
-                            selectionRegistry = selectionRegistry,
-                            searchQuery = searchQuery,
-                            quotes = bookQuotes,
-                            onSelectionStart = ::startSelection,
-                            onSelectionChange = { selection = it },
-                            onGlobalSelectionDrag = ::updateFreeSelection,
-                            onGlobalSelectionDragEnd = {},
-                            onClearSelection = ::clearSelection,
-                        )
-                    }
-                    if (selectedText.isNotBlank()) {
-                        DesktopSelectionActionBar(
-                            colorNames = quoteColorNames(state),
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(selectedText))
-                                clearSelection()
-                            },
-                            onQuote = ::saveQuoteFromSelection,
-                            onTranslate = {
-                                clearSelection()
-                                translate(selectedText)
-                            },
-                            onShare = {
-                                clipboard.setText(AnnotatedString(selectedText))
-                                state.showMessage("Текст скопирован — вставьте его в нужное приложение")
-                                clearSelection()
-                            },
-                            onDismiss = ::clearSelection,
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
-                        )
-                    }
-                }
-
-                if (tts.active) {
-                    TtsBar(tts, settings) { speed -> state.updateReader { it.copy(ttsSpeed = speed) } }
-                }
                 ReaderBottomBar(
                     chapter = chapterTitle(position.chapterIndex),
                     percent = percent,
                     mode = settings.mode,
                     pageLabel = pageLabel,
+                    settings = settings,
+                    onSeek = ::seek,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
+            } else {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                ) {
+                    TextButton(onClick = { chromeVisible = true }) {
+                        Icon(
+                            Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text("Панели", modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
         }
 
         when (panel) {
@@ -718,6 +773,9 @@ private fun ReaderContent(state: AppState, book: Book, parsed: ParsedBook) {
                 SettingsScreen(state, onBack = { fullSettings = false })
             }
         }
+        if (quickSettings) {
+            ReaderSettingsPanel(state) { quickSettings = false }
+        }
     }
 }
 
@@ -730,12 +788,15 @@ private fun ReaderTopBar(
     bookmarked: Boolean,
     onPanel: (ReaderPanel) -> Unit,
     onSettings: () -> Unit,
+    onQuickSettings: () -> Unit,
+    onHideChrome: () -> Unit,
     onToggleMode: () -> Unit,
     onTts: () -> Unit,
     ttsActive: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -780,53 +841,133 @@ private fun ReaderTopBar(
         IconButton(onClick = onToggleMode) {
             Icon(Icons.Outlined.AutoStories, contentDescription = if (mode == ReadingMode.Scroll) "Постранично" else "Прокрутка")
         }
+        IconButton(onClick = onQuickSettings) {
+            Icon(Icons.Outlined.FormatSize, contentDescription = "Шрифт и оформление")
+        }
         IconButton(onClick = onSettings) {
             Icon(Icons.Outlined.Tune, contentDescription = "Настройки")
+        }
+        IconButton(onClick = onHideChrome) {
+            Icon(Icons.Outlined.VisibilityOff, contentDescription = "Скрыть панели")
         }
     }
 }
 
 @Composable
-private fun ReaderBottomBar(chapter: String, percent: Float, mode: ReadingMode, pageLabel: String? = null) {
+private fun ReaderBottomBar(
+    chapter: String,
+    percent: Float,
+    mode: ReadingMode,
+    pageLabel: String? = null,
+    settings: ReaderSettings,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clock = rememberClock()
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        // Глава, счётчик страниц и процент стоят в одной строке прямо над линейкой.
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                chapter,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (pageLabel != null) {
+            if (settings.showStatus) {
                 Text(
-                    pageLabel,
+                    chapter,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (pageLabel != null) {
+                    Text(
+                        pageLabel,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (settings.showClock) {
+                Text(
+                    clock,
                     modifier = Modifier.padding(horizontal = 12.dp),
                     maxLines = 1,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (settings.showProgress) {
+                Text(
+                    "${formatPercent(percent)} · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (settings.showProgress) {
+            SeekableProgressBar(percent, onSeek, Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun rememberClock(): String {
+    var time by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            time = LocalTime.now()
+            delay(1000L)
+        }
+    }
+    return time.format(DateTimeFormatter.ofPattern("HH:mm"))
+}
+
+/** Часы и прогресс поверх текста в полноэкранном режиме. */
+@Composable
+private fun ReaderFullscreenOverlay(
+    settings: ReaderSettings,
+    percent: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clock = rememberClock()
+    Box(modifier) {
+        if (settings.fullscreenClock) {
             Text(
-                "${formatPercent(percent)} · ${if (mode == ReadingMode.Pages) "постранично" else "прокрутка"}",
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-                style = MaterialTheme.typography.labelSmall,
+                clock,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp),
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        ProgressLine(percent, Modifier.padding(top = 6.dp))
+        if (settings.fullscreenProgress) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    formatPercent(percent),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SeekableProgressBar(percent, onSeek, Modifier.padding(top = 6.dp))
+            }
+        }
     }
 }
 
@@ -1635,9 +1776,14 @@ private fun PageText(
 
 /** Строка управления озвучкой над нижней панелью. */
 @Composable
-private fun TtsBar(player: DesktopTtsPlayer, settings: ReaderSettings, onSpeed: (Float) -> Unit) {
+private fun TtsBar(
+    player: DesktopTtsPlayer,
+    settings: ReaderSettings,
+    modifier: Modifier = Modifier,
+    onSpeed: (Float) -> Unit,
+) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.secondaryContainer)
             .padding(horizontal = 10.dp, vertical = 4.dp),
