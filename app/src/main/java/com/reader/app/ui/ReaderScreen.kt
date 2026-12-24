@@ -177,7 +177,7 @@ private data class ReaderItem(
 )
 
 /** Файл книги для доступа к иллюстрациям. */
-private data class ReaderAssets(val bookId: String, val file: File, val format: BookFormat)
+internal data class ReaderAssets(val bookId: String, val file: File, val format: BookFormat)
 
 private fun flatten(book: ParsedBook): Pair<List<ReaderItem>, List<IntRange>> {
     val items = mutableListOf<ReaderItem>()
@@ -231,13 +231,13 @@ private fun BookPosition.itemIndex(items: List<ReaderItem>): Int {
 }
 
 /** Индекс страницы для позиции заметки: по смещению абзаца в тексте главы. */
-private fun BookPosition.pageIndex(pages: List<ReaderPage>, layouts: List<ChapterLayout>): Int {
+internal fun BookPosition.pageIndex(pages: List<ReaderPage>, layouts: List<ChapterLayout>): Int {
     val offset = layouts.getOrNull(chapterIndex)?.paragraphStarts?.getOrNull(paragraphIndex) ?: 0
     return pageAt(pages, chapterIndex, offset)
 }
 
 /** Страница, в которую попадает смещение [offset] текста главы [chapterIndex]. */
-private fun pageAt(pages: List<ReaderPage>, chapterIndex: Int, offset: Int): Int {
+internal fun pageAt(pages: List<ReaderPage>, chapterIndex: Int, offset: Int): Int {
     if (pages.isEmpty()) return 0
     var found = -1
     for (index in pages.indices) {
@@ -271,7 +271,7 @@ private fun previewText(text: String, limit: Int = 140): String =
         .take(limit)
 
 /** Имя закладки по умолчанию: глава, а если её нет — короткий фрагмент текста. */
-private fun bookmarkDefaultName(
+internal fun bookmarkDefaultName(
     chapterTitle: String?,
     text: String,
     limit: Int = 60,
@@ -325,7 +325,7 @@ internal fun shareText(context: Context, text: String) {
 }
 
 /** Открывает примечание: текст может быть уже извлечён или достаётся из книги. */
-private fun CoroutineScope.openNote(
+internal fun CoroutineScope.openNote(
     note: String,
     assets: ReaderAssets?,
     notFound: String,
@@ -393,7 +393,7 @@ internal fun applyScreenBrightness(context: Context, value: Float?) {
 
 /** Скрывает или показывает системные строки состояния и навигации. */
 @Composable
-private fun SystemBarsVisible(visible: Boolean) {
+internal fun SystemBarsVisible(visible: Boolean) {
     val view = LocalView.current
     val controller = remember(view) {
         view.context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
@@ -425,7 +425,7 @@ private const val FAST_SYNC_POLL_MS = 2_500L
 
 /** Текущее время для строки состояния, обновляется раз в минуту. */
 @Composable
-private fun rememberClock(): String {
+internal fun rememberClock(): String {
     var time by remember { mutableStateOf(LocalTime.now().format(clockFormat)) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -561,7 +561,15 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
         Box(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.displayCutout),
+                .then(
+                    // В книжном режиме подложка-стол должна заходить в вырез, поэтому
+                    // отступ по вырезу применяет сам BookReader только к книге и панелям.
+                    if (settings.mode == ReadingMode.Book) {
+                        Modifier
+                    } else {
+                        Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                    },
+                ),
         ) {
     when {
         state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -580,8 +588,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         viewModel.setFontSize(newSize)
                     },
             ) {
-                if (settings.mode == ReadingMode.Pages) {
-                    PagedReader(
+                when (settings.mode) {
+                    ReadingMode.Pages -> PagedReader(
                         title,
                         parsed,
                         settings,
@@ -597,8 +605,23 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         onImageLongPress = { viewedImage = it },
                         cornerInset = cornerInset,
                     )
-                } else {
-                    ScrolledReader(
+                    ReadingMode.Book -> BookReader(
+                        title,
+                        parsed,
+                        settings,
+                        state,
+                        assets,
+                        viewModel,
+                        ttsController,
+                        onBack,
+                        onSync = { showSync = true },
+                        onTranslate = { translationRequest = it },
+                        bookId = bookId,
+                        imageViewerOpen = viewedImage != null,
+                        onImageLongPress = { viewedImage = it },
+                        cornerInset = cornerInset,
+                    )
+                    ReadingMode.Scroll -> ScrolledReader(
                         title,
                         parsed,
                         settings,
@@ -1591,6 +1614,7 @@ internal fun SelectableReaderText(
     onGlobalSelectionDrag: ((Offset) -> Unit)? = null,
     onGlobalSelectionDragEnd: (() -> Unit)? = null,
     showHandles: Boolean = true,
+    gesturesEnabled: Boolean = true,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var textCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -1661,55 +1685,61 @@ internal fun SelectableReaderText(
                     textCoordinates = it
                     updateRegistryEntry()
                 }
-                .pointerInput(text.text) {
-                    var anchor = 0
-                    var longPressedQuote = false
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { position ->
-                            val result = layout ?: return@detectDragGesturesAfterLongPress
-                            if (text.isEmpty()) return@detectDragGesturesAfterLongPress
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
-                            // Долгое нажатие на готовую цитату открывает её меню, а не новое выделение.
-                            if (currentOnQuoteLongPress != null &&
-                                currentQuoteHighlights.any { offset in it.range }
-                            ) {
-                                longPressedQuote = true
-                                currentOnQuoteLongPress?.invoke(offset)
-                                return@detectDragGesturesAfterLongPress
-                            }
-                            longPressedQuote = false
-                            val word = result.getWordBoundary(offset)
-                            anchor = word.start
-                            if (word.length > 0) currentOnSelectionStart(word.start until word.end)
-                        },
-                        onDrag = { change, _ ->
-                            if (longPressedQuote) return@detectDragGesturesAfterLongPress
-                            change.consume()
-                            val globalDrag = currentOnGlobalSelectionDrag
-                            if (globalDrag != null) {
-                                val root = textCoordinates?.localToRoot(change.position)
-                                if (root != null) globalDrag(root)
-                            } else {
-                                val result = layout ?: return@detectDragGesturesAfterLongPress
-                                val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
-                                val from = minOf(anchor, offset)
-                                val to = maxOf(anchor, offset)
-                                if (to > from) currentOnSelectionChange(from until to)
-                            }
-                        },
-                        onDragEnd = {
-                            if (!longPressedQuote) currentOnGlobalSelectionDragEnd?.invoke()
-                            longPressedQuote = false
-                        },
-                        onDragCancel = {
-                            if (!longPressedQuote) currentOnGlobalSelectionDragEnd?.invoke()
-                            longPressedQuote = false
-                        },
-                    )
-                }
                 .then(
-                    if (onTap != null) {
+                    if (gesturesEnabled) {
+                        Modifier.pointerInput(text.text) {
+                            var anchor = 0
+                            var longPressedQuote = false
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { position ->
+                                    val result = layout ?: return@detectDragGesturesAfterLongPress
+                                    if (text.isEmpty()) return@detectDragGesturesAfterLongPress
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val offset = result.getOffsetForPosition(position).coerceIn(0, text.length - 1)
+                                    // Долгое нажатие на готовую цитату открывает её меню, а не новое выделение.
+                                    if (currentOnQuoteLongPress != null &&
+                                        currentQuoteHighlights.any { offset in it.range }
+                                    ) {
+                                        longPressedQuote = true
+                                        currentOnQuoteLongPress?.invoke(offset)
+                                        return@detectDragGesturesAfterLongPress
+                                    }
+                                    longPressedQuote = false
+                                    val word = result.getWordBoundary(offset)
+                                    anchor = word.start
+                                    if (word.length > 0) currentOnSelectionStart(word.start until word.end)
+                                },
+                                onDrag = { change, _ ->
+                                    if (longPressedQuote) return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    val globalDrag = currentOnGlobalSelectionDrag
+                                    if (globalDrag != null) {
+                                        val root = textCoordinates?.localToRoot(change.position)
+                                        if (root != null) globalDrag(root)
+                                    } else {
+                                        val result = layout ?: return@detectDragGesturesAfterLongPress
+                                        val offset = result.getOffsetForPosition(change.position).coerceIn(0, text.length)
+                                        val from = minOf(anchor, offset)
+                                        val to = maxOf(anchor, offset)
+                                        if (to > from) currentOnSelectionChange(from until to)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (!longPressedQuote) currentOnGlobalSelectionDragEnd?.invoke()
+                                    longPressedQuote = false
+                                },
+                                onDragCancel = {
+                                    if (!longPressedQuote) currentOnGlobalSelectionDragEnd?.invoke()
+                                    longPressedQuote = false
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (gesturesEnabled && onTap != null) {
                         Modifier.pointerInput(text.text) {
                             detectTapGestures(
                                 // Долгое нажатие уже обрабатывает выделение.
@@ -1770,7 +1800,7 @@ private fun AttachedPageImage(
     image: ChapterImage,
     maxWidth: Dp,
     maxHeight: Dp,
-    onLongPress: () -> Unit,
+    onLongPress: (() -> Unit)?,
 ) {
     if (book == null) return
     val size = image.displaySizeDp(maxWidth, maxHeight)
@@ -1832,7 +1862,7 @@ private fun SelectionHandle(
 
 /** Ручки выделения поверх читалки: рисуются в координатах экрана, а не абзаца. */
 @Composable
-private fun SelectionOverlay(
+internal fun SelectionOverlay(
     registry: SelectionRegistry,
     selection: ReaderSelection?,
     overlayOrigin: Offset,
@@ -1862,7 +1892,7 @@ private fun SelectionOverlay(
 
 /** Меню готовой цитаты, диалог изменения и подтверждение удаления в читалке. */
 @Composable
-private fun QuoteMenuHost(
+internal fun QuoteMenuHost(
     quoteMenu: Quote?,
     editingQuote: Quote?,
     deletingQuote: Quote?,
@@ -2995,7 +3025,7 @@ private fun PagedReader(
 
 /** Содержимое одной страницы (или одной колонки разворота) в постраничном режиме. */
 @Composable
-private fun PagedPageView(
+internal fun PagedPageView(
     pageIndex: Int,
     pageData: ReaderPage?,
     assets: ReaderAssets?,
@@ -3022,6 +3052,8 @@ private fun PagedPageView(
     onGlobalSelectionDrag: (Offset) -> Unit,
     onGlobalSelectionDragEnd: () -> Unit,
     onImageLongPress: (ChapterImage) -> Unit,
+    showBookmarkBadge: Boolean = true,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = bodyTextStyle(settings)
@@ -3046,7 +3078,11 @@ private fun PagedPageView(
                     format = book.format,
                     image = image,
                     modifier = Modifier.size(imageSize.width, imageSize.height),
-                    onLongPress = { onImageLongPress(image) },
+                    onLongPress = if (interactive) {
+                        { onImageLongPress(image) }
+                    } else {
+                        null
+                    },
                 )
             }
         } else {
@@ -3164,9 +3200,13 @@ private fun PagedPageView(
                         image = attached,
                         maxWidth = pageWidth,
                         maxHeight = attachedImageHeight,
-                        onLongPress = {
-                            onClearSelection()
-                            onImageLongPress(attached)
+                        onLongPress = if (interactive) {
+                            {
+                                onClearSelection()
+                                onImageLongPress(attached)
+                            }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -3234,6 +3274,7 @@ private fun PagedPageView(
                     onGlobalSelectionDrag = onGlobalSelectionDrag,
                     onGlobalSelectionDragEnd = onGlobalSelectionDragEnd,
                     showHandles = false,
+                    gesturesEnabled = interactive,
                 )
                 pageData?.footerImages.orEmpty().forEach { attached ->
                     AttachedPageImage(
@@ -3241,16 +3282,20 @@ private fun PagedPageView(
                         image = attached,
                         maxWidth = pageWidth,
                         maxHeight = attachedImageHeight,
-                        onLongPress = {
-                            onClearSelection()
-                            onImageLongPress(attached)
+                        onLongPress = if (interactive) {
+                            {
+                                onClearSelection()
+                                onImageLongPress(attached)
+                            }
+                        } else {
+                            null
                         },
                     )
                 }
             }
         }
         // Ленточка на полях: на этой странице есть закладка.
-        if (hasBookmark) {
+        if (hasBookmark && showBookmarkBadge) {
             AppIcon(
                 MurIcons.Bookmark,
                 contentDescription = stringResource(R.string.bookmarks),
@@ -3265,7 +3310,7 @@ private fun PagedPageView(
 
 // ---------- Общие части ----------
 
-private data class ChapterListEntry(
+internal data class ChapterListEntry(
     val title: String?,
     val chapterIndex: Int,
     val paragraphIndex: Int,
@@ -3273,7 +3318,7 @@ private data class ChapterListEntry(
 )
 
 /** Оглавление из EPUB с вложенностью; для книг без TOC — плоский список глав. */
-private fun ParsedBook.chapterListEntries(): List<ChapterListEntry> =
+internal fun ParsedBook.chapterListEntries(): List<ChapterListEntry> =
     if (toc.isNotEmpty()) {
         toc.map {
             ChapterListEntry(
@@ -3291,7 +3336,7 @@ private fun ParsedBook.chapterListEntries(): List<ChapterListEntry> =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChaptersSheet(
+internal fun ChaptersSheet(
     entries: List<ChapterListEntry>,
     onSelect: (Int, Int) -> Unit,
     onDismiss: () -> Unit,
@@ -3330,11 +3375,11 @@ private fun ChaptersSheet(
 // ---------- Стили ----------
 
 /** Отступ красной строки для постраничного текста (2 em). */
-private fun indentFor(settings: ReaderSettings): String =
+internal fun indentFor(settings: ReaderSettings): String =
     if (settings.firstLineIndent) "\u2003\u2003" else ""
 
 @Composable
-private fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.typography.bodyLarge.copy(
+internal fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.typography.bodyLarge.copy(
     color = MaterialTheme.colorScheme.onBackground,
     fontSize = settings.fontSizeSp.sp,
     lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,

@@ -28,6 +28,7 @@ import com.reader.app.data.ProgressFeature
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.usesPages
 import com.reader.app.data.ReadingMode
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SettingsStore
@@ -267,7 +268,7 @@ class ReaderViewModel(
                 (driveRemote != null && driveSyncSettings.enabled && driveSyncSettings.syncProgress)
             val localPercent = settingsStore.bookPercents().first()[bookId] ?: 0f
             val localTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
-            val localPosition = if (settings.value.mode == ReadingMode.Pages) {
+            val localPosition = if (settings.value.mode.usesPages) {
                 pagePosition ?: position
             } else {
                 position ?: pagePosition
@@ -515,7 +516,7 @@ class ReaderViewModel(
 
     /** Стартовая позиция для режима: свежая из сеанса или сохранённая при открытии. */
     fun startPosition(mode: ReadingMode): BookPosition? = lastPosition
-        ?: if (mode == ReadingMode.Pages) {
+        ?: if (mode.usesPages) {
             state.value.initialPagePosition ?: state.value.initialPosition
         } else {
             state.value.initialPosition ?: state.value.initialPagePosition
@@ -833,8 +834,8 @@ class ReaderViewModel(
     private suspend fun persistRemoteProgress(position: BookPosition, percent: Float, updatedAt: Long) {
         val mode = settings.value.mode
         val existing = settingsStore.localProgressSnapshot()[bookId]
-        val updateScroll = mode == ReadingMode.Scroll || existing?.scrollPosition != null
-        val updatePage = mode == ReadingMode.Pages || existing?.pagePosition != null
+        val updateScroll = !mode.usesPages || existing?.scrollPosition != null
+        val updatePage = mode.usesPages || existing?.pagePosition != null
         settingsStore.saveSyncedProgress(
             bookId = bookId,
             scrollPosition = if (updateScroll) position else null,

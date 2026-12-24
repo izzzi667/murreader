@@ -110,6 +110,7 @@ val DesktopSettings.readerMode: DesktopReaderMode
     get() = if (bookMode) DesktopReaderMode.Book else when (reader.mode) {
         com.reader.app.data.ReadingMode.Scroll -> DesktopReaderMode.Scroll
         com.reader.app.data.ReadingMode.Pages -> DesktopReaderMode.Pages
+        com.reader.app.data.ReadingMode.Book -> DesktopReaderMode.Book
     }
 
 /** Оба постраничных режима хранят одну и ту же позицию страницы. */

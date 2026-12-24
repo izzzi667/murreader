@@ -474,6 +474,12 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
                 )
             }
         }
+    } else if (settings.mode == ReadingMode.Book) {
+        Text(
+            "Книжный режим: в портретной ориентации — одна страница, в альбомной — две.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     HorizontalDivider()
@@ -1500,6 +1506,7 @@ internal fun AccentColor.label(): String = when (this) {
 internal fun ReadingMode.label(): String = when (this) {
     ReadingMode.Scroll -> "Прокрутка"
     ReadingMode.Pages -> "Постранично"
+    ReadingMode.Book -> "Книга"
 }
 
 internal fun PageTurn.label(): String = when (this) {

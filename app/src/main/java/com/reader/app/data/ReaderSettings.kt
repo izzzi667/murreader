@@ -5,7 +5,10 @@ import kotlinx.serialization.Serializable
 // Общая модель настроек чтения: используется Android- и десктопным приложением.
 
 enum class ReaderTheme { System, Light, Sepia, Dark, Oled, Night, Cocoa }
-enum class ReadingMode { Scroll, Pages }
+enum class ReadingMode { Scroll, Pages, Book }
+
+/** Постраничные режимы (обычные страницы и книжный разворот) делят позицию страницы. */
+val ReadingMode.usesPages: Boolean get() = this != ReadingMode.Scroll
 enum class PageTurn { Slide, Flip }
 enum class ReaderFont { Sans, Serif, Mono }
 enum class ReaderFontWeight { Light, Normal, Medium, SemiBold, Bold }

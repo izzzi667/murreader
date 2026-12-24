@@ -831,7 +831,7 @@ class DriveSyncRepository private constructor(context: Context) {
                     }
                     .filter { it.deviceId != deviceId }
                 val newest = SyncMerge.newestProgress(remoteRecords, docs, book.id) ?: return@withSilentAuth null
-                val position = if (mode == ReadingMode.Pages) {
+                val position = if (mode.usesPages) {
                     newest.pagePosition ?: newest.scrollPosition
                 } else {
                     newest.scrollPosition ?: newest.pagePosition
@@ -973,7 +973,7 @@ class DriveSyncRepository private constructor(context: Context) {
         val current = local[book.id]
         val override = overrides[book.id]
         val scroll = if (override?.mode == ReadingMode.Scroll) override.position else current?.scrollPosition
-        val page = if (override?.mode == ReadingMode.Pages) override.position else current?.pagePosition
+        val page = if (override?.mode?.usesPages == true) override.position else current?.pagePosition
         val percent = override?.percent ?: current?.percent ?: 0f
         val updatedAt = maxOf(current?.updatedAt ?: 0L, override?.at ?: 0L)
         if (scroll == null && page == null && updatedAt == 0L) return@mapNotNull null
