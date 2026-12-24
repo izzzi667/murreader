@@ -350,23 +350,49 @@ internal fun BookReader(
         Modifier.fillMaxSize(),
     ) {
         val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.4f
-        val availableWidth = (maxWidth - BookOuterMargin * 2).coerceAtLeast(1.dp)
-        val availableHeight = (maxHeight - BookOuterMargin * 2).coerceAtLeast(1.dp)
-        var spreadWidth = minOf(BookMaxWidth, availableWidth, availableHeight * BookAspect)
-        var spreadHeight = spreadWidth / BookAspect
-        if (spreadHeight > BookMaxHeight) {
-            spreadHeight = BookMaxHeight
-            spreadWidth = spreadHeight * BookAspect
-        }
-        val pageWidth = (spreadWidth - BookPageInsetX * 2) / 2
-        val pageHeight = spreadHeight - BookPageInsetTop - BookPageInsetBottom
-        val contentWidth = (pageWidth - (settings.pageMarginHorizontal * 2).dp - BookGutterExtra).coerceAtLeast(140.dp)
-        val contentHeight = (
-            pageHeight - (settings.pageMarginVertical * 2).dp - BookPageFooter
-            ).coerceAtLeast(140.dp)
         val localDensity = LocalDensity.current
-        val contentWidthPx = with(localDensity) { contentWidth.roundToPx().coerceAtLeast(1) }
-        val contentHeightPx = with(localDensity) { contentHeight.roundToPx().coerceAtLeast(1) }
+        // Всю геометрию считаем в целых пикселях: ширина разбивки должна
+        // совпадать с фактической шириной текста после округления раскладки.
+        // Иначе при дробном размере разворота страница на 1 px уже
+        // измеренной, строка переносится иначе, и последняя строка
+        // обрезается снизу за полем.
+        val outerMarginPx = with(localDensity) { BookOuterMargin.roundToPx() }
+        val insetXPx = with(localDensity) { BookPageInsetX.roundToPx() }
+        val insetTopPx = with(localDensity) { BookPageInsetTop.roundToPx() }
+        val insetBottomPx = with(localDensity) { BookPageInsetBottom.roundToPx() }
+        val maxSpreadWidthPx = with(localDensity) { BookMaxWidth.roundToPx() }
+        val maxSpreadHeightPx = with(localDensity) { BookMaxHeight.roundToPx() }
+        val limitWidthPx = minOf(
+            maxSpreadWidthPx,
+            (constraints.maxWidth - outerMarginPx * 2).coerceAtLeast(1),
+        )
+        val limitHeightPx = minOf(
+            maxSpreadHeightPx,
+            (constraints.maxHeight - outerMarginPx * 2).coerceAtLeast(1),
+        )
+        var spreadWidthPx = minOf(limitWidthPx, (limitHeightPx * BookAspect).roundToInt())
+        var spreadHeightPx = (spreadWidthPx / BookAspect).roundToInt().coerceAtMost(limitHeightPx)
+        // Ширина двух страниц чётная, чтобы левая и правая были одинаковыми
+        // до пикселя и разбивка шла по одной и той же ширине.
+        val pageWidthPx = ((spreadWidthPx - insetXPx * 2).coerceAtLeast(2)) / 2
+        spreadWidthPx = pageWidthPx * 2 + insetXPx * 2
+        spreadHeightPx = (spreadWidthPx / BookAspect).roundToInt().coerceAtMost(limitHeightPx)
+        val pageHeightPx = (spreadHeightPx - insetTopPx - insetBottomPx).coerceAtLeast(1)
+        val marginHPx = with(localDensity) { settings.pageMarginHorizontal.dp.roundToPx() }
+        val marginVPx = with(localDensity) { settings.pageMarginVertical.dp.roundToPx() }
+        val gutterPx = with(localDensity) { BookGutterExtra.roundToPx() }
+        val footerPx = with(localDensity) { BookPageFooter.roundToPx() }
+        val contentWidthPx = (pageWidthPx - marginHPx * 2 - gutterPx).coerceAtLeast(1)
+        val contentHeightPx = (pageHeightPx - marginVPx * 2 - footerPx).coerceAtLeast(1)
+        val spreadWidth = with(localDensity) { spreadWidthPx.toDp() }
+        val spreadHeight = with(localDensity) { spreadHeightPx.toDp() }
+        val pageWidth = with(localDensity) { pageWidthPx.toDp() }
+        val pageHeight = with(localDensity) { pageHeightPx.toDp() }
+        val contentWidth = with(localDensity) { contentWidthPx.toDp() }
+        val contentHeight = with(localDensity) { contentHeightPx.toDp() }
+        val insetXDp = with(localDensity) { insetXPx.toDp() }
+        val insetTopDp = with(localDensity) { insetTopPx.toDp() }
+        val pageAreaWidth = with(localDensity) { (pageWidthPx * 2).toDp() }
         val spreads = remember(pages) { buildBookSpreads(pages) }
 
         fun cancelTurn() {
@@ -586,8 +612,8 @@ internal fun BookReader(
                 val edgeZonePx = with(localDensity) { edgeZone.toPx() }
                 Box(
                     Modifier
-                        .offset(x = BookPageInsetX, y = BookPageInsetTop)
-                        .size(spreadWidth - BookPageInsetX * 2, pageHeight)
+                        .offset(x = insetXDp, y = insetTopDp)
+                        .size(pageAreaWidth, pageHeight)
                         // Двойной щелчок по середине разворота, не по краям страниц,
                         // переключает оконный и полноэкранный режим.
                         .pointerInput(edgeZonePx) {
@@ -901,11 +927,22 @@ private fun BookPageFace(
     onBookmarkRibbon: (Bookmark) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val marginH = settings.pageMarginHorizontal.dp
-    val marginV = settings.pageMarginVertical.dp
-    val innerPadding = marginH + BookGutterExtra
-    val startPadding = if (isRightPage) innerPadding else marginH
-    val endPadding = if (isRightPage) marginH else innerPadding
+    val density = LocalDensity.current
+    // Отступы переводим в целые пиксели, чтобы фактическая ширина/высота
+    // текста на странице точно совпадала с той, по которой шла разбивка.
+    val marginHPx = with(density) { settings.pageMarginHorizontal.dp.roundToPx() }
+    val marginVPx = with(density) { settings.pageMarginVertical.dp.roundToPx() }
+    val gutterPx = with(density) { BookGutterExtra.roundToPx() }
+    val footerPx = with(density) { BookPageFooter.roundToPx() }
+    val innerPaddingPx = marginHPx + gutterPx
+    val startPaddingPx = if (isRightPage) innerPaddingPx else marginHPx
+    val endPaddingPx = if (isRightPage) marginHPx else innerPaddingPx
+    val startPadding = with(density) { startPaddingPx.toDp() }
+    val endPadding = with(density) { endPaddingPx.toDp() }
+    val topPadding = with(density) { marginVPx.toDp() }
+    val bottomPadding = with(density) { (marginVPx + footerPx).toDp() }
+    val marginH = with(density) { marginHPx.toDp() }
+    val innerPadding = with(density) { innerPaddingPx.toDp() }
     val shape = if (isRightPage) {
         RoundedCornerShape(topStart = 0.dp, topEnd = 5.dp, bottomEnd = 5.dp, bottomStart = 0.dp)
     } else {
@@ -939,8 +976,8 @@ private fun BookPageFace(
                     .padding(
                         start = startPadding,
                         end = endPadding,
-                        top = marginV,
-                        bottom = marginV + BookPageFooter,
+                        top = topPadding,
+                        bottom = bottomPadding,
                     ),
             ) {
                 PageLeaf(

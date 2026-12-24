@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -85,6 +86,9 @@ class AppState(val scope: CoroutineScope) {
 
     private var pushJob: Job? = null
     private var lastDriveProgressSyncAt = 0L
+    private var autoSyncJob: Job? = null
+    private var lastFullSyncAttemptAt = 0L
+    private var fullSyncRunning = false
 
     val readingBook: Book? get() = readingBookId?.let { id -> books.firstOrNull { it.id == id } }
 
@@ -126,6 +130,43 @@ class AppState(val scope: CoroutineScope) {
     fun driveProgressConfigured(): Boolean {
         val drive = settings.drive
         return drive.enabled && drive.syncProgress && drive.refreshToken.isNotBlank()
+    }
+
+    /**
+     * Автоматическая полная синхронизация Google Drive: при запуске приложения и
+     * далее раз в [DRIVE_AUTO_SYNC_INTERVAL_MS]. Ошибки фоновой синхронизации молчат.
+     */
+    fun startDriveAutoSync() {
+        if (autoSyncJob?.isActive == true) return
+        autoSyncJob = scope.launch {
+            while (isActive) {
+                requestDriveFullSync(force = true)
+                delay(DRIVE_AUTO_SYNC_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** Полная синхронизация при возврате фокуса в окно, не чаще раза в минуту. */
+    fun requestDriveSyncOnFocus() {
+        scope.launch { requestDriveFullSync(force = false) }
+    }
+
+    private suspend fun requestDriveFullSync(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastFullSyncAttemptAt < DRIVE_FOCUS_SYNC_COOLDOWN_MS) return
+        val drive = settingsStore.current.drive
+        val hasKinds = drive.syncLibrary || drive.syncSettings || drive.syncProgress ||
+            drive.syncStats || drive.syncNotes
+        if (!drive.enabled || drive.refreshToken.isBlank() || !hasKinds) return
+        if (drive.syncSettings && drive.syncCredentials && drive.encryptionPassword.isBlank()) return
+        if (fullSyncRunning) return
+        fullSyncRunning = true
+        lastFullSyncAttemptAt = now
+        try {
+            withContext(Dispatchers.IO) { driveSync.sync() }
+        } finally {
+            fullSyncRunning = false
+        }
     }
 
     fun showMessage(
@@ -326,6 +367,9 @@ class AppState(val scope: CoroutineScope) {
     private companion object {
         const val PUSH_DELAY_MS = 4_000L
         const val DRIVE_PROGRESS_INTERVAL_MS = 10_000L
+        /** Как в Android: полная синхронизация в фоне не чаще раза в 15 минут. */
+        const val DRIVE_AUTO_SYNC_INTERVAL_MS = 15 * 60_000L
+        const val DRIVE_FOCUS_SYNC_COOLDOWN_MS = 60_000L
     }
 }
 

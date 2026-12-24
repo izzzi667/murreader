@@ -1,5 +1,6 @@
 package com.reader.app.desktop
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +21,16 @@ import com.reader.app.desktop.DesktopReaderMode
 import com.reader.app.desktop.readerMode
 import com.reader.app.ui.theme.ReaderAppTheme
 import java.awt.Dimension
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 
 fun main() = application {
     val scope = rememberCoroutineScope()
     val state = remember { AppState(scope) }
-    LaunchedEffect(Unit) { state.statsStore.onAppForeground() }
+    LaunchedEffect(Unit) {
+        state.statsStore.onAppForeground()
+        state.startDriveAutoSync()
+    }
     val initial = state.settingsStore.current
     var fullscreen by remember { mutableStateOf(false) }
     val windowState = rememberWindowState(
@@ -70,6 +76,16 @@ fun main() = application {
             }
         },
     ) {
+        // При возврате фокуса в окно подтягиваем свежие данные с Google Drive.
+        DisposableEffect(window) {
+            val focusListener = object : WindowAdapter() {
+                override fun windowGainedFocus(e: WindowEvent?) {
+                    state.requestDriveSyncOnFocus()
+                }
+            }
+            window.addWindowFocusListener(focusListener)
+            onDispose { window.removeWindowFocusListener(focusListener) }
+        }
         // В книжном развороте не даём сжать окно до размера, где страницы уже нечитаемы.
         val density = LocalDensity.current
         LaunchedEffect(state.readingBookId, state.settings.readerMode) {

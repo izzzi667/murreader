@@ -28,8 +28,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,11 +113,7 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
                 }
                 Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }
-            ScrollableTabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
-                }
-            }
+            SettingsTabs(tabs, tab) { tab = it }
             Column(
                 Modifier
                     .weight(1f)
@@ -139,6 +133,25 @@ fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
                     9 -> AboutSettings(state)
                 }
             }
+        }
+    }
+}
+
+/** Вкладки настроек в несколько строк: переносятся по ширине без горизонтальной прокрутки. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.padding(horizontal = 24.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        tabs.forEachIndexed { index, title ->
+            FilterChip(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                label = { Text(title) },
+            )
         }
     }
 }
@@ -534,16 +547,27 @@ private fun SyncSettings(state: AppState) {
     Text(
         "Общая скрытая папка приложения на Google Диске. Формат совместим с Android-версией: " +
             "библиотека с файлами книг и обложками, настройки чтения, прогресс, статистика и достижения, " +
-            "заметки и фотоцитаты. Нужен OAuth-клиент типа «Desktop app» из Google Cloud Console.",
+            "заметки и фотоцитаты.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 8.dp),
     )
-    SettingTextField("Client ID", drive.clientId) { value ->
-        state.updateSettings { it.copy(drive = drive.copy(clientId = value.trim())) }
-    }
-    SettingTextField("Client secret", drive.clientSecret, password = true) { value ->
-        state.updateSettings { it.copy(drive = drive.copy(clientSecret = value.trim())) }
+    val canConnect = state.driveAuth.hasClient(drive)
+    // Поля клиента показываются только в сборке без встроенных OAuth-ключей.
+    if (!canConnect) {
+        SettingTextField("Client ID", drive.clientId) { value ->
+            state.updateSettings { it.copy(drive = drive.copy(clientId = value.trim())) }
+        }
+        SettingTextField("Client secret", drive.clientSecret, password = true) { value ->
+            state.updateSettings { it.copy(drive = drive.copy(clientSecret = value.trim())) }
+        }
+        Text(
+            "В сборку не встроен OAuth-клиент Desktop app. Укажите Client ID и Client secret " +
+                "из Google Cloud Console (тип приложения — Desktop app).",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
     }
     SettingTextField(
         "Пароль шифрования снапшотов (необязательно)",
@@ -554,19 +578,20 @@ private fun SyncSettings(state: AppState) {
     }
     if (drive.refreshToken.isBlank()) {
         Button(
-            enabled = !driveBusy && drive.clientId.isNotBlank(),
+            enabled = !driveBusy && canConnect,
             onClick = {
                 driveBusy = true
+                authUrl = null
                 driveMessage = "Ожидаем подтверждения в браузере…"
                 scope.launch {
-                    state.driveAuth.connect(drive.clientId, drive.clientSecret, { authUrl = it })
+                    state.driveAuth.connect { authUrl = it }
                         .onSuccess { driveMessage = "Google Drive подключён" }
                         .onFailure { driveMessage = "Не удалось подключить: ${it.message}" }
                     driveBusy = false
                 }
             },
             modifier = Modifier.padding(top = 8.dp),
-        ) { Text("Подключить Google Drive") }
+        ) { Text("Войти через Google") }
     } else {
         Row(
             Modifier.padding(top = 8.dp),

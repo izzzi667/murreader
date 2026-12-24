@@ -83,6 +83,8 @@ internal object DesktopSecretStore {
             refreshToken = encrypt(settings.drive.refreshToken),
             accessToken = encrypt(settings.drive.accessToken),
             encryptionPassword = encrypt(settings.drive.encryptionPassword),
+            // В базе слияния настроек могут лежать ключи API и пароли OPDS/KOSync.
+            settingsSyncBase = settings.drive.settingsSyncBase.mapValues { encrypt(it.value) },
         ),
         opdsCatalogs = settings.opdsCatalogs.map { catalog ->
             catalog.copy(password = encrypt(catalog.password))
@@ -103,6 +105,7 @@ internal object DesktopSecretStore {
             refreshToken = decrypt(settings.drive.refreshToken),
             accessToken = decrypt(settings.drive.accessToken),
             encryptionPassword = decrypt(settings.drive.encryptionPassword),
+            settingsSyncBase = settings.drive.settingsSyncBase.mapValues { decrypt(it.value) },
         ),
         opdsCatalogs = settings.opdsCatalogs.map { catalog ->
             catalog.copy(password = decrypt(catalog.password))

@@ -224,14 +224,28 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
         persist()
     }
 
-    /** Записывает прогресс, пришедший с другого устройства (KOSync/Drive). */
+    /** Файл книги в `books/`; запись прогресса не зависит от вёрстки. */
     fun applyRemote(bookId: String, position: BookPosition, percent: Float, updatedAt: Long) {
+        applyRemote(bookId, position, position, percent, updatedAt)
+    }
+
+    /**
+     * Записывает прогресс, пришедший с другого устройства (KOSync/Drive),
+     * сохраняя раздельные позиции прокрутки и страниц, если они заданы.
+     */
+    fun applyRemote(
+        bookId: String,
+        scrollPosition: BookPosition?,
+        pagePosition: BookPosition?,
+        percent: Float,
+        updatedAt: Long,
+    ) {
         val old = _all.value[bookId] ?: LocalProgress()
         if (updatedAt < old.updatedAt) return
         _all.update {
             it + (bookId to old.copy(
-                scroll = position,
-                page = position,
+                scroll = scrollPosition ?: old.scroll,
+                page = pagePosition ?: old.page,
                 percent = percent.coerceIn(0f, 1f),
                 updatedAt = updatedAt,
             ))
@@ -412,8 +426,10 @@ class DesktopLibrary(
 
     fun booksFile(book: Book): File = File(booksDir, safeFileName(book.fileName, "book_${book.id.hashCode()}.bin"))
 
+    fun coverFileByName(name: String): File = File(coversDir, safeFileName(name, "cover.img"))
+
     fun coverFile(book: Book): File? =
-        book.coverFileName?.let { File(coversDir, safeFileName(it, "cover.img")) }?.takeIf { it.exists() }
+        book.coverFileName?.let(::coverFileByName)?.takeIf { it.exists() }
 
     suspend fun importFiles(files: List<File>): List<ImportResult> = withContext(Dispatchers.IO) {
         val results = files.map { file ->
@@ -517,7 +533,9 @@ class DesktopLibrary(
     }
 
     fun update(book: Book) {
-        commit(_books.value.map { if (it.id == book.id) book else it })
+        // Любая правка записи книги должна быть новее чужой копии при слиянии библиотеки.
+        val updated = book.copy(updatedAt = System.currentTimeMillis())
+        commit(_books.value.map { if (it.id == updated.id) updated else it })
     }
 
     fun saveCover(book: Book, bytes: ByteArray): Book {
@@ -531,6 +549,29 @@ class DesktopLibrary(
 
     fun replaceAll(books: List<Book>) = commit(books)
 
+    /**
+     * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг
+     * и обложек, которые были удалены или переименованы на другом устройстве.
+     */
+    fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>) {
+        val existing = _books.value
+        val existingById = existing.associateBy { it.id }
+        val finalIds = books.map { it.id }.toSet()
+        (removedIds + existingById.keys.filter { it !in finalIds }).forEach { id ->
+            val old = existingById[id] ?: return@forEach
+            booksFile(old).delete()
+            coverFile(old)?.delete()
+        }
+        books.forEach { book ->
+            val old = existingById[book.id] ?: return@forEach
+            if (old.fileName != book.fileName) booksFile(old).delete()
+            if (old.coverFileName != null && old.coverFileName != book.coverFileName) {
+                old.coverFileName?.let(::coverFileByName)?.delete()
+            }
+        }
+        commit(books)
+    }
+
     /** Записывает файл книги, пришедший с другого устройства. */
     fun writeBookFile(book: Book, source: File) {
         booksDir.mkdirs()
@@ -543,7 +584,11 @@ class DesktopLibrary(
     /** Записывает файл обложки с другим устройств. */
     fun writeCoverFile(name: String, bytes: ByteArray) {
         coversDir.mkdirs()
-        File(coversDir, safeFileName(name, "cover.img")).writeBytes(bytes)
+        val target = coverFileByName(name)
+        val tmp = File(coversDir, "${target.name}.tmp")
+        tmp.writeBytes(bytes)
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        restrictToOwner(target)
     }
 
     private fun readIndex(): List<Book> {

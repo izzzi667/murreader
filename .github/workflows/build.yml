@@ -134,7 +134,12 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      # Встроенный OAuth-клиент Desktop app, чтобы вход в Google Drive был одной кнопкой.
+      # Секреты необязательны: без них сборка работает, но ключи придётся вводить вручную.
       - name: Run desktop tests and build DEB
+        env:
+          MURREADER_GOOGLE_CLIENT_ID: ${{ secrets.MURREADER_GOOGLE_CLIENT_ID }}
+          MURREADER_GOOGLE_CLIENT_SECRET: ${{ secrets.MURREADER_GOOGLE_CLIENT_SECRET }}
         run: ./gradlew :desktop:test :desktop:packageDeb :desktop:createDistributable
 
       - name: Collect Linux packages
@@ -201,6 +206,9 @@ jobs:
 
       - name: Package application
         shell: bash
+        env:
+          MURREADER_GOOGLE_CLIENT_ID: ${{ secrets.MURREADER_GOOGLE_CLIENT_ID }}
+          MURREADER_GOOGLE_CLIENT_SECRET: ${{ secrets.MURREADER_GOOGLE_CLIENT_SECRET }}
         run: ./gradlew ${{ matrix.task }}
 
       - name: Show packaging logs on failure

@@ -13,6 +13,7 @@ local.properties
 captures/
 
 # Signing secrets
+.google-oauth.properties
 keystore/
 keystore.properties
 *.jks

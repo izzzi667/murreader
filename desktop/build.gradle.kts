@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -7,10 +8,55 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
+// Встроенный OAuth-клиент типа «Desktop app» для входа в Google Drive одной кнопкой.
+// Локально ключи берутся из .google-oauth.properties (в .gitignore), в CI — из
+// переменных окружения MURREADER_GOOGLE_CLIENT_ID / MURREADER_GOOGLE_CLIENT_SECRET.
+// Если ключей нет, приложение всё равно собирается: поля клиента остаются в настройках.
+val oauthProps = Properties().apply {
+    val file = rootProject.file(".google-oauth.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+val embeddedClientId = (
+    oauthProps.getProperty("clientId") ?: System.getenv("MURREADER_GOOGLE_CLIENT_ID") ?: ""
+).trim()
+val embeddedClientSecret = (
+    oauthProps.getProperty("clientSecret") ?: System.getenv("MURREADER_GOOGLE_CLIENT_SECRET") ?: ""
+).trim()
+val oauthSourceDir = layout.buildDirectory.dir("generated/oauth/kotlin")
+
+val generateOAuthConfig = tasks.register("generateOAuthConfig") {
+    val outputDir = oauthSourceDir
+    val clientId = embeddedClientId
+    val clientSecret = embeddedClientSecret
+    inputs.property("oauthConfigured", clientId.isNotEmpty())
+    inputs.property("oauthDigest", (clientId + ":" + clientSecret).hashCode())
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().file("com/reader/app/desktop/EmbeddedOAuth.kt").asFile
+        file.parentFile.mkdirs()
+        fun esc(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        file.writeText(
+            """
+            |package com.reader.app.desktop
+            |
+            |/** Встроенный OAuth-клиент Desktop app (генерируется сборкой). */
+            |internal object EmbeddedOAuth {
+            |    const val CLIENT_ID: String = "${esc(clientId)}"
+            |    const val CLIENT_SECRET: String = "${esc(clientSecret)}"
+            |
+            |    /** Ключи встроены в сборку — вход доступен одной кнопкой. */
+            |    val configured: Boolean get() = CLIENT_ID.isNotBlank()
+            |}
+            |""".trimMargin(),
+        )
+    }
+}
+
 // Десктопное приложение переиспользует парсеры и чистую JVM-логику Android-приложения
 // прямо из его исходников: одни и те же файлы компилируются в обоих модулях.
 sourceSets {
     main {
+        kotlin.srcDir(oauthSourceDir)
         kotlin.srcDir("../app/src/main/java")
         kotlin.include(
             "com/reader/app/desktop/**",
@@ -79,6 +125,10 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.named("compileKotlin") {
+    dependsOn(generateOAuthConfig)
+}
+
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
@@ -104,6 +154,8 @@ compose.desktop {
         mainClass = "com.reader.app.desktop.MainKt"
 
         nativeDistributions {
+            // Локальный OAuth-сервер входа в Google Drive использует com.sun.net.httpserver.
+            modules("jdk.httpserver")
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "MurReader"
             packageVersion = appVersion
@@ -117,6 +169,49 @@ compose.desktop {
             // MSI на Windows ANSI-совместим (WiX LGHT0311 при кириллице), поэтому описание ASCII.
             description = "MurReader - cozy ebook reader"
             vendor = "MurReader"
+        }
+    }
+}
+
+// На Linux нативный jpackage-лаунчер порождает вспомогательный процесс, который
+// при выходе падает в libapplauncher (core dump в systemd-coredump на каждом запуске).
+// Заменяем его небольшой обёрткой, запускающей JVM напрямую из runtime приложения,
+// и кладём туда же стандартный launcher `java` из JDK сборки.
+if (System.getProperty("os.name").lowercase().contains("linux")) {
+    tasks.configureEach {
+        if (name == "createDistributable") {
+            doLast {
+                val appDir = layout.buildDirectory
+                    .dir("compose/binaries/main/app/MurReader")
+                    .get().asFile
+                val appLib = File(appDir, "lib/app")
+                val runtimeBin = File(appDir, "lib/runtime/bin")
+                val jdkJava = File(System.getProperty("java.home"), "bin/java")
+                check(jdkJava.isFile) { "Не найден launcher java: $jdkJava" }
+                runtimeBin.mkdirs()
+                val runtimeJava = File(runtimeBin, "java")
+                jdkJava.copyTo(runtimeJava, overwrite = true)
+                runtimeJava.setExecutable(true)
+
+                val launcher = File(appDir, "bin/MurReader")
+                check(launcher.isFile) { "Не найден launcher jpackage: $launcher" }
+                launcher.writeText(
+                    """
+                    |#!/bin/sh
+                    |# Запуск JVM напрямую: обход нативного jpackage-лаунчера,
+                    |# который на Linux оставляет core dump при выходе.
+                    |APPDIR="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
+                    |exec "${'$'}APPDIR/lib/runtime/bin/java" \
+                    |  -Djpackage.app-version=$appVersion \
+                    |  -Dcompose.application.resources.dir="${'$'}APPDIR/lib/app/resources" \
+                    |  -Dcompose.application.configure.swing.globals=true \
+                    |  -Dskiko.library.path="${'$'}APPDIR/lib/app" \
+                    |  -cp "${'$'}APPDIR/lib/app/*" \
+                    |  com.reader.app.desktop.MainKt "${'$'}@"
+                    |""".trimMargin(),
+                )
+                launcher.setExecutable(true)
+            }
         }
     }
 }

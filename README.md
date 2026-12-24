@@ -166,6 +166,13 @@ GitHub, ручная резервная копия, OPDS с обложками �
 автосинхронизацией прогресса и шифрованием секретов в `settings.json`). Подробности и
 текущее состояние функций — в `AGENTS.md`.
 
+Вход в Google Drive на десктопе — одна кнопка «Войти через Google»: OAuth-клиент типа
+Desktop app встраивается при сборке из `.google-oauth.properties` (локально, файл в
+`.gitignore`, ключи `clientId`/`clientSecret`) или переменных окружения
+`MURREADER_GOOGLE_CLIENT_ID` / `MURREADER_GOOGLE_CLIENT_SECRET` (в CI — одноимённые
+секреты репозитория). Без встроенного клиента поля Client ID/secret можно заполнить
+вручную в настройках.
+
 ## Структура проекта
 
 - `app/src/main/java/com/reader/app/data` — модели, настройки DataStore, репозитории,

@@ -26,12 +26,24 @@ class DriveAuthRequiredException(message: String = "Требуется подк�
  * OAuth 2.0 для десктопа: локальный HTTP-сервер на 127.0.0.1 принимает код
  * подтверждения из браузера, затем код меняется на токены Google.
  *
- * Клиент OAuth создаётся пользователем в Google Cloud Console (тип «Desktop app»),
- * его id и секрет хранятся в настройках. Refresh-токен позволяет обновлять
- * access-токен без повторного входа в браузере.
+ * По умолчанию используется встроенный OAuth-клиент типа «Desktop app»
+ * ([EmbeddedOAuth]); поля в настройках нужны только как переопределение.
+ * Refresh-токен позволяет обновлять access-токен без повторного входа в браузере.
  */
 class DriveAuth(private val settingsStore: DesktopSettingsStore) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Фактический Client ID: из настроек, иначе встроенный. */
+    fun effectiveClientId(drive: DriveSettings = settingsStore.current.drive): String =
+        drive.clientId.trim().ifBlank { EmbeddedOAuth.CLIENT_ID }
+
+    /** Фактический Client secret: из настроек, иначе встроенный. */
+    fun effectiveClientSecret(drive: DriveSettings = settingsStore.current.drive): String =
+        drive.clientSecret.trim().ifBlank { EmbeddedOAuth.CLIENT_SECRET }
+
+    /** Можно ли войти одной кнопкой без ручного ввода ключей клиента. */
+    fun hasClient(drive: DriveSettings = settingsStore.current.drive): Boolean =
+        effectiveClientId(drive).isNotBlank()
 
     /** Токен из памяти/настроек, если он ещё не истёк. */
     fun peekToken(): String? {
@@ -49,8 +61,8 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
         val response = postForm(
             TOKEN_URL,
             mapOf(
-                "client_id" to drive.clientId,
-                "client_secret" to drive.clientSecret,
+                "client_id" to effectiveClientId(drive),
+                "client_secret" to effectiveClientSecret(drive),
                 "refresh_token" to drive.refreshToken,
                 "grant_type" to "refresh_token",
             ),
@@ -66,9 +78,17 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
     }
 
     /**
-     * Запускает вход через браузер. [onUrl] получает адрес согласия, если браузер
-     * открыть не удалось (или нужно показать его пользователю) — его можно скопировать.
+     * Запускает вход через браузер. [onUrl] получает адрес согласия только если
+     * автоматически открыть браузер не удалось — тогда его можно скопировать.
      */
+    /**
+     * Вход одной кнопкой: использует встроенный или заданный в настройках OAuth-клиент.
+     */
+    suspend fun connect(onUrl: (String) -> Unit): Result<String> {
+        val drive = settingsStore.current.drive
+        return connect(effectiveClientId(drive), effectiveClientSecret(drive), onUrl)
+    }
+
     suspend fun connect(
         clientId: String,
         clientSecret: String,
@@ -117,12 +137,16 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
                 "&prompt=consent" +
                 "&code_challenge=" + enc(challenge) +
                 "&code_challenge_method=S256"
-            onUrl(url)
-            runCatching {
+            val opened = runCatching {
                 if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                     Desktop.getDesktop().browse(URI(url))
+                    true
+                } else {
+                    false
                 }
-            }
+            }.getOrDefault(false)
+            // Ссылку показываем только как запасной вариант, если браузер не открылся.
+            if (!opened) onUrl(url)
             val authCode = withTimeout(5 * 60_000L) { code.await() }
             val response = postForm(
                 TOKEN_URL,
