@@ -97,6 +97,7 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
         if (clientId.isBlank()) return@withContext Result.failure(IOException("Не заполнен Client ID"))
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val code = CompletableDeferred<String>()
+        val state = randomToken()
         server.createContext("/") { exchange ->
             val params = (exchange.requestURI.rawQuery ?: "")
                 .split('&')
@@ -106,18 +107,30 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
                     key to URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8)
                 }
             val html = when {
+                !MessageDigest.isEqual(
+                    params["state"].orEmpty().toByteArray(Charsets.UTF_8),
+                    state.toByteArray(Charsets.UTF_8),
+                ) -> {
+                    exchange.sendResponseHeaders(400, -1)
+                    return@createContext
+                }
                 params["code"] != null -> {
                     code.complete(params.getValue("code"))
                     "<h2>Мурридер подключён к Google Drive</h2><p>Можно закрыть это окно и вернуться в приложение.</p>"
                 }
                 params["error"] != null -> {
-                    code.completeExceptionally(IOException(params["error"]))
-                    "<h2>Доступ не выдан</h2><p>${params["error"]}</p>"
+                    code.completeExceptionally(IOException("Google не выдал доступ"))
+                    "<h2>Доступ не выдан</h2>"
                 }
-                else -> "<h2>Ожидание подтверждения…</h2>"
+                else -> {
+                    exchange.sendResponseHeaders(400, -1)
+                    return@createContext
+                }
             }
             val bytes = html.toByteArray(Charsets.UTF_8)
             exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            exchange.responseHeaders.add("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -136,7 +149,8 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
                 "&access_type=offline" +
                 "&prompt=consent" +
                 "&code_challenge=" + enc(challenge) +
-                "&code_challenge_method=S256"
+                "&code_challenge_method=S256" +
+                "&state=" + enc(state)
             val opened = runCatching {
                 if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                     Desktop.getDesktop().browse(URI(url))
@@ -186,6 +200,30 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
     }
 
     fun disconnect() {
+        val drive = settingsStore.current.drive
+        val token = drive.refreshToken.ifBlank { drive.accessToken }
+        // Сначала отзываем доступ у Google: локальное удаление токена само по себе
+        // не закрывает доступ его сохранённой копии.
+        if (token.isNotBlank()) {
+            val connection = (URI(REVOKE_URL).toURL().openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            }
+            try {
+                val body = "token=${enc(token)}".toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
+                val code = connection.responseCode
+                if (code !in 200..299 && code != 400) {
+                    throw IOException("Google не отозвал доступ (HTTP $code). Отзовите его в настройках аккаунта.")
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
         settingsStore.update {
             it.copy(drive = it.drive.copy(refreshToken = "", accessToken = "", accessTokenExpiresAt = 0L))
         }
@@ -234,5 +272,6 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
         const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
         private const val AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
         private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
+        private const val REVOKE_URL = "https://oauth2.googleapis.com/revoke"
     }
 }

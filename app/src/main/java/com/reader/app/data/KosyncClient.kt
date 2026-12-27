@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 /** Ответ KOSync-сервера с ошибкой: код нужен, чтобы UI подсказал причину. */
@@ -85,7 +86,11 @@ class KosyncClient(
     ): String {
         val base = normalizeServerUrl(serverUrl)
         if (base.isBlank()) throw IOException("Не указан адрес сервера")
+        val origin = URI(base)
         val connection = URL(base + path).openConnection() as HttpURLConnection
+        // Не следуем редиректам автоматически: HttpURLConnection может переслать
+        // X-Auth-Key на другой сервер или при переходе HTTPS → HTTP.
+        connection.instanceFollowRedirects = false
         try {
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
@@ -100,13 +105,24 @@ class KosyncClient(
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val code = connection.responseCode
+            if (code in 300..399) {
+                val target = connection.getHeaderField("Location")?.let { origin.resolve(it) }
+                if (target == null || target.scheme != origin.scheme || target.host != origin.host ||
+                    target.effectivePort() != origin.effectivePort()
+                ) {
+                    throw IOException("Небезопасный редирект KOSync: проверьте адрес сервера")
+                }
+                throw IOException("KOSync возвращает редирект; укажите конечный HTTPS-адрес сервера")
+            }
             if (code !in 200..299) {
                 val detail = runCatching {
                     connection.errorStream?.bufferedReader()?.use { it.readText().take(300) }
                 }.getOrNull()
                 throw KosyncHttpException(code, detail)
             }
-            return connection.inputStream.use { it.bufferedReader().readText() }
+            return connection.inputStream.use { input ->
+                input.bufferedReader().readLimited(MAX_RESPONSE_CHARS)
+            }
         } finally {
             connection.disconnect()
         }
@@ -141,6 +157,25 @@ class KosyncClient(
         private const val ACCEPT = "application/vnd.koreader.v1+json"
     }
 }
+
+private fun URI.effectivePort(): Int = when {
+    port >= 0 -> port
+    scheme.equals("https", ignoreCase = true) -> 443
+    else -> 80
+}
+
+private fun java.io.Reader.readLimited(limit: Int): String {
+    val buffer = CharArray(8192)
+    val result = StringBuilder()
+    while (true) {
+        val read = read(buffer, 0, minOf(buffer.size, limit - result.length + 1))
+        if (read < 0) return result.toString()
+        result.append(buffer, 0, read)
+        if (result.length > limit) throw IOException("Слишком большой ответ KOSync")
+    }
+}
+
+private const val MAX_RESPONSE_CHARS = 1024 * 1024
 
 /** Адрес сервера без хвостового слэша; без схемы считаем, что это https. */
 fun normalizeServerUrl(url: String): String {

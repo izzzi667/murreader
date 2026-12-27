@@ -211,6 +211,7 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
 
     fun get(bookId: String): LocalProgress? = _all.value[bookId]
 
+    @Synchronized
     fun save(bookId: String, position: BookPosition, isPageMode: Boolean, percent: Float) {
         val old = _all.value[bookId] ?: LocalProgress()
         // Позиция не зависит от вёрстки, поэтому обе формы хранят последнее место:
@@ -234,6 +235,7 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
      * Записывает прогресс, пришедший с другого устройства (KOSync/Drive),
      * сохраняя раздельные позиции прокрутки и страниц, если они заданы.
      */
+    @Synchronized
     fun applyRemote(
         bookId: String,
         scrollPosition: BookPosition?,
@@ -242,7 +244,9 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
         updatedAt: Long,
     ) {
         val old = _all.value[bookId] ?: LocalProgress()
-        if (updatedAt < old.updatedAt) return
+        // Пока сеть скачивала снапшот, пользователь мог уйти дальше. Такая локальная
+        // позиция новее удалённой и не должна быть перезаписана её устаревшими полями.
+        if (updatedAt <= old.updatedAt) return
         _all.update {
             it + (bookId to old.copy(
                 scroll = scrollPosition ?: old.scroll,
@@ -266,9 +270,13 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
         persist()
     }
 
-    /** Сбрасывает прогресс книги (пометить непрочитанной). */
+    /**
+     * Помечает книгу непрочитанной. Нулевой процент со свежим временем синхронизируется,
+     * а сохранённая позиция позволяет начать повторное чтение с прежнего места.
+     */
     fun clear(bookId: String) {
-        _all.update { it - bookId }
+        val old = _all.value[bookId] ?: LocalProgress()
+        _all.update { it + (bookId to old.copy(percent = 0f, updatedAt = System.currentTimeMillis())) }
         persist()
     }
 
@@ -554,23 +562,36 @@ class DesktopLibrary(
      * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг
      * и обложек, которые были удалены или переименованы на другом устройстве.
      */
-    fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>) {
+    @Synchronized
+    fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>, remoteBooks: List<Book> = emptyList()) {
         val existing = _books.value
+        val remoteById = remoteBooks.associateBy { it.id }
         val existingById = existing.associateBy { it.id }
+        val currentById = existingById.filter { (id, current) ->
+            remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
+        }
         val finalIds = books.map { it.id }.toSet()
         (removedIds + existingById.keys.filter { it !in finalIds }).forEach { id ->
             val old = existingById[id] ?: return@forEach
             booksFile(old).delete()
             coverFile(old)?.delete()
         }
-        books.forEach { book ->
+        books.filter { book ->
+            currentById[book.id]?.let {
+                it.fileName == book.fileName && it.coverFileName == book.coverFileName
+            } != true
+        }.forEach { book ->
             val old = existingById[book.id] ?: return@forEach
             if (old.fileName != book.fileName) booksFile(old).delete()
             if (old.coverFileName != null && old.coverFileName != book.coverFileName) {
                 old.coverFileName?.let(::coverFileByName)?.delete()
             }
         }
-        commit(books)
+        commit(books.map { book ->
+            currentById[book.id]?.takeIf {
+                it.fileName == book.fileName && it.coverFileName == book.coverFileName
+            }?.copy(contentHash = book.contentHash) ?: book
+        })
     }
 
     /** Записывает файл книги, пришедший с другого устройства. */

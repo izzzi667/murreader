@@ -14,6 +14,35 @@ import java.nio.charset.StandardCharsets
 /** Ошибка Google Drive REST API с HTTP-кодом и кратким телом ответа. */
 class DriveHttpException(val code: Int, val detail: String? = null) : IOException("Google Drive HTTP $code")
 
+private fun java.io.Reader.readLimited(limit: Int): String {
+    val buffer = CharArray(8192)
+    val result = StringBuilder()
+    while (true) {
+        val read = read(buffer, 0, minOf(buffer.size, limit - result.length + 1))
+        if (read < 0) return result.toString()
+        result.append(buffer, 0, read)
+        if (result.length > limit) throw IOException("Слишком большой ответ Google Drive")
+    }
+}
+
+private const val MAX_TEXT_RESPONSE_CHARS = 16 * 1024 * 1024
+
+/** Ответ транспорта на PATCH-запрос. */
+class DriveHttpResponse(
+    val code: Int,
+    val headers: Map<String, List<String>> = emptyMap(),
+    val body: String = "",
+) {
+    fun header(name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
+}
+
+/**
+ * PATCH-отправитель для платформ, где HttpURLConnection не поддерживает этот метод
+ * (десктопный JDK бросает «Invalid HTTP method: PATCH»).
+ */
+typealias DrivePatchSender = (url: String, headers: Map<String, String>, body: ByteArray) -> DriveHttpResponse
+
 /** Файл в скрытой папке приложения на Google Диске. */
 data class DriveSyncFile(
     val id: String,
@@ -30,6 +59,7 @@ data class DriveSyncFile(
 class DriveClient(
     private val cacheDir: File,
     private val tokenProvider: () -> String? = { DriveAuthManager.peekToken() },
+    private val patchSender: DrivePatchSender? = null,
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -130,25 +160,45 @@ class DriveClient(
         } else {
             "$UPLOAD_BASE/files/${enc(updateId)}?uploadType=resumable&fields=id,name"
         }
-        val connection = open(
-            if (updateId == null) "POST" else "PATCH",
-            initiateUrl,
-            token = token,
-            contentType = "application/json; charset=utf-8",
-        )
+        val bytes = metadata.toByteArray(Charsets.UTF_8)
         var location: String?
-        try {
-            connection.doOutput = true
-            connection.setRequestProperty("X-Upload-Content-Type", mimeType)
-            connection.setRequestProperty("X-Upload-Content-Length", file.length().toString())
-            val bytes = metadata.toByteArray(Charsets.UTF_8)
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw errorOf(connection, code)
-            location = connection.getHeaderField("Location")
-        } finally {
-            connection.disconnect()
+        if (updateId != null && patchSender != null) {
+            val headers = mutableMapOf(
+                "Accept" to "application/json",
+                "User-Agent" to USER_AGENT,
+                "Authorization" to "Bearer $token",
+                "Content-Type" to "application/json; charset=utf-8",
+                "X-Upload-Content-Type" to mimeType,
+                "X-Upload-Content-Length" to file.length().toString(),
+            )
+            val reply = patchSender(initiateUrl, headers, bytes)
+            if (reply.code == 401) {
+                DriveAuthManager.clearToken()
+                throw DriveAuthRequiredException("Google Drive отклонил токен")
+            }
+            if (reply.code !in 200..299) {
+                throw DriveHttpException(reply.code, reply.body.take(500).ifBlank { null })
+            }
+            location = reply.header("Location")
+        } else {
+            val connection = open(
+                if (updateId == null) "POST" else "PATCH",
+                initiateUrl,
+                token = token,
+                contentType = "application/json; charset=utf-8",
+            )
+            try {
+                connection.doOutput = true
+                connection.setRequestProperty("X-Upload-Content-Type", mimeType)
+                connection.setRequestProperty("X-Upload-Content-Length", file.length().toString())
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+                val code = connection.responseCode
+                if (code !in 200..299) throw errorOf(connection, code)
+                location = connection.getHeaderField("Location")
+            } finally {
+                connection.disconnect()
+            }
         }
         if (location.isNullOrBlank()) throw IOException("Google Drive не выдал адрес загрузки")
 
@@ -215,7 +265,9 @@ class DriveClient(
             }
             val code = connection.responseCode
             if (code !in 200..299) throw errorOf(connection, code)
-            return connection.inputStream.use { it.bufferedReader(Charsets.UTF_8).readText() }
+            return connection.inputStream.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readLimited(MAX_TEXT_RESPONSE_CHARS)
+            }
         } finally {
             connection.disconnect()
         }

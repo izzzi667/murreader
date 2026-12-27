@@ -616,10 +616,15 @@ private fun SyncSettings(state: AppState) {
                 },
             ) { Text("Синхронизировать сейчас") }
             TextButton(
+                enabled = !driveBusy,
                 onClick = {
-                    state.driveAuth.disconnect()
-                    authUrl = null
-                    driveMessage = "Google Drive отключён"
+                    driveBusy = true
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val error = runCatching { state.driveAuth.disconnect() }.exceptionOrNull()
+                        authUrl = null
+                        driveMessage = error?.message ?: "Google Drive отключён, доступ отозван"
+                        driveBusy = false
+                    }
                 },
             ) { Text("Отключить") }
         }

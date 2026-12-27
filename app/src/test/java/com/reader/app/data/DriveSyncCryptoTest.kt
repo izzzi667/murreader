@@ -121,6 +121,17 @@ class DriveSyncCryptoTest {
     }
 
     @Test
+    fun envelopeRejectsUntrustedKdfParametersBeforeDecryption() {
+        val envelope = DriveSyncCrypto.encryptEnvelope("progress", "d", 1L, "{}", "secret").copy(
+            iterations = Int.MAX_VALUE,
+        )
+        val error = runCatching { DriveSyncCrypto.decryptEnvelope(envelope, "secret") }.exceptionOrNull()
+        assertTrue(error is SyncDecryptionException)
+        assertTrue(error !is SyncWrongPasswordException)
+        assertTrue(error?.message.orEmpty().contains("параметры", ignoreCase = true))
+    }
+
+    @Test
     fun hashesAreStable() {
         val file = File(dir, "hash.bin").apply { writeBytes("котик".toByteArray()) }
         assertEquals(DriveSyncCrypto.sha256Hex(file), DriveSyncCrypto.sha256Hex("котик".toByteArray()))

@@ -78,7 +78,10 @@ class DriveSync(
                 }
                 auth.accessToken()
                 val deviceId = deviceId()
-                val client = DriveClient(cacheDir = File(AppDirs.data, "cache/drive").apply { mkdirs() })
+                val client = DriveClient(
+                    cacheDir = File(AppDirs.data, "cache/drive").apply { mkdirs() },
+                    patchSender = DesktopDriveHttp::patch,
+                )
                 val files = client.listFiles(FILE_PREFIX)
 
                 if (drive.syncLibrary) {
@@ -121,7 +124,10 @@ class DriveSync(
                 if (!drive.syncProgress) return@runCatching "Прогресс не выбран для синхронизации"
                 auth.accessToken()
                 val deviceId = deviceId()
-                val client = DriveClient(cacheDir = File(AppDirs.data, "cache/drive").apply { mkdirs() })
+                val client = DriveClient(
+                    cacheDir = File(AppDirs.data, "cache/drive").apply { mkdirs() },
+                    patchSender = DesktopDriveHttp::patch,
+                )
                 val files = client.listFiles(FILE_PREFIX)
                 val password = drive.encryptionPassword.takeIf { it.isNotBlank() }
                 syncProgress(client, files, deviceId, password)
@@ -298,12 +304,13 @@ class DriveSync(
             finalBooks += book
         }
 
-        library.replaceBooksForSync(finalBooks, removedIds)
+        library.replaceBooksForSync(finalBooks, removedIds, localBooks)
         library.replaceTombstones(mergedTombstones)
+        val syncedBooks = library.books.value
 
         // Собираем актуальные файлы уже после скачивания: старые хэши могли
         // указывать на тот же путь, содержимое которого только что заменилось.
-        finalBooks.forEach { book ->
+        syncedBooks.forEach { book ->
             val bookFile = library.booksFile(book)
             if (book.contentHash.isNotEmpty() && bookFile.exists() &&
                 DriveSyncCrypto.sha256Hex(bookFile) == book.contentHash
@@ -319,7 +326,7 @@ class DriveSync(
         }
 
         val snapshot = LibrarySnapshot(
-            books = finalBooks,
+            books = syncedBooks,
             tombstones = mergedTombstones.filter { it.type == SyncTombstoneType.BOOK },
             assetHashes = finalCoverHashes.mapKeys { "cover:${it.key}" },
         )
@@ -356,9 +363,15 @@ class DriveSync(
             }
             val newest = candidates.maxByOrNull { it.updatedAt } ?: return@forEach
             if (newest.updatedAt > localTime) {
-                val scroll = newest.scrollPosition ?: current?.scroll
-                val page = newest.pagePosition ?: current?.page
-                progressStore.applyRemote(book.id, scroll, page, newest.percent, newest.updatedAt)
+                // null означает «не менять этот режим». Актуальные значения подставит
+                // атомарный applyRemote после повторной проверки времени в store.
+                progressStore.applyRemote(
+                    book.id,
+                    newest.scrollPosition,
+                    newest.pagePosition,
+                    newest.percent,
+                    newest.updatedAt,
+                )
             }
         }
 

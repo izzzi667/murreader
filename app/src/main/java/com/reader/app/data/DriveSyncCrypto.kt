@@ -159,6 +159,7 @@ object DriveSyncCrypto {
         val salt = envelope.salt?.decodeBase64("соль") ?: throw SyncDecryptionException("Нет соли")
         val iv = envelope.iv?.decodeBase64("вектор") ?: throw SyncDecryptionException("Нет вектора")
         val data = envelope.payload.decodeBase64("шифротекст")
+        validateEncryptionParameters(envelope.kdf, envelope.cipher, envelope.iterations, salt, iv)
         val iterations = envelope.iterations ?: PBKDF2_ITERATIONS
         val cipher = cipher(Cipher.DECRYPT_MODE, secret, salt, iterations, iv)
         val plain = try {
@@ -237,6 +238,7 @@ object DriveSyncCrypto {
                     ?: throw SyncPasswordRequiredException()
                 val salt = header.salt?.decodeBase64("соль") ?: throw SyncDecryptionException("Нет соли")
                 val iv = header.iv?.decodeBase64("вектор") ?: throw SyncDecryptionException("Нет вектора")
+                validateEncryptionParameters(header.kdf, header.cipher, header.iterations, salt, iv)
                 val cipher = cipher(Cipher.DECRYPT_MODE, secret, salt, header.iterations ?: PBKDF2_ITERATIONS, iv)
                 val cipherStream = CipherInputStream(stream, cipher)
                 try {
@@ -294,6 +296,20 @@ object DriveSyncCrypto {
             SyncWrongPasswordException()
         } else {
             SyncDecryptionException("Не удалось расшифровать файл", e)
+        }
+    }
+
+    private fun validateEncryptionParameters(
+        kdf: String?,
+        algorithm: String?,
+        iterations: Int?,
+        salt: ByteArray,
+        iv: ByteArray,
+    ) {
+        if (kdf != KDF || algorithm != CIPHER ||
+            iterations != PBKDF2_ITERATIONS || salt.size != SALT_BYTES || iv.size != IV_BYTES
+        ) {
+            throw SyncDecryptionException("Неподдерживаемые параметры шифрования")
         }
     }
 

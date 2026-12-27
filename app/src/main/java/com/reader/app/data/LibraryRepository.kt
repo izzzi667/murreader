@@ -258,27 +258,46 @@ class LibraryRepository(private val context: Context) {
     /**
      * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг,
      * которые были удалены на другом устройстве. [removedIds] — id удалённых книг.
+     * [remoteBooks] — начальный снимок: более свежие локальные метаданные сохраняются,
+     * если файл и обложка не менялись во время сетевой части синхронизации.
      */
-    suspend fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>) = withContext(Dispatchers.IO) {
+    suspend fun replaceBooksForSync(
+        books: List<Book>,
+        removedIds: Set<String>,
+        remoteBooks: List<Book> = emptyList(),
+    ) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val existing = readIndex()
+            val remoteById = remoteBooks.associateBy { it.id }
             val existingById = existing.associateBy { it.id }
+            val currentById = existingById.filter { (id, current) ->
+                remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
+            }
+            val mergedBooks = books.map { book ->
+                currentById[book.id]?.takeIf {
+                    it.fileName == book.fileName && it.coverFileName == book.coverFileName
+                }?.copy(contentHash = book.contentHash) ?: book
+            }
             val finalIds = books.map { it.id }.toSet()
             // Удалённые на другом устройстве книги и книги, убранные из индекса без надгробия.
-            (removedIds + existingById.keys.filter { it !in finalIds }).forEach { id ->
-                val old = existingById[id] ?: return@forEach
+            (removedIds + existingById.keys.filter { it !in finalIds }).forEach removal@{ id ->
+                val old = existingById[id] ?: return@removal
                 booksFile(old).delete()
                 coverFile(old)?.delete()
             }
             // Если у оставшейся книги сменились имена файлов, старые копии удаляем.
-            books.forEach { book ->
-                val old = existingById[book.id] ?: return@forEach
+            books.filter { book ->
+                currentById[book.id]?.let {
+                    it.fileName == book.fileName && it.coverFileName == book.coverFileName
+                } != true
+            }.forEach removal@{ book ->
+                val old = existingById[book.id] ?: return@removal
                 if (old.fileName != book.fileName) booksFile(old).delete()
                 if (old.coverFileName != null && old.coverFileName != book.coverFileName) {
                     coverFileByName(old.coverFileName).delete()
                 }
             }
-            writeIndex(books)
+            writeIndex(mergedBooks)
         }
     }
 

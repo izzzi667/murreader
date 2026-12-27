@@ -121,6 +121,16 @@ class QuoteCardsStore(context: Context) {
         }
     }
 
+    /** Атомарно сливает скачанные карточки с актуальным содержимым DataStore. */
+    suspend fun mergeSynced(remotes: List<List<QuoteCard>>, tombstones: List<SyncTombstone>): List<QuoteCard> {
+        var merged = emptyList<QuoteCard>()
+        appContext.readerDataStore.edit { prefs ->
+            merged = SyncMerge.mergeQuoteCards(prefs[cardsKey()].decodeCards(), remotes, tombstones)
+            prefs[cardsKey()] = json.encodeToString(merged)
+        }
+        return merged
+    }
+
     /** Полностью заменяет список метаданных фотоцитат после слияния. */
     suspend fun replaceCards(cards: List<QuoteCard>) {
         appContext.readerDataStore.edit { prefs ->

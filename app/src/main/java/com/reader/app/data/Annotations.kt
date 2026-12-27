@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -131,36 +132,74 @@ class AnnotationsStore(private val context: Context) {
         }
     }
 
+    /**
+     * Повторно сливает скачанные заметки с актуальными данными DataStore и записывает
+     * результат атомарно, чтобы не потерять заметки, созданные во время скачивания.
+     */
+    suspend fun mergeSynced(
+        remoteBookmarks: List<Map<String, List<Bookmark>>>,
+        remoteQuotes: List<Map<String, List<Quote>>>,
+        tombstones: List<SyncTombstone>,
+    ): Pair<Map<String, List<Bookmark>>, Map<String, List<Quote>>> {
+        var merged: Pair<Map<String, List<Bookmark>>, Map<String, List<Quote>>> = emptyMap<String, List<Bookmark>>() to emptyMap()
+        context.readerDataStore.edit { prefs ->
+            val localBookmarks = prefs.asMap().mapNotNull { (key, value) ->
+                if (key.name.startsWith(BOOKMARKS_PREFIX) && value is String) {
+                    key.name.removePrefix(BOOKMARKS_PREFIX) to value.decodeList<Bookmark>()
+                } else {
+                    null
+                }
+            }.filter { it.second.isNotEmpty() }.toMap()
+            val localQuotes = prefs.asMap().mapNotNull { (key, value) ->
+                if (key.name.startsWith(QUOTES_PREFIX) && value is String) {
+                    key.name.removePrefix(QUOTES_PREFIX) to value.decodeList<Quote>()
+                } else {
+                    null
+                }
+            }.filter { it.second.isNotEmpty() }.toMap()
+            merged = SyncMerge.mergeBookmarks(localBookmarks, remoteBookmarks, tombstones) to
+                SyncMerge.mergeQuotes(localQuotes, remoteQuotes, tombstones)
+            writeAll(prefs, merged.first, merged.second)
+        }
+        return merged
+    }
+
     /** Полностью заменяет заметки при слиянии с другими устройствами. */
     suspend fun replaceAll(bookmarks: Map<String, List<Bookmark>>, quotes: Map<String, List<Quote>>) {
-        context.readerDataStore.edit { prefs ->
-            val oldBookmarkKeys = prefs.asMap().keys
-                .map { it.name }
-                .filter { it.startsWith(BOOKMARKS_PREFIX) }
-            val oldQuoteKeys = prefs.asMap().keys
-                .map { it.name }
-                .filter { it.startsWith(QUOTES_PREFIX) }
-            oldBookmarkKeys.forEach { name ->
-                val id = name.removePrefix(BOOKMARKS_PREFIX)
-                if (bookmarks[id].isNullOrEmpty()) {
-                    prefs.remove(stringPreferencesKey(name))
-                }
+        context.readerDataStore.edit { prefs -> writeAll(prefs, bookmarks, quotes) }
+    }
+
+    private fun writeAll(
+        prefs: MutablePreferences,
+        bookmarks: Map<String, List<Bookmark>>,
+        quotes: Map<String, List<Quote>>,
+    ) {
+        val oldBookmarkKeys = prefs.asMap().keys
+            .map { it.name }
+            .filter { it.startsWith(BOOKMARKS_PREFIX) }
+        val oldQuoteKeys = prefs.asMap().keys
+            .map { it.name }
+            .filter { it.startsWith(QUOTES_PREFIX) }
+        oldBookmarkKeys.forEach { name ->
+            val id = name.removePrefix(BOOKMARKS_PREFIX)
+            if (bookmarks[id].isNullOrEmpty()) {
+                prefs.remove(stringPreferencesKey(name))
             }
-            oldQuoteKeys.forEach { name ->
-                val id = name.removePrefix(QUOTES_PREFIX)
-                if (quotes[id].isNullOrEmpty()) {
-                    prefs.remove(stringPreferencesKey(name))
-                }
+        }
+        oldQuoteKeys.forEach { name ->
+            val id = name.removePrefix(QUOTES_PREFIX)
+            if (quotes[id].isNullOrEmpty()) {
+                prefs.remove(stringPreferencesKey(name))
             }
-            bookmarks.forEach { (bookId, list) ->
-                if (list.isNotEmpty()) {
-                    prefs[bookmarksKey(bookId)] = json.encodeToString(list)
-                }
+        }
+        bookmarks.forEach { (bookId, list) ->
+            if (list.isNotEmpty()) {
+                prefs[bookmarksKey(bookId)] = json.encodeToString(list)
             }
-            quotes.forEach { (bookId, list) ->
-                if (list.isNotEmpty()) {
-                    prefs[quotesKey(bookId)] = json.encodeToString(list)
-                }
+        }
+        quotes.forEach { (bookId, list) ->
+            if (list.isNotEmpty()) {
+                prefs[quotesKey(bookId)] = json.encodeToString(list)
             }
         }
     }

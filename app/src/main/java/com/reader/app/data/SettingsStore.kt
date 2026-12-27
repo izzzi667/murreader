@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
@@ -487,29 +488,62 @@ class SettingsStore(private val context: Context) {
 
     /** Применяет результат слияния настроек, не трогая прогресс, заметки и служебные ключи. */
     suspend fun applySyncedSettings(values: Map<String, String>, includeCredentials: Boolean) {
+        context.readerDataStore.edit { prefs -> applySyncedSettings(prefs, values, includeCredentials) }
+    }
+
+    /**
+     * Сливает скачанные настройки с актуальными локальными в одной транзакции DataStore,
+     * сохраняет новую базу и возвращает результат, который нужно отправить на Диск.
+     */
+    suspend fun mergeSyncedSettings(remoteValues: List<Map<String, String>>, includeCredentials: Boolean): Map<String, String> {
+        var merged = emptyMap<String, String>()
         context.readerDataStore.edit { prefs ->
-            val current = prefs.asMap().entries.filter { (key, _) ->
+            val local = prefs.asMap().mapNotNull { (key, value) ->
                 val name = key.name
+                if (!SyncKeys.isSyncableSettingKey(name)) return@mapNotNull null
+                if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@mapNotNull null
+                name to SyncSettingsCodec.encode(value)
+            }.toMap()
+            val base = prefs[KEY_SYNC_BASE]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            }.orEmpty().filterKeys { name ->
                 SyncKeys.isSyncableSettingKey(name) &&
-                    (includeCredentials || !SyncKeys.isCredentialKey(name)) &&
-                    name !in values
+                    (includeCredentials || !SyncKeys.isCredentialKey(name))
             }
-            current.forEach { (key, _) ->
-                @Suppress("UNCHECKED_CAST")
-                prefs.remove(key as Preferences.Key<Any>)
-            }
-            values.forEach { (name, encoded) ->
-                if (!SyncKeys.isSyncableSettingKey(name)) return@forEach
-                if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@forEach
-                when (val decoded = SyncSettingsCodec.decode(encoded)) {
-                    is Boolean -> prefs[booleanPreferencesKey(name)] = decoded
-                    is Int -> prefs[intPreferencesKey(name)] = decoded
-                    is Long -> prefs[longPreferencesKey(name)] = decoded
-                    is Float -> prefs[floatPreferencesKey(name)] = decoded
-                    is Double -> prefs[doublePreferencesKey(name)] = decoded
-                    is String -> prefs[stringPreferencesKey(name)] = decoded
-                    is Set<*> -> prefs[stringSetPreferencesKey(name)] = decoded.filterIsInstance<String>().toSet()
-                }
+            merged = local
+            remoteValues.forEach { remote -> merged = SyncMerge.mergeSettings(base, merged, remote) }
+            applySyncedSettings(prefs, merged, includeCredentials)
+            prefs[KEY_SYNC_BASE] = json.encodeToString(merged)
+        }
+        return merged
+    }
+
+    private fun applySyncedSettings(
+        prefs: MutablePreferences,
+        values: Map<String, String>,
+        includeCredentials: Boolean,
+    ) {
+        val current = prefs.asMap().entries.filter { (key, _) ->
+            val name = key.name
+            SyncKeys.isSyncableSettingKey(name) &&
+                (includeCredentials || !SyncKeys.isCredentialKey(name)) &&
+                name !in values
+        }
+        current.forEach { (key, _) ->
+            @Suppress("UNCHECKED_CAST")
+            prefs.remove(key as Preferences.Key<Any>)
+        }
+        values.forEach { (name, encoded) ->
+            if (!SyncKeys.isSyncableSettingKey(name)) return@forEach
+            if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@forEach
+            when (val decoded = SyncSettingsCodec.decode(encoded)) {
+                is Boolean -> prefs[booleanPreferencesKey(name)] = decoded
+                is Int -> prefs[intPreferencesKey(name)] = decoded
+                is Long -> prefs[longPreferencesKey(name)] = decoded
+                is Float -> prefs[floatPreferencesKey(name)] = decoded
+                is Double -> prefs[doublePreferencesKey(name)] = decoded
+                is String -> prefs[stringPreferencesKey(name)] = decoded
+                is Set<*> -> prefs[stringSetPreferencesKey(name)] = decoded.filterIsInstance<String>().toSet()
             }
         }
     }
@@ -534,15 +568,14 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    /** Помечает книгу непрочитанной: сбрасывает процент и сохранённые позиции. */
+    /**
+     * Помечает книгу непрочитанной. Позиции остаются для повторного чтения, а нулевой
+     * процент и свежее время образуют запись сброса, которая распространяется через Drive.
+     */
     suspend fun markBookUnread(bookId: String) {
         context.readerDataStore.edit { prefs ->
-            prefs.remove(percentKey(bookId))
-            prefs.remove(progressKey(bookId))
-            prefs.remove(pageKey(bookId))
-            prefs.remove(positionKey(bookId))
-            prefs.remove(pagePositionKey(bookId))
-            prefs.remove(progressTimeKey(bookId))
+            prefs[percentKey(bookId)] = 0f
+            prefs[progressTimeKey(bookId)] = System.currentTimeMillis()
         }
     }
 

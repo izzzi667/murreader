@@ -313,7 +313,18 @@ class KosyncRepository private constructor(private val context: Context) {
                 val remote = runCatching { pull(item.book) }.getOrNull()
                 if (remote != null && remote.deviceId != ownId) {
                     val remoteTime = kosyncProgressUpdatedAtMs(remote)
-                    if (remoteTime != null && remoteTime > item.updatedAt) return
+                    if (remoteTime != null && remoteTime > item.updatedAt) {
+                        val remotePosition = KosyncDocument.decodeProgress(remote.progress)
+                        if (remotePosition != null &&
+                            kosyncProgressDiffers(remotePosition, remote.percentage, item.position, item.percentage)
+                        ) {
+                            // Отложенная запоздалая позиция не должна перезаписать более
+                            // свежую чужую. fastSyncTick отдельно отправляет новое явное
+                            // действие пользователя с новым временем этого действия.
+                            suppressPendingPush(item.book.id, remoteTime)
+                            return
+                        }
+                    }
                 }
             }
         }

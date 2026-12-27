@@ -2,12 +2,16 @@ package com.reader.app.desktop
 
 import com.reader.app.data.Book
 import com.reader.app.data.BookPosition
+import com.reader.app.data.KosyncChecksum
 import com.reader.app.data.KosyncClient
 import com.reader.app.data.KosyncDocument
+import com.reader.app.data.KosyncHttpException
 import com.reader.app.data.KosyncProgress
 import com.reader.app.data.KosyncSettings
 import com.reader.app.data.kosyncProgressUpdatedAtMs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -39,7 +43,18 @@ class KosyncService(
     private val progressStore: DesktopProgressStore,
 ) {
     private val client = KosyncClient()
-    private val documentCache = mutableMapOf<String, List<String>>()
+    private val documentCache = mutableMapOf<String, DocumentKey>()
+    private val documentCacheLock = Any()
+    private val pushMutex = Mutex()
+    private val matchedDocuments = mutableMapOf<String, String>()
+
+    private data class DocumentKey(
+        val sourceFileName: String,
+        val length: Long,
+        val lastModified: Long,
+        val checksum: KosyncChecksum,
+        val ids: List<String>,
+    )
 
     private val settings: KosyncSettings get() = settingsStore.current.kosync
 
@@ -60,11 +75,34 @@ class KosyncService(
     }
 
     fun documentIds(book: Book): List<String> {
-        documentCache[book.id]?.let { return it }
         val file = library.booksFile(book)
         if (!file.exists()) return emptyList()
-        val ids = KosyncDocument.documentIds(book, file, settings.checksum)
-        documentCache[book.id] = ids
+        val checksum = settings.checksum
+        if (book.contentHash.isNotBlank()) {
+            synchronized(documentCacheLock) {
+                documentCache[book.id]?.takeIf {
+                    it.sourceFileName == book.contentHash && it.checksum == checksum
+                }?.let { return it.ids }
+            }
+        }
+        synchronized(documentCacheLock) {
+            documentCache[book.id]?.takeIf {
+                it.sourceFileName == book.sourceFileName &&
+                    it.length == file.length() &&
+                    it.lastModified == file.lastModified() &&
+                    it.checksum == checksum
+            }?.let { return it.ids }
+        }
+        val ids = KosyncDocument.documentIds(book, file, checksum)
+        synchronized(documentCacheLock) {
+            documentCache[book.id] = DocumentKey(
+                book.contentHash.ifBlank { book.sourceFileName },
+                file.length(),
+                file.lastModified(),
+                checksum,
+                ids,
+            )
+        }
         return ids
     }
 
@@ -80,6 +118,7 @@ class KosyncService(
             }
             val remote = found.maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: 0L }
                 ?: return@withContext KosyncPull.NoRemote
+            matchedDocuments[book.id] = remote.document
             KosyncPull.Remote(
                 position = KosyncDocument.decodeProgress(remote.progress),
                 percent = remote.percentage.coerceIn(0f, 1f),
@@ -91,25 +130,43 @@ class KosyncService(
         }
     }
 
-    /** Отправляет позицию чтения на сервер. */
+    /** Отправляет позицию чтения на сервер. Запросы сериализованы, чтобы старая не перезаписала новую. */
     suspend fun push(book: Book, position: BookPosition, percent: Float): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            val settings = settings
-            if (!settings.configured || !settings.enabled) return@withContext Result.success(Unit)
-            val document = documentIds(book).firstOrNull()
-                ?: return@withContext Result.failure(IllegalStateException("Файл книги не найден"))
-            runCatching {
-                client.updateProgress(
-                    serverUrl = settings.serverUrl,
-                    username = settings.username,
-                    userKey = settings.userKey,
-                    document = document,
-                    progress = KosyncDocument.encodeProgress(position, System.currentTimeMillis()),
-                    percentage = percent.coerceIn(0f, 1f),
-                    device = DEVICE_NAME,
-                    deviceId = deviceId(),
-                )
-            }.map { }
+        pushMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val settings = settings
+                if (!settings.configured || !settings.enabled) return@withContext Result.success(Unit)
+                val ids = documentIds(book)
+                val documents = matchedDocuments[book.id]?.takeIf { it in ids }?.let {
+                    listOf(it) + ids.filterNot { candidate -> candidate == it }
+                } ?: ids
+                if (documents.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("Файл книги не найден"))
+                }
+                runCatching {
+                    var notFound: KosyncHttpException? = null
+                    for (document in documents) {
+                        try {
+                            client.updateProgress(
+                                serverUrl = settings.serverUrl,
+                                username = settings.username,
+                                userKey = settings.userKey,
+                                document = document,
+                                progress = KosyncDocument.encodeProgress(position, System.currentTimeMillis()),
+                                percentage = percent.coerceIn(0f, 1f),
+                                device = DEVICE_NAME,
+                                deviceId = deviceId(),
+                            )
+                            matchedDocuments[book.id] = document
+                            return@runCatching
+                        } catch (e: KosyncHttpException) {
+                            if (e.code != 404) throw e
+                            notFound = e
+                        }
+                    }
+                    throw notFound ?: IllegalStateException("Нет идентификатора книги")
+                }
+            }
         }
 
     /** Применяет удалённый прогресс к локальному хранилищу. */

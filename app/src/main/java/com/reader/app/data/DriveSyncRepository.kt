@@ -410,11 +410,12 @@ class DriveSyncRepository private constructor(context: Context) {
             finalBooks += book
         }
 
-        library.replaceBooksForSync(finalBooks, removedIds)
+        library.replaceBooksForSync(finalBooks, removedIds, localRaw)
+        val syncedBooks = library.listBooks()
 
         // Собираем актуальные файлы уже после скачивания: старые хэши могли
         // указывать на тот же путь, содержимое которого только что заменилось.
-        finalBooks.forEach { book ->
+        syncedBooks.forEach { book ->
             val bookFile = library.booksFile(book)
             if (book.contentHash.isNotEmpty() && bookFile.exists() &&
                 DriveSyncCrypto.sha256Hex(bookFile) == book.contentHash
@@ -434,7 +435,7 @@ class DriveSyncRepository private constructor(context: Context) {
 
         val assetHashes = finalCoverHashes.mapKeys { "cover:${it.key}" }
         val snapshot = LibrarySnapshot(
-            books = finalBooks,
+            books = syncedBooks,
             tombstones = mergedTombstones.filter { it.type == SyncTombstoneType.BOOK },
             assetHashes = assetHashes,
         )
@@ -457,8 +458,6 @@ class DriveSyncRepository private constructor(context: Context) {
         files: MutableMap<String, DriveSyncFile>,
     ) {
         val includeCredentials = settings.syncCredentials
-        val local = settingsStore.syncSettingsValues(includeCredentials)
-        val base = settingsStore.syncSettingsBase().filterKeys { isAllowedSettingKey(it, includeCredentials) }
         val remotes = mutableListOf<Map<String, String>>()
         val ownName = ownName("settings", deviceId)
         files.keys.filter { it.startsWith(PREFIX_SETTINGS) && it.endsWith(".json") && it != ownName }.forEach { name ->
@@ -467,14 +466,7 @@ class DriveSyncRepository private constructor(context: Context) {
             val snapshot = decodeSnapshot<SettingsSnapshot>(data.payload, "настройки")
             remotes += snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) }
         }
-        var merged = local
-        remotes.forEach { remote ->
-            merged = SyncMerge.mergeSettings(base, merged, remote)
-        }
-        if (merged != local) {
-            settingsStore.applySyncedSettings(merged, includeCredentials)
-        }
-        settingsStore.saveSyncSettingsBase(merged)
+        val merged = settingsStore.mergeSyncedSettings(remotes, includeCredentials)
         uploadJsonSnapshot(
             kind = KIND_SETTINGS,
             name = ownName,
@@ -496,21 +488,17 @@ class DriveSyncRepository private constructor(context: Context) {
         deviceId: String,
         files: MutableMap<String, DriveSyncFile>,
     ) {
-        val localBookmarks = annotations.bookmarksSnapshot()
-        val localQuotes = annotations.quotesSnapshot()
+        // Снимок до слияния: по нему определяем, чья версия карточки выиграла,
+        // и какие байты PNG/фона были локальными в начале синхронизации.
         val localCards = quoteCards.cardsSnapshot()
         val localAssetFiles = mutableMapOf<String, File>()
         val localCardHashes = mutableMapOf<String, String>()
         val localBgHashes = mutableMapOf<String, String>()
         localCards.forEach { card ->
             val png = quoteCards.imageFile(card)
-            if (png.exists()) {
-                localCardHashes[card.id] = DriveSyncCrypto.sha256Hex(png)
-            }
+            if (png.exists()) localCardHashes[card.id] = DriveSyncCrypto.sha256Hex(png)
             val bg = quoteCards.backgroundFile(card.backgroundId)
-            if (bg != null && bg.exists()) {
-                localBgHashes[bg.name] = DriveSyncCrypto.sha256Hex(bg)
-            }
+            if (bg != null && bg.exists()) localBgHashes[bg.name] = DriveSyncCrypto.sha256Hex(bg)
         }
 
         val remoteSnapshots = mutableListOf<NotesSnapshot>()
@@ -527,22 +515,16 @@ class DriveSyncRepository private constructor(context: Context) {
             SyncTombstoneType.QUOTE_CARD,
         )
         val mergedTombstones = tombstones.merge(remoteSnapshots.flatMap { it.tombstones })
-        val mergedBookmarks = SyncMerge.mergeBookmarks(
-            local = localBookmarks,
-            remotes = remoteSnapshots.map { it.bookmarks },
+        val (mergedBookmarks, mergedQuotes) = annotations.mergeSynced(
+            remoteBookmarks = remoteSnapshots.map { it.bookmarks },
+            remoteQuotes = remoteSnapshots.map { it.quotes },
             tombstones = mergedTombstones,
         )
-        val mergedQuotes = SyncMerge.mergeQuotes(
-            local = localQuotes,
-            remotes = remoteSnapshots.map { it.quotes },
-            tombstones = mergedTombstones,
-        )
-        val mergedCards = SyncMerge.mergeQuoteCards(
-            local = localCards,
+        val mergedCards = quoteCards.mergeSynced(
             remotes = remoteSnapshots.map { it.quoteCards },
             tombstones = mergedTombstones,
         )
-
+        val remoteCardsById = remoteSnapshots.flatMap { it.quoteCards }.groupBy { it.id }
         val remoteCardHashes = mutableMapOf<String, String>()
         val remoteBgHashes = mutableMapOf<String, String>()
         remoteSnapshots.forEach { snapshot ->
@@ -554,7 +536,6 @@ class DriveSyncRepository private constructor(context: Context) {
             }
         }
 
-        val localCardById = localCards.associateBy { it.id }
         val finalCards = mutableListOf<QuoteCard>()
         val finalCardHashes = mutableMapOf<String, String>()
         val finalBgHashes = mutableMapOf<String, String>()
@@ -562,29 +543,39 @@ class DriveSyncRepository private constructor(context: Context) {
         mergedCards.filter { isSafeSyncId(it.id) }.forEach { original ->
             var card = original
             val png = quoteCards.imageFile(card)
-            val localCard = localCardById[card.id]
-            val localWins = localCard != null && localCard.updatedAt >= original.updatedAt
+            // После слияния метаданные в DataStore уже содержат победившую версию,
+            // поэтому сторону определяем по времени относительно удалённых версий.
+            val remoteUpdated = remoteCardsById[original.id]
+                ?.maxOfOrNull { maxOf(it.updatedAt, it.createdAt) }
+            val mergedUpdated = maxOf(original.updatedAt, original.createdAt)
+            val localWins = remoteUpdated == null || mergedUpdated > remoteUpdated
             val localHash = localCardHashes[card.id]
             val remoteHash = remoteCardHashes[card.id]
+            val currentHash = if (png.exists()) DriveSyncCrypto.sha256Hex(png) else null
+            val changedDuringSync = currentHash != localHash
+            if (changedDuringSync) {
+                // PNG изменился после снимка: в снапшот должны попасть и свежие метаданные.
+                quoteCards.cardsSnapshot().firstOrNull { it.id == card.id }?.let { card = it }
+            }
             val cardHash = when {
+                changedDuringSync -> currentHash
                 localWins && localHash != null -> localHash
                 remoteHash != null -> remoteHash
                 localHash != null -> localHash
                 else -> null
             }
-            if (cardHash != null) {
-                val ok = png.exists() && DriveSyncCrypto.sha256Hex(png) == cardHash
-                if (!ok) {
-                    val tmp = File(tmpDir, "card_${card.id}.tmp")
-                    downloadBinaryAsset("$PREFIX_CARD$cardHash", tmp, cardHash, password, files)
+            if (cardHash != null && currentHash != cardHash) {
+                val tmp = File(tmpDir, "card_${card.id}.tmp")
+                downloadBinaryAsset("$PREFIX_CARD$cardHash", tmp, cardHash, password, files)
+                val hashNow = if (png.exists()) DriveSyncCrypto.sha256Hex(png) else null
+                if (hashNow == localHash) {
                     quoteCards.writeCardImage(card, tmp.readBytes())
-                    tmp.delete()
+                } else {
+                    // Пока шла загрузка, карточку сохранили заново: её свежий PNG должен
+                    // остаться, а метаданные в снапшоте — перейти к новой локальной версии.
+                    quoteCards.cardsSnapshot().firstOrNull { it.id == card.id }?.let { card = it }
                 }
-                if (png.exists()) {
-                    val actual = DriveSyncCrypto.sha256Hex(png)
-                    finalCardHashes[card.id] = actual
-                    localAssetFiles["$PREFIX_CARD$actual"] = png
-                }
+                tmp.delete()
             }
 
             val bgFile = quoteCards.backgroundFile(card.backgroundId)
@@ -592,32 +583,35 @@ class DriveSyncRepository private constructor(context: Context) {
                 val bgName = bgFile.name
                 val bgLocalHash = localBgHashes[bgName]
                 val bgRemoteHash = remoteBgHashes[bgName]
+                val bgCurrentHash = if (bgFile.exists()) DriveSyncCrypto.sha256Hex(bgFile) else null
+                val bgChangedDuringSync = bgCurrentHash != bgLocalHash
                 val expected = when {
+                    bgChangedDuringSync -> bgCurrentHash
                     bgLocalHash != null && (localWins || bgLocalHash == bgRemoteHash) -> bgLocalHash
                     bgRemoteHash != null -> bgRemoteHash
                     else -> bgLocalHash
                 }
-                if (expected != null) {
-                    val ok = bgFile.exists() && DriveSyncCrypto.sha256Hex(bgFile) == expected
-                    if (!ok) {
-                        val tmp = File(tmpDir, "bg_$bgName.tmp")
-                        downloadBinaryAsset("$PREFIX_BG$expected", tmp, expected, password, files)
-                        quoteCards.writeBackground(bgName, tmp.readBytes())
-                        tmp.delete()
-                    }
+                if (expected != null && bgCurrentHash != expected) {
+                    val tmp = File(tmpDir, "bg_$bgName.tmp")
+                    downloadBinaryAsset("$PREFIX_BG$expected", tmp, expected, password, files)
                     val after = quoteCards.backgroundFileByName(bgName)
-                    if (after != null && after.exists()) {
-                        val actual = DriveSyncCrypto.sha256Hex(after)
-                        finalBgHashes[bgName] = actual
-                        localAssetFiles["$PREFIX_BG$actual"] = after
+                    val hashNow = if (after != null && after.exists()) {
+                        DriveSyncCrypto.sha256Hex(after)
+                    } else {
+                        null
                     }
+                    if (hashNow == bgLocalHash) {
+                        quoteCards.writeBackground(bgName, tmp.readBytes())
+                    } else {
+                        quoteCards.cardsSnapshot().firstOrNull { it.id == card.id }?.let { card = it }
+                    }
+                    tmp.delete()
                 }
             }
             finalCards += card
         }
 
-        annotations.replaceAll(mergedBookmarks, mergedQuotes)
-        quoteCards.replaceCards(finalCards)
+        // mergeSynced уже атомарно записал заметки и карточки в DataStore.
         val finalCardIds = finalCards.map { it.id }.toSet()
         localCards.filter { it.id !in finalCardIds }.forEach { quoteCards.deleteCardImage(it.id) }
 
@@ -789,23 +783,21 @@ class DriveSyncRepository private constructor(context: Context) {
             val permanent = error is DriveAuthRequiredException ||
                 settings == null ||
                 !settings.enabled || !settings.syncProgress || !settings.connected
-            if (permanent) {
-                attempts = 0
-                // Не крутимся циклом, пока пользователь продолжает читать и ставит новые позиции.
-                delay(PROGRESS_PUSH_INTERVAL_MS)
-                continue
-            }
             attempts++
-            if (attempts >= MAX_PUSH_ATTEMPTS) {
-                attempts = 0
-                continue
-            }
+            // Даже после исчерпания быстрых повторов сохраняем последнюю позицию.
+            // Она будет отправлена следующей итерацией после длительной паузы, а не
+            // молча потеряна при восстановлении сети.
             synchronized(pendingLock) {
                 batch.values.forEach { p ->
                     if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
                 }
             }
-            delay(RETRY_DELAY_MS * attempts)
+            if (attempts >= MAX_PUSH_ATTEMPTS || permanent) {
+                attempts = 0
+                delay(if (permanent) WIFI_RETRY_DELAY_MS else RETRY_DELAY_MS * MAX_PUSH_ATTEMPTS)
+            } else {
+                delay(RETRY_DELAY_MS * attempts)
+            }
         }
     }
 
@@ -883,20 +875,22 @@ class DriveSyncRepository private constructor(context: Context) {
     ) = withContext(Dispatchers.IO) {
         val settings = store.settings.first()
         if (!settings.enabled || !settings.syncProgress || !settings.connected) return@withContext
-        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return@withContext
-        runCatching {
-            pushProgressSnapshot(
-                mapOf(
-                    book.id to PendingProgress(
-                        book = book,
-                        position = position,
-                        percent = percent.coerceIn(0f, 1f),
-                        mode = mode,
-                        at = System.currentTimeMillis(),
-                    ),
-                ),
-            )
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) {
+            throw IOException("Для отправки прогресса требуется Wi-Fi")
         }
+        // Ручная отправка сообщает ошибку вызывающему коду: молчаливый runCatching
+        // приводил к ложному сообщению об успешном разрешении конфликта.
+        pushProgressSnapshot(
+            mapOf(
+                book.id to PendingProgress(
+                    book = book,
+                    position = position,
+                    percent = percent.coerceIn(0f, 1f),
+                    mode = mode,
+                    at = System.currentTimeMillis(),
+                ),
+            ),
+        )
     }
 
     private suspend fun syncProgressFull(
@@ -972,8 +966,11 @@ class DriveSyncRepository private constructor(context: Context) {
     ): List<SyncProgressRecord> = books.mapNotNull { book ->
         val current = local[book.id]
         val override = overrides[book.id]
-        val scroll = if (override?.mode == ReadingMode.Scroll) override.position else current?.scrollPosition
-        val page = if (override?.mode?.usesPages == true) override.position else current?.pagePosition
+        // Позиция не зависит от вёрстки: новое место чтения обновляет оба режима.
+        // Иначе старая позиция другого режима получила бы свежий updatedAt и откатила
+        // читателя на следующем устройстве.
+        val scroll = override?.position ?: current?.scrollPosition
+        val page = override?.position ?: current?.pagePosition
         val percent = override?.percent ?: current?.percent ?: 0f
         val updatedAt = maxOf(current?.updatedAt ?: 0L, override?.at ?: 0L)
         if (scroll == null && page == null && updatedAt == 0L) return@mapNotNull null

@@ -112,6 +112,25 @@ class KosyncClientTest {
     }
 
     @Test
+    fun `redirect does not forward credentials to another origin`() {
+        server.handler = { SyncReply(302, headers = mapOf("Location" to "http://elsewhere.example/collect")) }
+        val error = assertThrows(java.io.IOException::class.java) {
+            client.authorize(base, "aleksey", userKey)
+        }
+        assertTrue(error.message.orEmpty().contains("редирект", ignoreCase = true))
+        assertEquals(1, server.requests.size)
+    }
+
+    @Test
+    fun `oversized response is rejected`() {
+        server.handler = { SyncReply(200, "x".repeat(1024 * 1024 + 1)) }
+        val error = assertThrows(java.io.IOException::class.java) {
+            client.authorize(base, "aleksey", userKey)
+        }
+        assertTrue(error.message.orEmpty().contains("большой", ignoreCase = true))
+    }
+
+    @Test
     fun `server url without scheme gets https and no trailing slash`() {
         assertEquals("https://books.example/api/koreader", normalizeServerUrl("books.example/api/koreader/"))
     }

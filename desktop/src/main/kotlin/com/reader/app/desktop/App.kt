@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -192,6 +193,15 @@ fun AppRoot(
                             state.navigate(AppSection.Opds)
                         }
                         Spacer(Modifier.weight(1f))
+                        NavItem(
+                            Icons.Outlined.Sync,
+                            if (state.syncRunning) "Синхронизация…" else "Синхронизация",
+                            selected = false,
+                            catName = "cloud_sync",
+                            useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat,
+                        ) {
+                            if (!state.syncRunning) state.syncAllNow()
+                        }
                         NavItem(Icons.Outlined.Settings, "Настройки", state.section == AppSection.Settings, catName = "settings", useCatIcons = state.settings.reader.iconTheme == AppIconTheme.Cat) {
                             state.navigate(AppSection.Settings)
                         }

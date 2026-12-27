@@ -154,8 +154,9 @@ compose.desktop {
         mainClass = "com.reader.app.desktop.MainKt"
 
         nativeDistributions {
-            // Локальный OAuth-сервер входа в Google Drive использует com.sun.net.httpserver.
-            modules("jdk.httpserver")
+            // Локальный OAuth-сервер входа в Google Drive использует com.sun.net.httpserver,
+            // а PATCH-запросы к Google Drive — java.net.http.HttpClient.
+            modules("jdk.httpserver", "java.net.http")
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "MurReader"
             packageVersion = appVersion

@@ -140,6 +140,21 @@ class DesktopCoreTest {
     }
 
     @Test
+    fun remoteProgressDoesNotOverwriteNewerLocalPositionAndUnreadSyncs() {
+        val store = DesktopProgressStore(File(tempDir(), "progress.json"))
+        store.save("book", BookPosition(1, 5), false, 0.4f)
+        store.applyRemote("book", BookPosition(0, 1), BookPosition(0, 1), 0.1f, 1L)
+        assertEquals(BookPosition(1, 5), store.get("book")?.scroll)
+        assertEquals(0.4f, store.get("book")?.percent ?: 0f, 0.001f)
+
+        store.clear("book")
+        val unread = store.get("book")
+        assertEquals(0f, unread?.percent ?: 1f, 0.001f)
+        assertTrue((unread?.updatedAt ?: 0L) > 0L)
+        assertEquals(BookPosition(1, 5), unread?.scroll)
+    }
+
+    @Test
     fun progressRecordsMergeBySharedDocumentHash() {
         val root = tempDir()
         val settings = DesktopSettingsStore(File(root, "settings.json"))

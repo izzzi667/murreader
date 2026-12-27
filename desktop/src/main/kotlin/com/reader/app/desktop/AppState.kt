@@ -70,6 +70,8 @@ class AppState(val scope: CoroutineScope) {
         private set
     var conflict by mutableStateOf<ProgressConflict?>(null)
         private set
+    var syncRunning by mutableStateOf(false)
+        private set
     var openingBook by mutableStateOf<Book?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -195,6 +197,10 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun openBook(book: Book, at: BookPosition? = null) {
+        // Отложенная отправка предыдущей позиции не должна перезаписать прогресс,
+        // который сейчас будет получен с другого устройства.
+        pushJob?.cancel()
+        pushJob = null
         if (tts.active && tts.bookId != null && tts.bookId != book.id) {
             tts.stop()
         }
@@ -265,6 +271,71 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    /** Принудительная синхронизация всех настроенных источников из главного меню. */
+    fun syncAllNow() {
+        if (syncRunning) return
+        val drive = settings.drive
+        val driveReady = drive.refreshToken.isNotBlank() &&
+            (drive.syncLibrary || drive.syncSettings || drive.syncProgress || drive.syncStats || drive.syncNotes)
+        val kosyncReady = settings.kosync.configured && settings.kosync.enabled
+        if (!driveReady && !kosyncReady) {
+            showMessage("Синхронизация не настроена")
+            return
+        }
+        syncRunning = true
+        scope.launch {
+            val messages = mutableListOf<String>()
+            try {
+                if (kosyncReady) {
+                    var received = 0
+                    var sent = 0
+                    var failed: String? = null
+                    var conflictFound = false
+                    for (book in books.toList()) {
+                        when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                            is KosyncPull.Remote -> {
+                                if (kosync.remoteIsNewer(book, remote)) {
+                                    if (settings.kosync.conflict == KosyncConflict.Newest) {
+                                        kosync.applyRemote(book, remote)
+                                        received++
+                                    } else {
+                                        conflict = ProgressConflict(book, remote)
+                                        conflictFound = true
+                                        break
+                                    }
+                                } else {
+                                    val local = progressStore.get(book.id)
+                                    val position = local?.page ?: local?.scroll
+                                    if (position != null) {
+                                        val result = withContext(Dispatchers.IO) {
+                                            kosync.push(book, position, local?.percent ?: 0f)
+                                        }
+                                        if (result.isSuccess) sent++ else failed = result.exceptionOrNull()?.message
+                                    }
+                                }
+                            }
+                            is KosyncPull.Failed -> failed = remote.message
+                            else -> Unit
+                        }
+                    }
+                    when {
+                        conflictFound -> messages += "KOSync: выберите версию прогресса"
+                        failed != null -> messages += "KOSync: $failed"
+                        else -> messages += "KOSync: получено $received, отправлено $sent"
+                    }
+                }
+                if (driveReady) {
+                    val result = withContext(Dispatchers.IO) { driveSync.sync() }
+                    result.onSuccess { messages += it }
+                        .onFailure { messages += "Google Drive: ${it.message}" }
+                }
+                showMessage(messages.joinToString("; ").ifBlank { "Синхронизация не настроена" })
+            } finally {
+                syncRunning = false
+            }
+        }
+    }
+
     /** Ручная синхронизация прогресса книги: KOSync и Google Drive. */
     fun syncNow(book: Book) {
         scope.launch {
@@ -307,6 +378,8 @@ class AppState(val scope: CoroutineScope) {
 
     fun resolveConflict(takeRemote: Boolean) {
         val pending = conflict ?: return
+        pushJob?.cancel()
+        pushJob = null
         if (takeRemote) kosync.applyRemote(pending.book, pending.remote)
         conflict = null
         openBookNow(pending.book)
