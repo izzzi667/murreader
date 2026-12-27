@@ -44,10 +44,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,12 +80,11 @@ private enum class QuoteCardsSort(val label: String) {
 
 @Composable
 fun NotesScreen(state: AppState, quotesTab: Boolean) {
-    var tab by remember { mutableIntStateOf(if (quotesTab) 0 else 1) }
-    LaunchedEffect(quotesTab) { tab = if (quotesTab) 0 else 1 }
-    var query by remember { mutableStateOf("") }
-    var sort by remember { mutableStateOf(NotesSort.Newest) }
+    var showCards by remember(quotesTab) { mutableStateOf(false) }
+    var query by remember(quotesTab) { mutableStateOf("") }
+    var sort by remember(quotesTab) { mutableStateOf(NotesSort.Newest) }
     var cardSort by remember { mutableStateOf(QuoteCardsSort.Newest) }
-    var colorFilter by remember { mutableStateOf<QuoteColor?>(null) }
+    var colorFilter by remember(quotesTab) { mutableStateOf<QuoteColor?>(null) }
     var exportMenu by remember { mutableStateOf(false) }
     var deleteQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
     var editingQuote by remember { mutableStateOf<Pair<String, Quote>?>(null) }
@@ -191,17 +188,29 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Заметки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${pluralRu(quotes.size, "цитата", "цитаты", "цитат")} · " +
-                        "${pluralRu(bookmarks.size, "закладка", "закладки", "закладок")} · " +
-                        pluralRu(quoteCards.cards.size, "фотоцитата", "фотоцитаты", "фотоцитат"),
+                    if (quotesTab) "Цитаты" else "Закладки",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (quotesTab) {
+                        "${pluralRu(quotes.size, "цитата", "цитаты", "цитат")} · " +
+                            pluralRu(quoteCards.cards.size, "фотоцитата", "фотоцитаты", "фотоцитат")
+                    } else {
+                        pluralRu(bookmarks.size, "закладка", "закладки", "закладок")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            SearchField(query, { query = it }, "Поиск по заметкам", Modifier.width(250.dp))
-            if (tab == 2) {
+            SearchField(
+                query,
+                { query = it },
+                if (quotesTab) "Поиск по цитатам" else "Поиск по закладкам",
+                Modifier.width(250.dp),
+            )
+            if (quotesTab && showCards) {
                 DropdownPicker(cardSort, QuoteCardsSort.entries, { it.label }, onSelect = { cardSort = it })
             } else {
                 DropdownPicker(sort, NotesSort.entries, { it.label }, onSelect = { sort = it })
@@ -211,33 +220,45 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                     Icon(Icons.Outlined.FileDownload, contentDescription = "Выгрузить")
                 }
                 DropdownMenu(exportMenu, onDismissRequest = { exportMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Цитаты в TXT") },
-                        onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Txt) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Цитаты в CSV") },
-                        onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Csv) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Закладки в TXT") },
-                        onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Txt) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Закладки в CSV") },
-                        onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Csv) },
-                    )
+                    if (quotesTab) {
+                        DropdownMenuItem(
+                            text = { Text("Цитаты в TXT") },
+                            onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Txt) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Цитаты в CSV") },
+                            onClick = { exportMenu = false; export(quotesFormat = true, NotesExportFormat.Csv) },
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Закладки в TXT") },
+                            onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Txt) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Закладки в CSV") },
+                            onClick = { exportMenu = false; export(quotesFormat = false, NotesExportFormat.Csv) },
+                        )
+                    }
                 }
             }
         }
 
-        TabRow(selectedTabIndex = tab, modifier = Modifier.padding(horizontal = 24.dp)) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Цитаты (${quotes.size})") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Закладки (${bookmarks.size})") })
-            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Фотоцитаты (${quoteCards.cards.size})") })
+        if (quotesTab) {
+            TabRow(selectedTabIndex = if (showCards) 1 else 0, modifier = Modifier.padding(horizontal = 24.dp)) {
+                Tab(
+                    selected = !showCards,
+                    onClick = { showCards = false },
+                    text = { Text("Цитаты (${quotes.size})") },
+                )
+                Tab(
+                    selected = showCards,
+                    onClick = { showCards = true },
+                    text = { Text("Фотоцитаты (${quoteCards.cards.size})") },
+                )
+            }
         }
 
-        if (tab == 0) {
+        if (quotesTab && !showCards) {
             Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 QuoteColor.entries.forEach { color ->
                     FilterChip(
@@ -319,7 +340,7 @@ fun NotesScreen(state: AppState, quotesTab: Boolean) {
                     }
                 }
             }
-        } else if (tab == 1) {
+        } else if (!quotesTab) {
             if (bookmarks.isEmpty()) {
                 EmptyState(
                     title = "Закладок нет",

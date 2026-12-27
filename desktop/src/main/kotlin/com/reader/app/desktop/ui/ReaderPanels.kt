@@ -451,55 +451,18 @@ fun BookmarkEditDialog(
 }
 
 @Composable
-fun NotesPanel(
+fun QuotesPanel(
     state: AppState,
     book: Book,
     onDismiss: () -> Unit,
     onJump: (BookPosition) -> Unit,
-    onDeleteBookmark: (String) -> Unit,
     onDeleteQuote: (String) -> Unit,
 ) {
     val notes = state.notes
-    val bookmarks = notes.bookmarks[book.id].orEmpty().sortedByDescending { it.createdAt }
     val quotes = notes.quotes[book.id].orEmpty().sortedByDescending { it.createdAt }
-    SidePanel("Заметки книги", onDismiss) {
+    SidePanel("Цитаты книги", onDismiss) {
         LazyColumn(Modifier.weight(1f)) {
             item {
-                Text(
-                    "Закладки (${bookmarks.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            }
-            if (bookmarks.isEmpty()) {
-                item { EmptyNotesHint("Закладок пока нет: Ctrl+B или кнопка в шапке.") }
-            }
-            items(bookmarks) { bookmark ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onJump(bookmark.position) }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            bookmark.preview,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            "Глава ${bookmark.position.chapterIndex + 1} · ${formatDate(bookmark.createdAt)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { onDeleteBookmark(bookmark.id) }) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Удалить закладку", Modifier.size(18.dp))
-                    }
-                }
-            }
-            item {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(
                     "Цитаты (${quotes.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -508,7 +471,7 @@ fun NotesPanel(
                 )
             }
             if (quotes.isEmpty()) {
-                item { EmptyNotesHint("Цитат пока нет: правый клик по абзацу → «Цитата».") }
+                item { EmptyNotesHint("Цитат пока нет: выделите фрагмент → «Цитата» или правый клик по абзацу.") }
             }
             items(quotes) { quote ->
                 Row(

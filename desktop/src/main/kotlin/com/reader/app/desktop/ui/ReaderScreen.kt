@@ -196,7 +196,7 @@ internal sealed interface ReaderItem {
 }
 
 /** Открытая боковая панель читалки. */
-internal enum class ReaderPanel { Toc, Search, Notes, Bookmarks }
+internal enum class ReaderPanel { Toc, Search, Quotes, Bookmarks }
 
 internal data class NoteDialogData(val title: String, val text: String, val loading: Boolean = false)
 
@@ -959,12 +959,11 @@ private fun ReaderContent(
                     panel = null
                 },
             )
-            ReaderPanel.Notes -> NotesPanel(
+            ReaderPanel.Quotes -> QuotesPanel(
                 state = state,
                 book = book,
                 onDismiss = { panel = null },
                 onJump = { goTo(it); panel = null },
-                onDeleteBookmark = { state.notesStore.removeBookmark(book.id, it) },
                 onDeleteQuote = { state.notesStore.removeQuote(book.id, it) },
             )
             ReaderPanel.Bookmarks -> BookmarksSheet(
@@ -1113,8 +1112,8 @@ private fun ReaderTopBar(
                 tint = if (ttsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
         }
-        IconButton(onClick = { onPanel(ReaderPanel.Notes) }) {
-            Icon(Icons.Outlined.FormatQuote, contentDescription = "Заметки книги")
+        IconButton(onClick = { onPanel(ReaderPanel.Quotes) }) {
+            Icon(Icons.Outlined.FormatQuote, contentDescription = "Цитаты книги")
         }
         IconButton(onClick = onSync) {
             Icon(Icons.Outlined.Sync, contentDescription = "Синхронизировать прогресс")
