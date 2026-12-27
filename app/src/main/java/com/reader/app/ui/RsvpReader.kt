@@ -78,11 +78,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reader.app.R
+import com.reader.app.data.BookPosition
 import com.reader.app.data.RsvpWord
 import com.reader.app.data.RsvpText
 import com.reader.app.data.ReaderFont
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.chapterPosition
 import com.reader.app.data.rsvpFraction
 import com.reader.app.data.rsvpIndexForFraction
 import com.reader.app.data.rsvpWordDurationMs
@@ -118,6 +120,11 @@ internal fun RsvpReader(
     // Читалка открывается без системных панелей; при уходе они вернутся сами.
     SystemBarsVisible(visible = false)
     var words by remember(parsed) { mutableStateOf<List<RsvpWord>?>(null) }
+    // Общие координаты позиции книги: offset от начала текста главы с заголовком
+    // и разделителями — те же, что использует постраничный режим.
+    val paragraphStarts = remember(parsed, settings.paragraphGap, settings.firstLineIndent) {
+        bookParagraphStarts(parsed, indentFor(settings), settings.paragraphGap)
+    }
     LaunchedEffect(parsed) {
         words = withContext(Dispatchers.Default) { RsvpText.words(parsed) }
     }
@@ -163,17 +170,27 @@ internal fun RsvpReader(
         return
     }
 
+    val latestStarts = rememberUpdatedState(paragraphStarts)
+
+    fun wordChapterPosition(word: RsvpWord): BookPosition =
+        word.chapterPosition(latestStarts.value)
+
     // Восстанавливаем место чтения один раз после сборки списка слов.
     LaunchedEffect(wordList) {
         if (index < 0) {
             val start = viewModel.startPosition(ReadingMode.Rsvp)
-            val target = if (start != null) rsvpWordIndexForPosition(wordList, start) else 0
+            val target = if (start != null) {
+                rsvpWordIndexForPosition(wordList, start, latestStarts.value)
+            } else {
+                0
+            }
             index = target.coerceIn(0, wordList.lastIndex)
-            viewModel.acknowledgeRemotePosition(wordList[index].position)
+            val position = wordChapterPosition(wordList[index])
+            viewModel.acknowledgeRemotePosition(position)
             // Сразу фиксируем позицию восстановленного слова, чтобы смена режима
             // не теряла прогресс до первого изменения слова.
             viewModel.trackPosition(
-                wordList[index].position,
+                position,
                 rsvpFraction(index, wordList.size),
             )
         }
@@ -182,10 +199,11 @@ internal fun RsvpReader(
     // Переход к позиции с сервера (ручная синхронизация/конфликт).
     LaunchedEffect(state.jumpTarget, wordList) {
         val target = state.jumpTarget ?: return@LaunchedEffect
-        val targetIndex = rsvpWordIndexForPosition(wordList, target).coerceIn(0, wordList.lastIndex)
+        val targetIndex = rsvpWordIndexForPosition(wordList, target, latestStarts.value)
+            .coerceIn(0, wordList.lastIndex)
         index = targetIndex
         playing = false
-        viewModel.acknowledgeRemotePosition(wordList[targetIndex].position)
+        viewModel.acknowledgeRemotePosition(wordChapterPosition(wordList[targetIndex]))
         viewModel.jumpHandled()
     }
 
@@ -193,7 +211,7 @@ internal fun RsvpReader(
     LaunchedEffect(index, wordList) {
         if (index !in wordList.indices) return@LaunchedEffect
         viewModel.trackPosition(
-            wordList[index].position,
+            wordChapterPosition(wordList[index]),
             rsvpFraction(index, wordList.size),
         )
     }
@@ -219,7 +237,7 @@ internal fun RsvpReader(
         if (index >= wordList.lastIndex) {
             playing = false
             viewModel.savePosition(
-                wordList[index].position,
+                wordChapterPosition(wordList[index]),
                 rsvpFraction(index, wordList.size),
             )
         } else if (playing && !seeking) {
@@ -237,7 +255,7 @@ internal fun RsvpReader(
             val i = latestIndex.value
             val list = latestWords.value
             if (i in list.indices) {
-                viewModel.savePosition(list[i].position, rsvpFraction(i, list.size))
+                viewModel.savePosition(wordChapterPosition(list[i]), rsvpFraction(i, list.size))
             }
         }
     }
@@ -249,7 +267,7 @@ internal fun RsvpReader(
         delay(RSVP_IDLE_SAVE_DELAY_MS)
         if (!playing && index in wordList.indices) {
             viewModel.savePosition(
-                wordList[index].position,
+                wordChapterPosition(wordList[index]),
                 rsvpFraction(index, wordList.size),
             )
         }
@@ -263,7 +281,7 @@ internal fun RsvpReader(
             val i = latestForDispose.value
             val list = wordsForDispose.value
             if (i in list.indices) {
-                viewModel.savePosition(list[i].position, rsvpFraction(i, list.size))
+                viewModel.savePosition(wordChapterPosition(list[i]), rsvpFraction(i, list.size))
             }
         }
     }
@@ -271,7 +289,7 @@ internal fun RsvpReader(
     fun saveNow() {
         val i = index
         if (i in wordList.indices) {
-            viewModel.savePosition(wordList[i].position, rsvpFraction(i, wordList.size))
+            viewModel.savePosition(wordChapterPosition(wordList[i]), rsvpFraction(i, wordList.size))
         }
     }
 

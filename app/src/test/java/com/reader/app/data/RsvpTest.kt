@@ -133,6 +133,22 @@ class RsvpTest {
     }
 
     @Test
+    fun `позиция слова переводится в координаты постраничного режима`() {
+        val words = RsvpText.words(book("Первое слово.", "Второй абзац!"))
+        // Заголовок «Глава» + пустая строка = 7; «Первое слово.» (13) + разделитель (2) = 22.
+        val starts = listOf(intArrayOf(7, 22))
+        assertEquals(BookPosition(0, 0, 7), words[0].chapterPosition(starts))
+        assertEquals(BookPosition(0, 0, 14), words[1].chapterPosition(starts))
+        assertEquals(BookPosition(0, 1, 22), words[2].chapterPosition(starts))
+        assertEquals(BookPosition(0, 1, 29), words[3].chapterPosition(starts))
+        // Восстановление после постраничного режима попадает в то же слово.
+        assertEquals(0, rsvpWordIndexForPosition(words, BookPosition(0, 0, 7), starts))
+        assertEquals(1, rsvpWordIndexForPosition(words, BookPosition(0, 0, 14), starts))
+        assertEquals(2, rsvpWordIndexForPosition(words, BookPosition(0, 1, 22), starts))
+        assertEquals(3, rsvpWordIndexForPosition(words, BookPosition(0, 1, 29), starts))
+    }
+
+    @Test
     fun `доля прогресса и перемотка взаимно обратны`() {
         assertEquals(0f, rsvpFraction(0, 5))
         assertEquals(1f, rsvpFraction(4, 5))

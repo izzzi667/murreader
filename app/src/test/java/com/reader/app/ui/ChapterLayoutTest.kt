@@ -6,11 +6,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import com.reader.app.parser.ParagraphFormat
 import com.reader.app.parser.ParsedBook
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChapterLayoutTest {
+
+    @Test
+    fun `смещения абзацев без текста совпадают с разметкой главы`() {
+        val chapter = ParsedBook.Chapter("Заголовок", listOf("Первый", "", "Третий"))
+        for (indent in listOf("", "\u2003\u2003")) {
+            for (gap in 0..2) {
+                assertArrayEquals(
+                    layoutChapter(chapter, indent, gap).paragraphStarts,
+                    chapterParagraphStarts(chapter, indent, gap),
+                )
+            }
+        }
+    }
 
     @Test
     fun `глава с заголовком и пустым абзацем собирается как при отрисовке`() {

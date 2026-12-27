@@ -177,8 +177,22 @@ fun rsvpWordDurationMs(word: RsvpWord, settings: ReaderSettings): Long {
 }
 
 /** Индекс слова, ближайшего к позиции книги (для восстановления прогресса). */
-fun rsvpWordIndexForPosition(words: List<RsvpWord>, position: BookPosition): Int {
+fun rsvpWordIndexForPosition(
+    words: List<RsvpWord>,
+    position: BookPosition,
+    paragraphStarts: List<IntArray>? = null,
+): Int {
     if (words.isEmpty()) return 0
+    // Позиция постраничного/прокруточного режима хранит offset в тексте главы,
+    // а слова RSVP — offset внутри абзаца. Переводим в координаты абзаца.
+    val paragraphStart = paragraphStarts
+        ?.getOrNull(position.chapterIndex)
+        ?.getOrNull(position.paragraphIndex)
+    val paragraphOffset = if (paragraphStart == null) {
+        position.offset
+    } else {
+        (position.offset - paragraphStart).coerceAtLeast(0)
+    }
     var lastAtOrBefore: Int? = null
     var firstInParagraph: Int? = null
     var firstInChapter: Int? = null
@@ -189,13 +203,22 @@ fun rsvpWordIndexForPosition(words: List<RsvpWord>, position: BookPosition): Int
             if (firstInChapter == null) firstInChapter = index
             if (p.paragraphIndex == position.paragraphIndex) {
                 if (firstInParagraph == null) firstInParagraph = index
-                if (p.offset <= position.offset) lastAtOrBefore = index
+                if (p.offset <= paragraphOffset) lastAtOrBefore = index
             }
         } else if (p.chapterIndex > position.chapterIndex && firstAfterChapter == null) {
             firstAfterChapter = index
         }
     }
     return lastAtOrBefore ?: firstInParagraph ?: firstInChapter ?: firstAfterChapter ?: 0
+}
+
+/**
+ * Позиция слова в координатах [BookPosition.offset] постраничного режима:
+ * смещение от начала текста главы (с учётом заголовка, отступов и разделителей).
+ */
+fun RsvpWord.chapterPosition(paragraphStarts: List<IntArray>): BookPosition {
+    val start = paragraphStarts.getOrNull(position.chapterIndex)?.getOrNull(position.paragraphIndex) ?: 0
+    return BookPosition(position.chapterIndex, position.paragraphIndex, start + position.offset)
 }
 
 /** Доля прогресса по индексу слова: 0 у первого слова, 1 у последнего. */

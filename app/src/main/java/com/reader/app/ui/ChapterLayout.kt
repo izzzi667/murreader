@@ -78,6 +78,40 @@ class ChapterLayout(
 }
 
 /**
+ * Смещения начал абзацев в тексте главы, совпадающие с [layoutChapter],
+ * но без сбора самого текста: нужны RSVP, чтобы переводить слова в общие
+ * координаты позиции книги (как у постраничного режима).
+ */
+fun chapterParagraphStarts(
+    chapter: ParsedBook.Chapter,
+    indent: String = "",
+    paragraphGap: Int = 1,
+): IntArray {
+    val starts = IntArray(chapter.paragraphs.size)
+    var offset = 0
+    chapter.title?.let { offset += it.length + 2 }
+    val separatorLength = 1 + paragraphGap.coerceIn(0, 2)
+    chapter.paragraphs.forEachIndexed { index, paragraph ->
+        if (paragraph.isNotBlank() && indent.isNotEmpty()) offset += indent.length
+        starts[index] = offset
+        if (paragraph.isBlank()) {
+            offset += 1
+        } else {
+            offset += paragraph.length
+            if (index != chapter.paragraphs.lastIndex) offset += separatorLength
+        }
+    }
+    return starts
+}
+
+/** Смещения абзацев всех глав книги (см. [chapterParagraphStarts]). */
+fun bookParagraphStarts(
+    book: ParsedBook,
+    indent: String = "",
+    paragraphGap: Int = 1,
+): List<IntArray> = book.chapters.map { chapterParagraphStarts(it, indent, paragraphGap) }
+
+/**
  * Раскладывает главу в строку ровно так, как она рисуется читалкой:
  * заголовок, пустая строка, абзацы через пустую строку.
  *
@@ -91,7 +125,7 @@ fun layoutChapter(
     paragraphGap: Int = 1,
 ): ChapterLayout {
     val builder = StringBuilder()
-    val starts = IntArray(chapter.paragraphs.size)
+    val starts = chapterParagraphStarts(chapter, indent, paragraphGap)
     val headingRanges = mutableListOf<IntRange>()
     val headingSet = chapter.headingParagraphs.toSet()
     var titleLength = 0
@@ -103,7 +137,6 @@ fun layoutChapter(
     val separator = "\n".repeat(1 + paragraphGap.coerceIn(0, 2))
     chapter.paragraphs.forEachIndexed { index, paragraph ->
         if (paragraph.isNotBlank() && indent.isNotEmpty()) builder.append(indent)
-        starts[index] = builder.length
         if (paragraph.isBlank()) {
             builder.append("\n")
         } else {
