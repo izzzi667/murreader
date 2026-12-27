@@ -62,6 +62,13 @@ data class SettingsSnapshot(
     val values: Map<String, String> = emptyMap(),
 )
 
+/** Снапшот настроек другого устройства с временем его последней загрузки. */
+data class RemoteSettingsSnapshot(
+    val deviceId: String,
+    val updatedAt: Long,
+    val values: Map<String, String>,
+)
+
 @Serializable
 data class NotesSnapshot(
     val bookmarks: Map<String, List<Bookmark>> = emptyMap(),
@@ -267,6 +274,29 @@ object SyncMerge {
             if (chosen != null) result[key] = chosen
         }
         return result
+    }
+
+    /**
+     * Сливает снапшоты настроек других устройств, пропуская неизменившиеся
+     * с прошлой синхронизации. Иначе давно не запускавшееся устройство со своей
+     * старой копией выглядело бы как свежее изменение и откатывало бы
+     * локальные настройки при каждой синхронизации.
+     */
+    fun mergeSettingsSnapshots(
+        base: Map<String, String>,
+        local: Map<String, String>,
+        seen: Map<String, Long>,
+        remotes: List<RemoteSettingsSnapshot>,
+    ): Pair<Map<String, String>, Map<String, Long>> {
+        var merged = local
+        val nextSeen = seen.toMutableMap()
+        remotes.forEach { remote ->
+            val key = remote.deviceId.ifBlank { "time:${remote.updatedAt}" }
+            if (seen[key] == remote.updatedAt) return@forEach
+            merged = mergeSettings(base, merged, remote.values)
+            nextSeen[key] = remote.updatedAt
+        }
+        return merged to nextSeen
     }
 
     /** Совпадают ли записи прогресса по общему идентификатору файла или id книги. */

@@ -5,10 +5,13 @@ import kotlinx.serialization.Serializable
 // Общая модель настроек чтения: используется Android- и десктопным приложением.
 
 enum class ReaderTheme { System, Light, Sepia, Dark, Oled, Night, Cocoa }
-enum class ReadingMode { Scroll, Pages, Book }
+enum class ReadingMode { Scroll, Pages, Book, Rsvp }
 
-/** Постраничные режимы (обычные страницы и книжный разворот) делят позицию страницы. */
-val ReadingMode.usesPages: Boolean get() = this != ReadingMode.Scroll
+/**
+ * Постраничные режимы (обычные страницы и книжный разворот) делят позицию страницы.
+ * RSVP показывает слова по одному и хранит прогресс в обычной позиции чтения.
+ */
+val ReadingMode.usesPages: Boolean get() = this == ReadingMode.Pages || this == ReadingMode.Book
 enum class PageTurn { Slide, Flip }
 enum class ReaderFont { Sans, Serif, Mono }
 enum class ReaderFontWeight { Light, Normal, Medium, SemiBold, Bold }
@@ -125,4 +128,30 @@ data class ReaderSettings(
     val libreTranslateUrl: String = "",
     /** Ключ API LibreTranslate, если сервер его требует. */
     val libreTranslateApiKey: String = "",
+    /** Скорость RSVP-режима: слов в минуту. */
+    val rsvpWpm: Int = 250,
+    /** Размер шрифта слова в RSVP-режиме, sp. */
+    val rsvpFontSizeSp: Float = 34f,
+    /** Шрифт слова в RSVP-режиме. */
+    val rsvpFont: ReaderFont = ReaderFont.Sans,
+    /** Цвет текста RSVP (ARGB); 0 — цвет темы. */
+    val rsvpTextColor: Int = 0,
+    /** Цвет буквы ORP (ARGB); 0 — акцентный цвет темы. */
+    val rsvpOrpColor: Int = 0,
+    /** Цвет фона RSVP (ARGB); 0 — фон темы. */
+    val rsvpBackgroundColor: Int = 0,
+    /** Дополнительная пауза после запятой, мс. */
+    val rsvpCommaPauseMs: Int = 120,
+    /** Дополнительная пауза после точки / многоточия, мс. */
+    val rsvpPeriodPauseMs: Int = 300,
+    /** Дополнительная пауза после точки с запятой, мс. */
+    val rsvpSemicolonPauseMs: Int = 180,
+    /** Дополнительная пауза после двоеточия, мс. */
+    val rsvpColonPauseMs: Int = 180,
+    /** Дополнительная пауза после вопросительного знака, мс. */
+    val rsvpQuestionPauseMs: Int = 350,
+    /** Дополнительная пауза после восклицательного знака, мс. */
+    val rsvpExclamationPauseMs: Int = 350,
+    /** Дополнительная пауза между абзацами, мс. */
+    val rsvpParagraphPauseMs: Int = 500,
 )

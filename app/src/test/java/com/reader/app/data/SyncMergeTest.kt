@@ -42,6 +42,34 @@ class SyncMergeTest {
     }
 
     @Test
+    fun unchangedRemoteSettingsSnapshotsDoNotRevertLocalChanges() {
+        val base = mapOf("theme" to SyncSettingsCodec.encode("Sepia"))
+        val local = mapOf("theme" to SyncSettingsCodec.encode("Dark"))
+        val seen = mapOf("desktop" to 100L)
+        // Снапшот давно не синхронизировавшегося десктопа не менялся — его старую
+        // тему нельзя принимать за новое изменение и откатывать тёмную тему телефона.
+        val stale = RemoteSettingsSnapshot(
+            deviceId = "desktop",
+            updatedAt = 100L,
+            values = mapOf("theme" to SyncSettingsCodec.encode("Sepia")),
+        )
+        val (merged, sameSeen) = SyncMerge.mergeSettingsSnapshots(base, local, seen, listOf(stale))
+        assertEquals(local, merged)
+        assertEquals(seen, sameSeen)
+
+        // На десктопе действительно сменили тему и загрузили новый снапшот — она применяется,
+        // если локально тему не меняли.
+        val fresh = RemoteSettingsSnapshot(
+            deviceId = "desktop",
+            updatedAt = 200L,
+            values = mapOf("theme" to SyncSettingsCodec.encode("Cocoa")),
+        )
+        val (mergedFresh, freshSeen) = SyncMerge.mergeSettingsSnapshots(base, base, seen, listOf(fresh))
+        assertEquals(mapOf("theme" to SyncSettingsCodec.encode("Cocoa")), mergedFresh)
+        assertEquals(mapOf("desktop" to 200L), freshSeen)
+    }
+
+    @Test
     fun settingsValuesRoundTripWithTypes() {
         val values = listOf(
             true,

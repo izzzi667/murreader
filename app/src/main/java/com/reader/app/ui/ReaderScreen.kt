@@ -562,9 +562,9 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
             Modifier
                 .fillMaxSize()
                 .then(
-                    // В книжном режиме подложка-стол должна заходить в вырез, поэтому
-                    // отступ по вырезу применяет сам BookReader только к книге и панелям.
-                    if (settings.mode == ReadingMode.Book) {
+                    // В книжном и RSVP-режиме фон должен заходить в вырез, поэтому
+                    // отступ по вырезу применяет сам экран только к содержимому и панелям.
+                    if (settings.mode == ReadingMode.Book || settings.mode == ReadingMode.Rsvp) {
                         Modifier
                     } else {
                         Modifier.windowInsetsPadding(WindowInsets.displayCutout)
@@ -584,8 +584,13 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                 Modifier
                     .fillMaxSize()
                     .pinchToZoom { factor ->
-                        val newSize = (settings.fontSizeSp * factor).coerceIn(10f, 40f)
-                        viewModel.setFontSize(newSize)
+                        if (settings.mode == ReadingMode.Rsvp) {
+                            val newSize = (settings.rsvpFontSizeSp * factor).coerceIn(16f, 72f)
+                            viewModel.setRsvpFontSize(newSize)
+                        } else {
+                            val newSize = (settings.fontSizeSp * factor).coerceIn(10f, 40f)
+                            viewModel.setFontSize(newSize)
+                        }
                     },
             ) {
                 when (settings.mode) {
@@ -636,6 +641,16 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit, startPosition: BookPosition
                         imageViewerOpen = viewedImage != null,
                         onImageLongPress = { viewedImage = it },
                         cornerInset = cornerInset,
+                    )
+                    ReadingMode.Rsvp -> RsvpReader(
+                        title = title,
+                        parsed = parsed,
+                        settings = settings,
+                        state = state,
+                        viewModel = viewModel,
+                        ttsController = ttsController,
+                        onBack = onBack,
+                        bookId = bookId,
                     )
                 }
             }
@@ -3403,7 +3418,7 @@ internal fun bodyTextStyle(settings: ReaderSettings): TextStyle = MaterialTheme.
     },
 )
 
-private val ReaderFont.family: FontFamily
+internal val ReaderFont.family: FontFamily
     get() = when (this) {
         ReaderFont.Sans -> FontFamily.SansSerif
         ReaderFont.Serif -> FontFamily.Serif

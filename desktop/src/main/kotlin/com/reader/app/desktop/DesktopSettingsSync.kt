@@ -175,6 +175,19 @@ internal object DesktopSettingsSync {
         putIf("translation_target", reader.translationTarget.name, defaults.translationTarget.name)
         putIf("yandex_folder_id", reader.yandexFolderId, defaults.yandexFolderId)
         putIf("libre_translate_url", reader.libreTranslateUrl, defaults.libreTranslateUrl)
+        putIf("rsvp_wpm", reader.rsvpWpm, defaults.rsvpWpm)
+        putIf("rsvp_font_size", reader.rsvpFontSizeSp, defaults.rsvpFontSizeSp)
+        putIf("rsvp_font", reader.rsvpFont.name, defaults.rsvpFont.name)
+        if (reader.rsvpTextColor != 0) put("rsvp_text_color", reader.rsvpTextColor)
+        if (reader.rsvpOrpColor != 0) put("rsvp_orp_color", reader.rsvpOrpColor)
+        if (reader.rsvpBackgroundColor != 0) put("rsvp_background_color", reader.rsvpBackgroundColor)
+        putIf("rsvp_pause_comma", reader.rsvpCommaPauseMs, defaults.rsvpCommaPauseMs)
+        putIf("rsvp_pause_period", reader.rsvpPeriodPauseMs, defaults.rsvpPeriodPauseMs)
+        putIf("rsvp_pause_semicolon", reader.rsvpSemicolonPauseMs, defaults.rsvpSemicolonPauseMs)
+        putIf("rsvp_pause_colon", reader.rsvpColonPauseMs, defaults.rsvpColonPauseMs)
+        putIf("rsvp_pause_question", reader.rsvpQuestionPauseMs, defaults.rsvpQuestionPauseMs)
+        putIf("rsvp_pause_exclamation", reader.rsvpExclamationPauseMs, defaults.rsvpExclamationPauseMs)
+        putIf("rsvp_pause_paragraph", reader.rsvpParagraphPauseMs, defaults.rsvpParagraphPauseMs)
 
         if (includeCredentials) {
             putIf("tts_api_key", reader.ttsApiKey, defaults.ttsApiKey)
@@ -259,6 +272,19 @@ internal object DesktopSettingsSync {
             translationTarget = enumOrDefault(raw("translation_target"), defaults.translationTarget),
             yandexFolderId = str("yandex_folder_id", defaults.yandexFolderId),
             libreTranslateUrl = str("libre_translate_url", defaults.libreTranslateUrl),
+            rsvpWpm = int("rsvp_wpm", defaults.rsvpWpm).coerceIn(100, 1000),
+            rsvpFontSizeSp = float("rsvp_font_size", defaults.rsvpFontSizeSp).coerceIn(16f, 72f),
+            rsvpFont = enumOrDefault(raw("rsvp_font"), defaults.rsvpFont),
+            rsvpTextColor = int("rsvp_text_color", defaults.rsvpTextColor),
+            rsvpOrpColor = int("rsvp_orp_color", defaults.rsvpOrpColor),
+            rsvpBackgroundColor = int("rsvp_background_color", defaults.rsvpBackgroundColor),
+            rsvpCommaPauseMs = int("rsvp_pause_comma", defaults.rsvpCommaPauseMs).coerceIn(0, 2000),
+            rsvpPeriodPauseMs = int("rsvp_pause_period", defaults.rsvpPeriodPauseMs).coerceIn(0, 3000),
+            rsvpSemicolonPauseMs = int("rsvp_pause_semicolon", defaults.rsvpSemicolonPauseMs).coerceIn(0, 2000),
+            rsvpColonPauseMs = int("rsvp_pause_colon", defaults.rsvpColonPauseMs).coerceIn(0, 2000),
+            rsvpQuestionPauseMs = int("rsvp_pause_question", defaults.rsvpQuestionPauseMs).coerceIn(0, 3000),
+            rsvpExclamationPauseMs = int("rsvp_pause_exclamation", defaults.rsvpExclamationPauseMs).coerceIn(0, 3000),
+            rsvpParagraphPauseMs = int("rsvp_pause_paragraph", defaults.rsvpParagraphPauseMs).coerceIn(0, 5000),
         )
         val reader = if (includeCredentials) {
             decodedReader.copy(

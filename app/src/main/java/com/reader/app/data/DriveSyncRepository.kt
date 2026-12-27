@@ -458,13 +458,17 @@ class DriveSyncRepository private constructor(context: Context) {
         files: MutableMap<String, DriveSyncFile>,
     ) {
         val includeCredentials = settings.syncCredentials
-        val remotes = mutableListOf<Map<String, String>>()
+        val remotes = mutableListOf<RemoteSettingsSnapshot>()
         val ownName = ownName("settings", deviceId)
         files.keys.filter { it.startsWith(PREFIX_SETTINGS) && it.endsWith(".json") && it != ownName }.forEach { name ->
             val file = files[name] ?: return@forEach
             val data = decryptRemoteJson(file.id, password, KIND_SETTINGS)
             val snapshot = decodeSnapshot<SettingsSnapshot>(data.payload, "настройки")
-            remotes += snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) }
+            remotes += RemoteSettingsSnapshot(
+                deviceId = data.deviceId.ifBlank { name },
+                updatedAt = data.updatedAt,
+                values = snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) },
+            )
         }
         val merged = settingsStore.mergeSyncedSettings(remotes, includeCredentials)
         uploadJsonSnapshot(

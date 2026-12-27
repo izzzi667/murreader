@@ -12,9 +12,11 @@ import com.reader.app.data.LibrarySnapshot
 import com.reader.app.data.NotesSnapshot
 import com.reader.app.data.ProgressSnapshot
 import com.reader.app.data.QuoteCard
+import com.reader.app.data.RemoteSettingsSnapshot
 import com.reader.app.data.SettingsSnapshot
 import com.reader.app.data.StatsSnapshot
 import com.reader.app.data.SyncDecryptionException
+import com.reader.app.data.SyncEnvelopeData
 import com.reader.app.data.SyncKeys
 import com.reader.app.data.SyncMerge
 import com.reader.app.data.SyncProgressRecord
@@ -464,14 +466,27 @@ class DriveSync(
         val current = settingsStore.current
         val base = drive.settingsSyncBase.filterKeys { isAllowedSettingKey(it, includeCredentials) }
         val local = localSettingsForSync(current, base, includeCredentials)
-        val remotes = readPayloads(client, files, KIND_SETTINGS, deviceId, password)
-            .map { decodeOrThrow<SettingsSnapshot>(it, "настройки") }
-            .map { snapshot -> snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) } }
-        var merged = local
-        remotes.forEach { remote -> merged = SyncMerge.mergeSettings(base, merged, remote) }
+        val remotes = readEnvelopeData(client, files, KIND_SETTINGS, deviceId, password)
+            .map { data ->
+                val snapshot = decodeOrThrow<SettingsSnapshot>(data.payload, "настройки")
+                RemoteSettingsSnapshot(
+                    deviceId = data.deviceId,
+                    updatedAt = data.updatedAt,
+                    values = snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) },
+                )
+            }
+        val (merged, seen) = SyncMerge.mergeSettingsSnapshots(
+            base = base,
+            local = local,
+            seen = drive.settingsSyncSeen,
+            remotes = remotes,
+        )
         settingsStore.update { old ->
             DesktopSettingsSync.apply(old, merged, includeCredentials).copy(
-                drive = old.drive.copy(settingsSyncBase = merged),
+                drive = old.drive.copy(
+                    settingsSyncBase = merged,
+                    settingsSyncSeen = seen,
+                ),
             )
         }
         uploadText(
@@ -770,13 +785,13 @@ class DriveSync(
     }
 
     /** Читает и расшифровывает чужие снапшоты нужного вида. */
-    private fun readPayloads(
+    private fun readEnvelopeData(
         client: DriveClient,
         files: List<DriveSyncFile>,
         kind: String,
         deviceId: String,
         password: String?,
-    ): List<String> = files
+    ): List<SyncEnvelopeData> = files
         .filter {
             it.name.startsWith("$FILE_PREFIX$kind.") &&
                 it.name.endsWith(".json") &&
@@ -788,8 +803,17 @@ class DriveSync(
             if (data.kind != kind) {
                 throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
             }
-            data.payload
+            data
         }
+
+    /** Читает и расшифровывает полезную нагрузку чужих снапшотов нужного вида. */
+    private fun readPayloads(
+        client: DriveClient,
+        files: List<DriveSyncFile>,
+        kind: String,
+        deviceId: String,
+        password: String?,
+    ): List<String> = readEnvelopeData(client, files, kind, deviceId, password).map { it.payload }
 
     private fun documentIds(book: Book): List<String> {
         val file = library.booksFile(book)

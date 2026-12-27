@@ -134,6 +134,35 @@ interface SettingsActions {
     fun setFirstLineIndent(enabled: Boolean) { settingsScope.launch { settingsStore.updateFirstLineIndent(enabled) } }
     fun setStartScreen(value: StartScreen) { settingsScope.launch { settingsStore.updateStartScreen(value) } }
     fun setNoteDisplay(value: NoteDisplay) { settingsScope.launch { settingsStore.updateNoteDisplay(value) } }
+    fun setRsvpWpm(wpm: Int) { settingsScope.launch { settingsStore.updateRsvpWpm(wpm) } }
+    fun setRsvpFontSize(size: Float) { settingsScope.launch { settingsStore.updateRsvpFontSize(size) } }
+    fun setRsvpFont(font: ReaderFont) { settingsScope.launch { settingsStore.updateRsvpFont(font) } }
+    fun setRsvpTextColor(color: Int) { settingsScope.launch { settingsStore.updateRsvpTextColor(color) } }
+    fun setRsvpOrpColor(color: Int) { settingsScope.launch { settingsStore.updateRsvpOrpColor(color) } }
+    fun setRsvpBackgroundColor(color: Int) {
+        settingsScope.launch { settingsStore.updateRsvpBackgroundColor(color) }
+    }
+    fun setRsvpCommaPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpCommaPauseMs(value) }
+    }
+    fun setRsvpPeriodPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpPeriodPauseMs(value) }
+    }
+    fun setRsvpSemicolonPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpSemicolonPauseMs(value) }
+    }
+    fun setRsvpColonPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpColonPauseMs(value) }
+    }
+    fun setRsvpQuestionPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpQuestionPauseMs(value) }
+    }
+    fun setRsvpExclamationPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpExclamationPauseMs(value) }
+    }
+    fun setRsvpParagraphPauseMs(value: Int) {
+        settingsScope.launch { settingsStore.updateRsvpParagraphPauseMs(value) }
+    }
     fun setQuoteColorName(color: QuoteColor, name: String) {
         settingsScope.launch { settingsStore.updateQuoteColorName(color, name) }
     }
@@ -480,6 +509,13 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    } else if (settings.mode == ReadingMode.Rsvp) {
+        Text(
+            stringResource(R.string.rsvp_mode_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        RsvpSettingsControls(settings, actions)
     }
 
     HorizontalDivider()
@@ -1507,6 +1543,7 @@ internal fun ReadingMode.label(): String = when (this) {
     ReadingMode.Scroll -> "Прокрутка"
     ReadingMode.Pages -> "Постранично"
     ReadingMode.Book -> "Книга"
+    ReadingMode.Rsvp -> "RSVP"
 }
 
 internal fun PageTurn.label(): String = when (this) {

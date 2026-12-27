@@ -93,6 +93,19 @@ class SettingsStore(private val context: Context) {
             yandexFolderId = p[KEY_YANDEX_FOLDER_ID].orEmpty(),
             libreTranslateUrl = p[KEY_LIBRE_TRANSLATE_URL].orEmpty(),
             libreTranslateApiKey = p[KEY_LIBRE_TRANSLATE_API_KEY].orEmpty(),
+            rsvpWpm = (p[KEY_RSVP_WPM] ?: 250).coerceIn(100, 1000),
+            rsvpFontSizeSp = (p[KEY_RSVP_FONT_SIZE] ?: 34f).coerceIn(16f, 72f),
+            rsvpFont = p[KEY_RSVP_FONT].toEnum(ReaderFont.Sans),
+            rsvpTextColor = p[KEY_RSVP_TEXT_COLOR] ?: 0,
+            rsvpOrpColor = p[KEY_RSVP_ORP_COLOR] ?: 0,
+            rsvpBackgroundColor = p[KEY_RSVP_BACKGROUND_COLOR] ?: 0,
+            rsvpCommaPauseMs = (p[KEY_RSVP_COMMA_PAUSE] ?: 120).coerceIn(0, 2000),
+            rsvpPeriodPauseMs = (p[KEY_RSVP_PERIOD_PAUSE] ?: 300).coerceIn(0, 3000),
+            rsvpSemicolonPauseMs = (p[KEY_RSVP_SEMICOLON_PAUSE] ?: 180).coerceIn(0, 2000),
+            rsvpColonPauseMs = (p[KEY_RSVP_COLON_PAUSE] ?: 180).coerceIn(0, 2000),
+            rsvpQuestionPauseMs = (p[KEY_RSVP_QUESTION_PAUSE] ?: 350).coerceIn(0, 3000),
+            rsvpExclamationPauseMs = (p[KEY_RSVP_EXCLAMATION_PAUSE] ?: 350).coerceIn(0, 3000),
+            rsvpParagraphPauseMs = (p[KEY_RSVP_PARAGRAPH_PAUSE] ?: 500).coerceIn(0, 5000),
         )
     }
 
@@ -345,6 +358,70 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_NOTE_DISPLAY] = value.name }
     }
 
+    // ---------- RSVP-режим ----------
+
+    suspend fun updateRsvpWpm(wpm: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_WPM] = wpm.coerceIn(100, 1000) }
+    }
+
+    suspend fun updateRsvpFontSize(size: Float) {
+        context.readerDataStore.edit { it[KEY_RSVP_FONT_SIZE] = size.coerceIn(16f, 72f) }
+    }
+
+    suspend fun updateRsvpFont(font: ReaderFont) {
+        context.readerDataStore.edit { it[KEY_RSVP_FONT] = font.name }
+    }
+
+    suspend fun updateRsvpTextColor(color: Int) {
+        updateRsvpColor(KEY_RSVP_TEXT_COLOR, color)
+    }
+
+    suspend fun updateRsvpOrpColor(color: Int) {
+        updateRsvpColor(KEY_RSVP_ORP_COLOR, color)
+    }
+
+    suspend fun updateRsvpBackgroundColor(color: Int) {
+        updateRsvpColor(KEY_RSVP_BACKGROUND_COLOR, color)
+    }
+
+    private suspend fun updateRsvpColor(
+        key: Preferences.Key<Int>,
+        color: Int,
+    ) {
+        context.readerDataStore.edit { prefs ->
+            // 0 — «как в теме», ключ не храним, чтобы смена темы применялась сразу.
+            if (color == 0) prefs.remove(key) else prefs[key] = color
+        }
+    }
+
+    suspend fun updateRsvpCommaPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_COMMA_PAUSE] = value.coerceIn(0, 2000) }
+    }
+
+    suspend fun updateRsvpPeriodPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_PERIOD_PAUSE] = value.coerceIn(0, 3000) }
+    }
+
+    suspend fun updateRsvpSemicolonPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_SEMICOLON_PAUSE] = value.coerceIn(0, 2000) }
+    }
+
+    suspend fun updateRsvpColonPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_COLON_PAUSE] = value.coerceIn(0, 2000) }
+    }
+
+    suspend fun updateRsvpQuestionPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_QUESTION_PAUSE] = value.coerceIn(0, 3000) }
+    }
+
+    suspend fun updateRsvpExclamationPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_EXCLAMATION_PAUSE] = value.coerceIn(0, 3000) }
+    }
+
+    suspend fun updateRsvpParagraphPauseMs(value: Int) {
+        context.readerDataStore.edit { it[KEY_RSVP_PARAGRAPH_PAUSE] = value.coerceIn(0, 5000) }
+    }
+
     /** Задаёт своё название цвета цитаты; пустая строка возвращает название по умолчанию. */
     suspend fun updateQuoteColorName(color: QuoteColor, name: String) {
         context.readerDataStore.edit { prefs ->
@@ -495,7 +572,10 @@ class SettingsStore(private val context: Context) {
      * Сливает скачанные настройки с актуальными локальными в одной транзакции DataStore,
      * сохраняет новую базу и возвращает результат, который нужно отправить на Диск.
      */
-    suspend fun mergeSyncedSettings(remoteValues: List<Map<String, String>>, includeCredentials: Boolean): Map<String, String> {
+    suspend fun mergeSyncedSettings(
+        remoteSnapshots: List<RemoteSettingsSnapshot>,
+        includeCredentials: Boolean,
+    ): Map<String, String> {
         var merged = emptyMap<String, String>()
         context.readerDataStore.edit { prefs ->
             val local = prefs.asMap().mapNotNull { (key, value) ->
@@ -510,10 +590,22 @@ class SettingsStore(private val context: Context) {
                 SyncKeys.isSyncableSettingKey(name) &&
                     (includeCredentials || !SyncKeys.isCredentialKey(name))
             }
-            merged = local
-            remoteValues.forEach { remote -> merged = SyncMerge.mergeSettings(base, merged, remote) }
-            applySyncedSettings(prefs, merged, includeCredentials)
-            prefs[KEY_SYNC_BASE] = json.encodeToString(merged)
+            val seen = prefs[KEY_SYNC_SEEN]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrDefault(emptyMap())
+            }.orEmpty()
+            val remotes = remoteSnapshots.map { snapshot ->
+                snapshot.copy(
+                    values = snapshot.values.filterKeys { name ->
+                        SyncKeys.isSyncableSettingKey(name) &&
+                            (includeCredentials || !SyncKeys.isCredentialKey(name))
+                    },
+                )
+            }
+            val (newMerged, newSeen) = SyncMerge.mergeSettingsSnapshots(base, local, seen, remotes)
+            merged = newMerged
+            applySyncedSettings(prefs, newMerged, includeCredentials)
+            prefs[KEY_SYNC_BASE] = json.encodeToString(newMerged)
+            prefs[KEY_SYNC_SEEN] = json.encodeToString(newSeen)
         }
         return merged
     }
@@ -668,8 +760,22 @@ class SettingsStore(private val context: Context) {
         val KEY_YANDEX_FOLDER_ID = stringPreferencesKey("yandex_folder_id")
         val KEY_LIBRE_TRANSLATE_URL = stringPreferencesKey("libre_translate_url")
         val KEY_LIBRE_TRANSLATE_API_KEY = stringPreferencesKey("libre_translate_api_key")
+        val KEY_RSVP_WPM = intPreferencesKey("rsvp_wpm")
+        val KEY_RSVP_FONT_SIZE = floatPreferencesKey("rsvp_font_size")
+        val KEY_RSVP_FONT = stringPreferencesKey("rsvp_font")
+        val KEY_RSVP_TEXT_COLOR = intPreferencesKey("rsvp_text_color")
+        val KEY_RSVP_ORP_COLOR = intPreferencesKey("rsvp_orp_color")
+        val KEY_RSVP_BACKGROUND_COLOR = intPreferencesKey("rsvp_background_color")
+        val KEY_RSVP_COMMA_PAUSE = intPreferencesKey("rsvp_pause_comma")
+        val KEY_RSVP_PERIOD_PAUSE = intPreferencesKey("rsvp_pause_period")
+        val KEY_RSVP_SEMICOLON_PAUSE = intPreferencesKey("rsvp_pause_semicolon")
+        val KEY_RSVP_COLON_PAUSE = intPreferencesKey("rsvp_pause_colon")
+        val KEY_RSVP_QUESTION_PAUSE = intPreferencesKey("rsvp_pause_question")
+        val KEY_RSVP_EXCLAMATION_PAUSE = intPreferencesKey("rsvp_pause_exclamation")
+        val KEY_RSVP_PARAGRAPH_PAUSE = intPreferencesKey("rsvp_pause_paragraph")
         val KEY_LAST_BOOK = stringPreferencesKey("last_book_id")
         val KEY_SYNC_BASE = stringPreferencesKey("drive_sync_base_settings")
+        val KEY_SYNC_SEEN = stringPreferencesKey("drive_sync_seen_settings")
         const val PERCENT_PREFIX = "percent_"
     }
 }

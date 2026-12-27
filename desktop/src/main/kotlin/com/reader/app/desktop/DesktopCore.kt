@@ -111,6 +111,8 @@ val DesktopSettings.readerMode: DesktopReaderMode
         com.reader.app.data.ReadingMode.Scroll -> DesktopReaderMode.Scroll
         com.reader.app.data.ReadingMode.Pages -> DesktopReaderMode.Pages
         com.reader.app.data.ReadingMode.Book -> DesktopReaderMode.Book
+        // RSVP-режим есть только на Android; на десктопе открываем прокрутку.
+        com.reader.app.data.ReadingMode.Rsvp -> DesktopReaderMode.Scroll
     }
 
 /** Оба постраничных режима хранят одну и ту же позицию страницы. */
@@ -139,6 +141,11 @@ data class DriveSettings(
     val encryptionPassword: String = "",
     /** База последнего слияния настроек для трёхстороннего слияния. */
     val settingsSyncBase: Map<String, String> = emptyMap(),
+    /**
+     * Время последней загрузки снапшотов настроек с других устройств.
+     * Неизменившиеся снапшоты пропускаются, чтобы не откатывать локальные правки.
+     */
+    val settingsSyncSeen: Map<String, Long> = emptyMap(),
     val lastSyncAt: Long = 0L,
     val lastSyncResult: String = "",
 )

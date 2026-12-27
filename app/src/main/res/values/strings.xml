@@ -715,4 +715,34 @@
     <string name="update_downloading">Скачивание обновления…</string>
     <string name="update_downloading_progress">Скачивание обновления… %1$d%%</string>
     <string name="update_permission_needed">Чтобы установить обновление, разрешите установку из этого приложения в настройках Android.</string>
+
+    <!-- RSVP-режим чтения -->
+    <string name="rsvp_loading">Подготавливаем слова…</string>
+    <string name="rsvp_empty">В этой книге нет текста для чтения</string>
+    <string name="rsvp_exit">Остановить и выйти</string>
+    <string name="rsvp_back">Выйти из книги</string>
+    <string name="rsvp_settings">Настройки RSVP</string>
+    <string name="rsvp_play">Запустить</string>
+    <string name="rsvp_pause">Пауза</string>
+    <string name="rsvp_prev_word">Предыдущее слово</string>
+    <string name="rsvp_next_word">Следующее слово</string>
+    <string name="rsvp_wpm_value">%1$d слов/мин</string>
+    <string name="rsvp_mode_hint">RSVP: слова показываются по одному на фиксированной точке ORP. Настройки режима также открываются кнопкой в самом RSVP-экране.</string>
+    <string name="rsvp_speed">Скорость чтения</string>
+    <string name="rsvp_font_size">Размер шрифта</string>
+    <string name="rsvp_font_type">Тип шрифта</string>
+    <string name="rsvp_text_color">Цвет текста</string>
+    <string name="rsvp_orp_color">Цвет ORP</string>
+    <string name="rsvp_background_color">Цвет фона</string>
+    <string name="rsvp_pauses_title">Дополнительные паузы</string>
+    <string name="rsvp_pause_comma">После запятой</string>
+    <string name="rsvp_pause_period">После точки</string>
+    <string name="rsvp_pause_semicolon">После точки с запятой</string>
+    <string name="rsvp_pause_colon">После двоеточия</string>
+    <string name="rsvp_pause_question">После вопросительного знака</string>
+    <string name="rsvp_pause_exclamation">После восклицательного знака</string>
+    <string name="rsvp_pause_paragraph">Между абзацами</string>
+    <string name="rsvp_ms">%1$d мс</string>
+    <string name="rsvp_color_auto">Авто</string>
+    <string name="rsvp_font_size_value">%1$d sp</string>
 </resources>
