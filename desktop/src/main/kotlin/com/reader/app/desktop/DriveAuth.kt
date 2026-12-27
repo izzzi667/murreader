@@ -30,7 +30,11 @@ class DriveAuthRequiredException(message: String = "Требуется подк�
  * ([EmbeddedOAuth]); поля в настройках нужны только как переопределение.
  * Refresh-токен позволяет обновлять access-токен без повторного входа в браузере.
  */
-class DriveAuth(private val settingsStore: DesktopSettingsStore) {
+class DriveAuth(
+    private val settingsStore: DesktopSettingsStore,
+    /** Отзыв токена у Google; вынесен параметром, чтобы отключение не зависело от сети. */
+    private val tokenRevoker: (String) -> Unit = ::revokeGoogleToken,
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Фактический Client ID: из настроек, иначе встроенный. */
@@ -202,31 +206,19 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
     fun disconnect() {
         val drive = settingsStore.current.drive
         val token = drive.refreshToken.ifBlank { drive.accessToken }
-        // Сначала отзываем доступ у Google: локальное удаление токена само по себе
-        // не закрывает доступ его сохранённой копии.
-        if (token.isNotBlank()) {
-            val connection = (URI(REVOKE_URL).toURL().openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            }
-            try {
-                val body = "token=${enc(token)}".toByteArray(Charsets.UTF_8)
-                connection.setFixedLengthStreamingMode(body.size)
-                connection.outputStream.use { it.write(body) }
-                val code = connection.responseCode
-                if (code !in 200..299 && code != 400) {
-                    throw IOException("Google не отозвал доступ (HTTP $code). Отзовите его в настройках аккаунта.")
-                }
-            } finally {
-                connection.disconnect()
-            }
-        }
+        // Локально отключаем Drive сразу: недоступная сеть не должна мешать
+        // пользователю выйти из аккаунта. Отзыв — best effort, а его ошибку
+        // показываем после очистки, чтобы предупредить о действующем доступе.
         settingsStore.update {
             it.copy(drive = it.drive.copy(refreshToken = "", accessToken = "", accessTokenExpiresAt = 0L))
         }
+        if (token.isBlank()) return
+        val error = runCatching { tokenRevoker(token) }.exceptionOrNull() ?: return
+        throw IOException(
+            "Google Drive отключён локально, но доступ не отозван: ${error.message ?: "сетевая ошибка"}. " +
+                "Отзовите его в настройках аккаунта Google.",
+            error,
+        )
     }
 
     private fun postForm(url: String, fields: Map<String, String>): JsonObject {
@@ -272,6 +264,29 @@ class DriveAuth(private val settingsStore: DesktopSettingsStore) {
         const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
         private const val AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
         private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
-        private const val REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+    }
+}
+
+private const val REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+
+/** Отзывает refresh-токен (или access-токен, если refresh отсутствует) у Google. */
+private fun revokeGoogleToken(token: String) {
+    val connection = (URI(REVOKE_URL).toURL().openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        connectTimeout = 20_000
+        readTimeout = 30_000
+        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+    }
+    try {
+        val body = "token=${URLEncoder.encode(token, Charsets.UTF_8.name())}".toByteArray(Charsets.UTF_8)
+        connection.setFixedLengthStreamingMode(body.size)
+        connection.outputStream.use { it.write(body) }
+        val code = connection.responseCode
+        if (code !in 200..299 && code != 400) {
+            throw IOException("Google не отозвал доступ (HTTP $code). Отзовите его в настройках аккаунта.")
+        }
+    } finally {
+        connection.disconnect()
     }
 }

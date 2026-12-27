@@ -9,6 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 class DriveSyncCryptoTest {
 
@@ -137,5 +143,52 @@ class DriveSyncCryptoTest {
         assertEquals(DriveSyncCrypto.sha256Hex(file), DriveSyncCrypto.sha256Hex("котик".toByteArray()))
         assertEquals(64, DriveSyncCrypto.sha256Hex(file).length)
         assertEquals(32, DriveSyncCrypto.md5Hex("abc".toByteArray()).length)
+    }
+
+    @Test
+    fun envelopeAcceptsOlderIterationCount() {
+        // Файл, записанный до повышения PBKDF2_ITERATIONS, должен остаться читаемым.
+        val envelope = envelopeWithIterations(100_000)
+        assertEquals("{}", DriveSyncCrypto.decryptEnvelope(envelope, "secret").payload)
+    }
+
+    @Test
+    fun envelopeRejectsIterationsOutsideSafeRange() {
+        val valid = DriveSyncCrypto.encryptEnvelope("progress", "d", 1L, "{}", "secret")
+        listOf(99_999, 1_000_001).forEach { iterations ->
+            val error = runCatching {
+                DriveSyncCrypto.decryptEnvelope(valid.copy(iterations = iterations), "secret")
+            }.exceptionOrNull()
+            assertTrue(error is SyncDecryptionException)
+            assertTrue(error !is SyncWrongPasswordException)
+        }
+    }
+
+    private fun envelopeWithIterations(iterations: Int): SyncEnvelope {
+        val payload = "{}"
+        val password = "secret"
+        val salt = ByteArray(16) { (it + 1).toByte() }
+        val iv = ByteArray(12) { (it + 7).toByte() }
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
+        val keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(keyBytes, "AES"),
+            GCMParameterSpec(128, iv),
+        )
+        val encrypted = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+        return SyncEnvelope(
+            kind = "progress",
+            deviceId = "d",
+            updatedAt = 1L,
+            encrypted = true,
+            kdf = "PBKDF2WithHmacSHA256",
+            iterations = iterations,
+            salt = Base64.getEncoder().encodeToString(salt),
+            iv = Base64.getEncoder().encodeToString(iv),
+            cipher = "AES/GCM/NoPadding",
+            payload = Base64.getEncoder().encodeToString(encrypted),
+        )
     }
 }

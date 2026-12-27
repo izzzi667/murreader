@@ -1,6 +1,8 @@
 package com.reader.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -152,6 +154,35 @@ class SyncMergeTest {
         val merged = SyncMerge.mergeQuoteCards(local, listOf(remote), tombstones)
         assertEquals(listOf("c1", "c3"), merged.map { it.id })
         assertEquals("новая", merged.first { it.id == "c1" }.text)
+    }
+
+    @Test
+    fun quoteCardEditedDuringSyncWinsInMerge() {
+        val remote = listOf(QuoteCard(id = "c1", text = "снимок", createdAt = 10, updatedAt = 100))
+        val editedLocal = listOf(QuoteCard(id = "c1", text = "правка", createdAt = 10, updatedAt = 200))
+        val merged = SyncMerge.mergeQuoteCards(editedLocal, listOf(remote), emptyList())
+        assertEquals("правка", merged.single().text)
+    }
+
+    @Test
+    fun assetSelectionKeepsEditsMadeDuringSynchronization() {
+        // Локальная версия новее — её PNG не заменяется удалённой.
+        assertEquals("local", SyncMerge.selectSyncedAssetHash(true, "local", "remote", "local"))
+        // Файл изменили после снимка — текущие байты важнее любой версии из снапшотов.
+        assertEquals("edited", SyncMerge.selectSyncedAssetHash(false, "snapshot", "remote", "edited"))
+        // Локальный файл не менялся, удалённый новее.
+        assertEquals("remote", SyncMerge.selectSyncedAssetHash(false, "local", "remote", "local"))
+        // Удалённого файла нет — остаётся локальный.
+        assertEquals("local", SyncMerge.selectSyncedAssetHash(true, "local", null, "local"))
+        assertNull(SyncMerge.selectSyncedAssetHash(false, null, null, null))
+    }
+
+    @Test
+    fun changedLocalAssetIsNeverReplacedByDownload() {
+        assertTrue(SyncMerge.canReplaceSyncedAsset("hash", "hash"))
+        assertTrue(SyncMerge.canReplaceSyncedAsset(null, null))
+        assertFalse(SyncMerge.canReplaceSyncedAsset("hash", "new"))
+        assertFalse(SyncMerge.canReplaceSyncedAsset(null, "new"))
     }
 
     @Test

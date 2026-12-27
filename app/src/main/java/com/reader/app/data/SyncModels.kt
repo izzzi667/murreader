@@ -185,6 +185,31 @@ object SyncMerge {
             .sortedBy { it.createdAt }
     }
 
+    /**
+     * Хэш файла карточки/фона, который должен стать итогом синхронизации.
+     * [initialLocalHash] снят до слияния, [currentLocalHash] — прямо сейчас.
+     * Изменённый во время синхронизации локальный файл всегда важнее снапшота.
+     */
+    fun selectSyncedAssetHash(
+        localWins: Boolean,
+        initialLocalHash: String?,
+        remoteHash: String?,
+        currentLocalHash: String?,
+    ): String? {
+        val changedDuringSync = currentLocalHash != initialLocalHash
+        return when {
+            changedDuringSync -> currentLocalHash
+            localWins && initialLocalHash != null -> initialLocalHash
+            remoteHash != null -> remoteHash
+            initialLocalHash != null -> initialLocalHash
+            else -> null
+        }
+    }
+
+    /** Скачанный файл можно писать, только если локальный не менялся с начала синхронизации. */
+    fun canReplaceSyncedAsset(initialLocalHash: String?, currentLocalHash: String?): Boolean =
+        currentLocalHash == initialLocalHash
+
     fun mergeBooks(
         local: List<Book>,
         remotes: List<List<Book>>,

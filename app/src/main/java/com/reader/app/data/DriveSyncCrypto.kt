@@ -98,6 +98,12 @@ object DriveSyncCrypto {
     /** Число итераций PBKDF2: заметно замедляет перебор пароля в облаке. */
     const val PBKDF2_ITERATIONS = 210_000
 
+    // При расшифровке допускаем только безопасный диапазон: старые файлы с меньшим
+    // числом итераций останутся читаемыми после повышения PBKDF2_ITERATIONS, а
+    // подменённый файл не сможет заставить устройство считать миллиарды итераций.
+    private const val PBKDF2_MIN_ITERATIONS = 100_000
+    private const val PBKDF2_MAX_ITERATIONS = 1_000_000
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -160,7 +166,8 @@ object DriveSyncCrypto {
         val iv = envelope.iv?.decodeBase64("вектор") ?: throw SyncDecryptionException("Нет вектора")
         val data = envelope.payload.decodeBase64("шифротекст")
         validateEncryptionParameters(envelope.kdf, envelope.cipher, envelope.iterations, salt, iv)
-        val iterations = envelope.iterations ?: PBKDF2_ITERATIONS
+        val iterations = envelope.iterations
+            ?: throw SyncDecryptionException("Неподдерживаемые параметры шифрования")
         val cipher = cipher(Cipher.DECRYPT_MODE, secret, salt, iterations, iv)
         val plain = try {
             cipher.doFinal(data)
@@ -239,7 +246,9 @@ object DriveSyncCrypto {
                 val salt = header.salt?.decodeBase64("соль") ?: throw SyncDecryptionException("Нет соли")
                 val iv = header.iv?.decodeBase64("вектор") ?: throw SyncDecryptionException("Нет вектора")
                 validateEncryptionParameters(header.kdf, header.cipher, header.iterations, salt, iv)
-                val cipher = cipher(Cipher.DECRYPT_MODE, secret, salt, header.iterations ?: PBKDF2_ITERATIONS, iv)
+                val iterations = header.iterations
+                    ?: throw SyncDecryptionException("Неподдерживаемые параметры шифрования")
+                val cipher = cipher(Cipher.DECRYPT_MODE, secret, salt, iterations, iv)
                 val cipherStream = CipherInputStream(stream, cipher)
                 try {
                     FileOutputStream(output).use { out -> cipherStream.copyTo(out) }
@@ -307,7 +316,8 @@ object DriveSyncCrypto {
         iv: ByteArray,
     ) {
         if (kdf != KDF || algorithm != CIPHER ||
-            iterations != PBKDF2_ITERATIONS || salt.size != SALT_BYTES || iv.size != IV_BYTES
+            iterations == null || iterations !in PBKDF2_MIN_ITERATIONS..PBKDF2_MAX_ITERATIONS ||
+            salt.size != SALT_BYTES || iv.size != IV_BYTES
         ) {
             throw SyncDecryptionException("Неподдерживаемые параметры шифрования")
         }

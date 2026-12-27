@@ -552,23 +552,21 @@ class DriveSyncRepository private constructor(context: Context) {
             val localHash = localCardHashes[card.id]
             val remoteHash = remoteCardHashes[card.id]
             val currentHash = if (png.exists()) DriveSyncCrypto.sha256Hex(png) else null
-            val changedDuringSync = currentHash != localHash
-            if (changedDuringSync) {
+            if (!SyncMerge.canReplaceSyncedAsset(localHash, currentHash)) {
                 // PNG изменился после снимка: в снапшот должны попасть и свежие метаданные.
                 quoteCards.cardsSnapshot().firstOrNull { it.id == card.id }?.let { card = it }
             }
-            val cardHash = when {
-                changedDuringSync -> currentHash
-                localWins && localHash != null -> localHash
-                remoteHash != null -> remoteHash
-                localHash != null -> localHash
-                else -> null
-            }
+            val cardHash = SyncMerge.selectSyncedAssetHash(
+                localWins = localWins,
+                initialLocalHash = localHash,
+                remoteHash = remoteHash,
+                currentLocalHash = currentHash,
+            )
             if (cardHash != null && currentHash != cardHash) {
                 val tmp = File(tmpDir, "card_${card.id}.tmp")
                 downloadBinaryAsset("$PREFIX_CARD$cardHash", tmp, cardHash, password, files)
                 val hashNow = if (png.exists()) DriveSyncCrypto.sha256Hex(png) else null
-                if (hashNow == localHash) {
+                if (SyncMerge.canReplaceSyncedAsset(localHash, hashNow)) {
                     quoteCards.writeCardImage(card, tmp.readBytes())
                 } else {
                     // Пока шла загрузка, карточку сохранили заново: её свежий PNG должен
@@ -584,13 +582,12 @@ class DriveSyncRepository private constructor(context: Context) {
                 val bgLocalHash = localBgHashes[bgName]
                 val bgRemoteHash = remoteBgHashes[bgName]
                 val bgCurrentHash = if (bgFile.exists()) DriveSyncCrypto.sha256Hex(bgFile) else null
-                val bgChangedDuringSync = bgCurrentHash != bgLocalHash
-                val expected = when {
-                    bgChangedDuringSync -> bgCurrentHash
-                    bgLocalHash != null && (localWins || bgLocalHash == bgRemoteHash) -> bgLocalHash
-                    bgRemoteHash != null -> bgRemoteHash
-                    else -> bgLocalHash
-                }
+                val expected = SyncMerge.selectSyncedAssetHash(
+                    localWins = localWins,
+                    initialLocalHash = bgLocalHash,
+                    remoteHash = bgRemoteHash,
+                    currentLocalHash = bgCurrentHash,
+                )
                 if (expected != null && bgCurrentHash != expected) {
                     val tmp = File(tmpDir, "bg_$bgName.tmp")
                     downloadBinaryAsset("$PREFIX_BG$expected", tmp, expected, password, files)
@@ -600,7 +597,7 @@ class DriveSyncRepository private constructor(context: Context) {
                     } else {
                         null
                     }
-                    if (hashNow == bgLocalHash) {
+                    if (SyncMerge.canReplaceSyncedAsset(bgLocalHash, hashNow)) {
                         quoteCards.writeBackground(bgName, tmp.readBytes())
                     } else {
                         quoteCards.cardsSnapshot().firstOrNull { it.id == card.id }?.let { card = it }
@@ -671,6 +668,9 @@ class DriveSyncRepository private constructor(context: Context) {
         val snapshot: ProgressSnapshot,
     )
 
+    /** Почему фоновая отправка прогресса не дошла до сети. */
+    private enum class ProgressPushOutcome { Sent, Disabled, WifiOnly }
+
     private val pendingLock = Any()
     private val pendingProgress = mutableMapOf<String, PendingProgress>()
     private var progressWorker: Job? = null
@@ -724,6 +724,15 @@ class DriveSyncRepository private constructor(context: Context) {
         synchronized(pendingLock) { pendingProgress.remove(bookId) }
     }
 
+    /** Возвращает неотправленные позиции в очередь, не затирая более новые. */
+    private fun requeueProgress(batch: Map<String, PendingProgress>) {
+        synchronized(pendingLock) {
+            batch.values.forEach { p ->
+                if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
+            }
+        }
+    }
+
     private suspend fun progressWorkerLoop() {
         var attempts = 0
         while (true) {
@@ -746,38 +755,51 @@ class DriveSyncRepository private constructor(context: Context) {
             ) {
                 // Ждём Wi‑Fi, сохраняя последнюю позицию в очереди: на мобильной сети
                 // фоновый прогресс не отправляется, но и не теряется.
-                synchronized(pendingLock) {
-                    batch.values.forEach { p ->
-                        if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
-                    }
-                }
+                requeueProgress(batch)
                 attempts = 0
                 delay(WIFI_RETRY_DELAY_MS)
                 continue
             }
+            var outcome = ProgressPushOutcome.Sent
             val error = try {
-                pushProgressSnapshot(batch)
+                outcome = pushProgressSnapshot(batch)
                 null
             } catch (e: CancellationException) {
                 // Возвращаем несохранённые позиции в очередь и выходим.
-                synchronized(pendingLock) {
-                    batch.values.forEach { p ->
-                        if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
-                    }
-                }
+                requeueProgress(batch)
                 throw e
             } catch (e: Throwable) {
                 e
             }
             if (error == null) {
-                attempts = 0
-                val interval = if (batch.values.any { it.fast }) {
-                    FAST_PROGRESS_PUSH_INTERVAL_MS
-                } else {
-                    PROGRESS_PUSH_INTERVAL_MS
+                when (outcome) {
+                    ProgressPushOutcome.Sent -> {
+                        attempts = 0
+                        val interval = if (batch.values.any { it.fast }) {
+                            FAST_PROGRESS_PUSH_INTERVAL_MS
+                        } else {
+                            PROGRESS_PUSH_INTERVAL_MS
+                        }
+                        delay(interval)
+                        continue
+                    }
+                    ProgressPushOutcome.WifiOnly -> {
+                        requeueProgress(batch)
+                        attempts = 0
+                        delay(WIFI_RETRY_DELAY_MS)
+                        continue
+                    }
+                    ProgressPushOutcome.Disabled -> {
+                        // Синхронизацию выключили или отключили: не держим воркер
+                        // и очередь до конца жизни процесса. Позиции остаются в
+                        // локальном хранилище и уйдут при следующем чтении/синхронизации.
+                        synchronized(pendingLock) {
+                            pendingProgress.clear()
+                            progressWorker = null
+                        }
+                        return
+                    }
                 }
-                delay(interval)
-                continue
             }
             val settings = runCatching { store.settings.first() }.getOrNull()
             val permanent = error is DriveAuthRequiredException ||
@@ -787,11 +809,7 @@ class DriveSyncRepository private constructor(context: Context) {
             // Даже после исчерпания быстрых повторов сохраняем последнюю позицию.
             // Она будет отправлена следующей итерацией после длительной паузы, а не
             // молча потеряна при восстановлении сети.
-            synchronized(pendingLock) {
-                batch.values.forEach { p ->
-                    if (pendingProgress[p.book.id] == null) pendingProgress[p.book.id] = p
-                }
-            }
+            requeueProgress(batch)
             if (attempts >= MAX_PUSH_ATTEMPTS || permanent) {
                 attempts = 0
                 delay(if (permanent) WIFI_RETRY_DELAY_MS else RETRY_DELAY_MS * MAX_PUSH_ATTEMPTS)
@@ -847,11 +865,13 @@ class DriveSyncRepository private constructor(context: Context) {
         }
     }
 
-    /** Итог фоновой отправки снимка прогресса: null — успех, иначе ошибка. */
-    private suspend fun pushProgressSnapshot(overrides: Map<String, PendingProgress>) {
+    /** Отправляет накопленные позиции; [ProgressPushOutcome.Sent] — данные ушли. */
+    private suspend fun pushProgressSnapshot(overrides: Map<String, PendingProgress>): ProgressPushOutcome {
         val settings = store.settings.first()
-        if (!settings.enabled || !settings.syncProgress || !settings.connected) return
-        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return
+        if (!settings.enabled || !settings.syncProgress || !settings.connected) {
+            return ProgressPushOutcome.Disabled
+        }
+        if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return ProgressPushOutcome.WifiOnly
         progressMutex.withLock {
             withSilentAuth {
                 val password = store.password()
@@ -864,6 +884,7 @@ class DriveSyncRepository private constructor(context: Context) {
                 uploadProgressRecords(records, password, deviceId, null)
             }
         }
+        return ProgressPushOutcome.Sent
     }
 
     /** Принудительная отправка текущей позиции (например, при разрешении конфликта). */
@@ -880,7 +901,7 @@ class DriveSyncRepository private constructor(context: Context) {
         }
         // Ручная отправка сообщает ошибку вызывающему коду: молчаливый runCatching
         // приводил к ложному сообщению об успешном разрешении конфликта.
-        pushProgressSnapshot(
+        val outcome = pushProgressSnapshot(
             mapOf(
                 book.id to PendingProgress(
                     book = book,
@@ -891,6 +912,15 @@ class DriveSyncRepository private constructor(context: Context) {
                 ),
             ),
         )
+        if (outcome != ProgressPushOutcome.Sent) {
+            throw IOException(
+                if (outcome == ProgressPushOutcome.Disabled) {
+                    "Синхронизация прогресса отключена"
+                } else {
+                    "Для отправки прогресса требуется Wi-Fi"
+                },
+            )
+        }
     }
 
     private suspend fun syncProgressFull(
