@@ -248,15 +248,24 @@ class KosyncRepository private constructor(private val context: Context) {
             val books = runCatching { library.listBooks() }.getOrDefault(emptyList()).associateBy { it.id }
             saved.forEach { item ->
                 val book = books[item.bookId] ?: return@forEach
-                if (!queue.shouldRestore(item, queue.current(book.id))) return@forEach
-                enqueuePush(
-                    book = book,
-                    position = BookPosition(item.chapterIndex, item.paragraphIndex, item.offset),
-                    percentage = item.percentage,
-                    updatedAt = item.updatedAt,
-                    intervalMs = PUSH_INTERVAL_MS,
-                    checkRemote = false,
-                )
+                // Проверка и постановка в одной блокировке: иначе свежая позиция,
+                // поставленная между ними, была бы перезаписана восстановленной.
+                val restored = synchronized(lock) {
+                    if (!queue.shouldRestore(item, queue.current(book.id))) return@synchronized false
+                    queue.enqueue(
+                        PendingPush(
+                            book = book,
+                            position = BookPosition(item.chapterIndex, item.paragraphIndex, item.offset),
+                            percentage = item.percentage,
+                            updatedAt = item.updatedAt,
+                            intervalMs = PUSH_INTERVAL_MS,
+                            checkRemote = false,
+                        ),
+                    )
+                    if (workers[book.id] == null) startWorker(book.id)
+                    true
+                }
+                if (restored) persistPending()
             }
         }
     }
