@@ -1,6 +1,7 @@
 package com.reader.app.desktop
 
 import com.reader.app.data.QuoteCard
+import com.reader.app.data.SyncMerge
 import com.reader.app.data.SyncTombstone
 import com.reader.app.data.SyncTombstoneType
 import com.reader.app.data.isSafeSyncFileName
@@ -85,6 +86,7 @@ class DesktopQuoteCardsStore(
     }
 
     /** Сохраняет PNG и добавляет или обновляет запись с тем же id. */
+    @Synchronized
     fun save(card: QuoteCard, png: ByteArray): QuoteCard {
         val stored = card.copy(updatedAt = System.currentTimeMillis())
         writeAtomically(imageFile(stored), png)
@@ -103,16 +105,20 @@ class DesktopQuoteCardsStore(
         writeAtomically(imageFile(card), png)
     }
 
+    fun deleteCardImage(card: QuoteCard) {
+        runCatching { imageFile(card).delete() }
+    }
+
+    @Synchronized
     fun remove(cardId: String) {
         val current = _data.value
         val removed = current.cards.firstOrNull { it.id == cardId } ?: return
         val cards = current.cards.filterNot { it.id == cardId }
         _data.value = current.copy(
             cards = cards,
-            tombstones = current.tombstones + SyncTombstone(
-                SyncTombstoneType.QUOTE_CARD,
-                cardId,
-                System.currentTimeMillis(),
+            tombstones = SyncMerge.mergeTombstones(
+                current.tombstones,
+                listOf(SyncTombstone(SyncTombstoneType.QUOTE_CARD, cardId, System.currentTimeMillis())),
             ),
         )
         persist()
@@ -125,11 +131,13 @@ class DesktopQuoteCardsStore(
         }
     }
 
+    @Synchronized
     fun replaceAll(cards: List<QuoteCard>, tombstones: List<SyncTombstone> = _data.value.tombstones) {
         _data.value = QuoteCardsData(cards = cards, tombstones = tombstones)
         persist()
     }
 
+    @Synchronized
     fun setTombstones(tombstones: List<SyncTombstone>) {
         _data.value = _data.value.copy(tombstones = tombstones)
         persist()

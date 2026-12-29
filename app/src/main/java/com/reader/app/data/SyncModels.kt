@@ -134,7 +134,14 @@ object SyncMerge {
                 list.forEach { item ->
                     val id = idOf(item)
                     val old = chosen[id]?.second
-                    if (old == null || timeOf(item) >= timeOf(old)) {
+                    val itemTime = timeOf(item)
+                    // При равном времени выбор должен быть одинаковым на всех
+                    // устройствах независимо от порядка снапшотов: сравниваем
+                    // стабильное строковое представление записи.
+                    val wins = old == null ||
+                        itemTime > timeOf(old) ||
+                        (itemTime == timeOf(old) && item.toString() >= old.toString())
+                    if (wins) {
                         chosen[id] = bookKey to item
                     }
                 }
@@ -171,9 +178,12 @@ object SyncMerge {
         fun add(list: List<QuoteCard>) {
             list.forEach { card ->
                 val old = chosen[card.id]
-                if (old == null || effectiveUpdated(card.updatedAt, card.createdAt) >=
-                    effectiveUpdated(old.updatedAt, old.createdAt)
-                ) {
+                val cardTime = effectiveUpdated(card.updatedAt, card.createdAt)
+                val wins = old == null ||
+                    cardTime > effectiveUpdated(old.updatedAt, old.createdAt) ||
+                    (cardTime == effectiveUpdated(old.updatedAt, old.createdAt) &&
+                        card.toString() >= old.toString())
+                if (wins) {
                     chosen[card.id] = card
                 }
             }
@@ -227,9 +237,12 @@ object SyncMerge {
         fun add(list: List<Book>) {
             list.forEach { book ->
                 val old = chosen[book.id]
-                if (old == null || effectiveUpdated(book.updatedAt, book.addedAt) >=
-                    effectiveUpdated(old.updatedAt, old.addedAt)
-                ) {
+                val bookTime = effectiveUpdated(book.updatedAt, book.addedAt)
+                val wins = old == null ||
+                    bookTime > effectiveUpdated(old.updatedAt, old.addedAt) ||
+                    (bookTime == effectiveUpdated(old.updatedAt, old.addedAt) &&
+                        book.toString() >= old.toString())
+                if (wins) {
                     chosen[book.id] = book
                 }
             }
@@ -290,7 +303,9 @@ object SyncMerge {
     ): Pair<Map<String, String>, Map<String, Long>> {
         var merged = local
         val nextSeen = seen.toMutableMap()
-        remotes.forEach { remote ->
+        // Порядок применения снапшотов не должен зависеть от порядка листинга
+        // файлов в Drive: иначе при конфликте двух устройств результат разный.
+        remotes.sortedBy { it.deviceId.ifBlank { "time:${it.updatedAt}" } }.forEach { remote ->
             val key = remote.deviceId.ifBlank { "time:${remote.updatedAt}" }
             if (seen[key] == remote.updatedAt) return@forEach
             merged = mergeSettings(base, merged, remote.values)
@@ -409,6 +424,7 @@ object SyncKeys {
         "quote_cards",
         "last_book_id",
         "kosync_device_id",
+        "kosync_pending_push",
         "sync_tombstones",
         "drive_sync_base_settings",
         // Служебные ключи проверки обновлений привязаны к устройству.

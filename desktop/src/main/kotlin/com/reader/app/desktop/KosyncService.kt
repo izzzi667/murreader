@@ -46,7 +46,7 @@ class KosyncService(
     private val documentCache = mutableMapOf<String, DocumentKey>()
     private val documentCacheLock = Any()
     private val pushMutex = Mutex()
-    private val matchedDocuments = mutableMapOf<String, String>()
+    private val matchedDocuments = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private data class DocumentKey(
         val sourceFileName: String,
@@ -66,6 +66,7 @@ class KosyncService(
             client.authorize(serverUrl, username, KosyncDocument.md5(password))
         }
 
+    @Synchronized
     fun deviceId(): String {
         val existing = settingsStore.current.kosyncDeviceId
         if (existing.isNotBlank()) return existing
@@ -130,8 +131,18 @@ class KosyncService(
         }
     }
 
-    /** Отправляет позицию чтения на сервер. Запросы сериализованы, чтобы старая не перезаписала новую. */
-    suspend fun push(book: Book, position: BookPosition, percent: Float): Result<Unit> =
+    /**
+     * Отправляет позицию чтения на сервер. Запросы сериализованы, чтобы старая
+     * не перезаписала новую. [updatedAt] — время действия пользователя, а не
+     * отправки: иначе отложенная отправка получила бы свежую метку и перебила
+     * более новую позицию с другого устройства.
+     */
+    suspend fun push(
+        book: Book,
+        position: BookPosition,
+        percent: Float,
+        updatedAt: Long = System.currentTimeMillis(),
+    ): Result<Unit> =
         pushMutex.withLock {
             withContext(Dispatchers.IO) {
                 val settings = settings
@@ -143,6 +154,7 @@ class KosyncService(
                 if (documents.isEmpty()) {
                     return@withContext Result.failure(IllegalStateException("Файл книги не найден"))
                 }
+                val stamp = updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
                 runCatching {
                     var notFound: KosyncHttpException? = null
                     for (document in documents) {
@@ -152,7 +164,7 @@ class KosyncService(
                                 username = settings.username,
                                 userKey = settings.userKey,
                                 document = document,
-                                progress = KosyncDocument.encodeProgress(position, System.currentTimeMillis()),
+                                progress = KosyncDocument.encodeProgress(position, stamp),
                                 percentage = percent.coerceIn(0f, 1f),
                                 device = DEVICE_NAME,
                                 deviceId = deviceId(),

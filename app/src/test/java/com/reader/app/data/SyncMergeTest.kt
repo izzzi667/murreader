@@ -344,6 +344,47 @@ class SyncMergeTest {
     }
 
     @Test
+    fun equalTimestampMergeIsOrderIndependent() {
+        val a = Book(
+            id = "b1", title = "A", fileName = "a.txt", format = BookFormat.TXT,
+            addedAt = 10, updatedAt = 100,
+        )
+        val b = a.copy(title = "B", fileName = "b.txt")
+        val merged1 = SyncMerge.mergeBooks(listOf(a), listOf(listOf(b)), emptyList())
+        val merged2 = SyncMerge.mergeBooks(listOf(b), listOf(listOf(a)), emptyList())
+        assertEquals(merged1, merged2)
+        assertEquals(1, merged1.size)
+
+        val bm1 = Bookmark(id = "x", position = BookPosition(0, 0), preview = "first", createdAt = 1, updatedAt = 50)
+        val bm2 = bm1.copy(preview = "second")
+        val m1 = SyncMerge.mergeBookmarks(
+            mapOf("b1" to listOf(bm1)),
+            listOf(mapOf("b1" to listOf(bm2))),
+            emptyList(),
+        )
+        val m2 = SyncMerge.mergeBookmarks(
+            mapOf("b1" to listOf(bm2)),
+            listOf(mapOf("b1" to listOf(bm1))),
+            emptyList(),
+        )
+        assertEquals(m1, m2)
+    }
+
+    @Test
+    fun settingsRemoteOrderIsDeterministic() {
+        val base = mapOf("k" to "0")
+        val local = mapOf("k" to "0")
+        val remotes = listOf(
+            RemoteSettingsSnapshot(deviceId = "b", updatedAt = 10, values = mapOf("k" to "b")),
+            RemoteSettingsSnapshot(deviceId = "a", updatedAt = 10, values = mapOf("k" to "a")),
+        )
+        val (m1, s1) = SyncMerge.mergeSettingsSnapshots(base, local, emptyMap(), remotes)
+        val (m2, s2) = SyncMerge.mergeSettingsSnapshots(base, local, emptyMap(), remotes.reversed())
+        assertEquals(m1, m2)
+        assertEquals(s1, s2)
+    }
+
+    @Test
     fun tombstonesMergeKeepsLatestDeletion() {
         val merged = SyncMerge.mergeTombstones(
             listOf(SyncTombstone(SyncTombstoneType.BOOK, "b1", 100)),

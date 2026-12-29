@@ -237,7 +237,7 @@ class ReaderViewModel(
             val pullDeadline = System.nanoTime() + KOSYNC_PULL_TIMEOUT_MS * 1_000_000L
             fun pullTimeLeftMs(): Long =
                 ((pullDeadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L)
-            val kosyncRemote = remoteJob?.let { job ->
+            val kosyncRemoteRaw = remoteJob?.let { job ->
                 val left = pullTimeLeftMs()
                 val result = if (left > 0L) {
                     withTimeoutOrNull(left) { job.await() }
@@ -248,6 +248,12 @@ class ReaderViewModel(
                 }
                 if (result == null) job.cancel()
                 result
+            }
+            // Свою же запись с сервера не считаем чужим изменением: иначе при
+            // политике «спрашивать» получим конфликт с собственным старым прогрессом.
+            val ownKosyncId = runCatching { kosync.ownDeviceId() }.getOrNull()
+            val kosyncRemote = kosyncRemoteRaw?.takeIf {
+                ownKosyncId == null || it.deviceId != ownKosyncId
             }
             val driveRemote = driveJob?.let { job ->
                 val left = pullTimeLeftMs()
@@ -322,13 +328,19 @@ class ReaderViewModel(
                     syncConflict = conflict,
                 )
             }
-            val updatedBook = book.copy(
-                title = parsed.title.takeIf { it.isNotBlank() } ?: book.title,
-                author = parsed.author ?: book.author,
-                pageCount = parsed.estimatedPageCount(),
-            )
-            if (updatedBook != book) {
-                repository.updateBook(updatedBook)
+            val parsedTitle = parsed.title.takeIf { it.isNotBlank() } ?: book.title
+            val parsedAuthor = parsed.author ?: book.author
+            val parsedPages = parsed.estimatedPageCount()
+            if (parsedTitle != book.title || parsedAuthor != book.author || parsedPages != book.pageCount) {
+                repository.updateParsedMetadata(
+                    bookId = bookId,
+                    expectedTitle = book.title,
+                    expectedAuthor = book.author,
+                    expectedPageCount = book.pageCount,
+                    title = parsedTitle,
+                    author = parsedAuthor,
+                    pageCount = parsedPages,
+                )
             }
         }
     }
@@ -635,8 +647,9 @@ class ReaderViewModel(
             try {
                 val position = lastPosition ?: current.initialPosition ?: current.initialPagePosition ?: return@launch
                 val localPercent = lastPercent
+                val changedAt = lastPositionChangedAt
                 val storedTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
-                val localTime = maxOf(storedTime, lastPositionChangedAt)
+                val localTime = maxOf(storedTime, changedAt)
                 val kosyncSettings = kosyncSettings.value
                 val drive = driveSettings.value
                 val kosyncJob = if (kosyncSettings.enabled && kosyncSettings.configured) {
@@ -657,6 +670,9 @@ class ReaderViewModel(
                 }
                 val kosyncRemote = kosyncJob?.await()
                 val driveRemote = driveJob?.await()
+                // Пока шёл запрос, пользователь мог перелистнуть: решение по старой
+                // позиции откатило бы его назад — пусть следующий тик всё пересчитает.
+                if (lastPosition != position || lastPositionChangedAt != changedAt) return@launch
                 val remote = listOfNotNull(kosyncRemote, driveRemote)
                     .maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: 0L }
                 val remotePosition = remote?.let {
@@ -739,24 +755,54 @@ class ReaderViewModel(
         viewModelScope.launch {
             _state.update { it.copy(syncing = true, syncMessage = null) }
             try {
-                val localPercent = lastPercent
-                val localTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
-                val remote = kosync.pull(book)
+                val changedAt = lastPositionChangedAt
+                var currentPosition = position
+                var localPercent = lastPercent
+                var localTime = maxOf(
+                    settingsStore.progressTime(bookId).firstOrNull() ?: 0L,
+                    changedAt,
+                )
+                val drive = driveSettings.value
+                val driveJob = if (drive.enabled && drive.syncProgress && drive.connected) {
+                    async {
+                        runCatching { driveSync.pullProgress(book, settings.value.mode) }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                val ownKosyncId = runCatching { kosync.ownDeviceId() }.getOrNull()
+                val kosyncRemote = kosync.pull(book)?.takeIf {
+                    ownKosyncId == null || it.deviceId != ownKosyncId
+                }
+                val driveRemote = driveJob?.await()
+                val remote = listOfNotNull(kosyncRemote, driveRemote)
+                    .maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: (it.timestamp ?: 0L) * 1000L }
+                // Учитываем позицию, если пользователь листал, пока шёл запрос.
+                if ((lastPosition != null && lastPosition != currentPosition) ||
+                    lastPositionChangedAt != changedAt
+                ) {
+                    currentPosition = lastPosition ?: currentPosition
+                    localPercent = lastPercent
+                    localTime = maxOf(
+                        settingsStore.progressTime(bookId).firstOrNull() ?: 0L,
+                        lastPositionChangedAt,
+                    )
+                }
                 val remotePosition = remote?.let {
                     KosyncDocument.decodeProgress(it.progress) ?: parsed.positionAtPercent(it.percentage)
                 }
                 when {
                     remote == null -> {
-                        kosync.pushNow(book, position, localPercent)
+                        pushToAll(book, currentPosition, localPercent)?.let { throw it }
                         showSyncMessage(text(R.string.kosync_sync_no_remote_pushed))
                     }
 
                     remotePosition == null -> {
-                        kosync.pushNow(book, position, localPercent)
+                        pushToAll(book, currentPosition, localPercent)?.let { throw it }
                         showSyncMessage(text(R.string.kosync_sync_unrecognized_remote))
                     }
 
-                    !kosyncProgressDiffers(remotePosition, remote.percentage, position, localPercent) ->
+                    !kosyncProgressDiffers(remotePosition, remote.percentage, currentPosition, localPercent) ->
                         showSyncMessage(text(R.string.kosync_sync_already_equal))
 
                     kosyncSettings.value.conflict == KosyncConflict.Ask ->
@@ -772,7 +818,7 @@ class ReaderViewModel(
                     }
 
                     else -> {
-                        kosync.pushNow(book, position, localPercent)
+                        pushToAll(book, currentPosition, localPercent)?.let { throw it }
                         showSyncMessage(text(R.string.kosync_sync_local_pushed))
                     }
                 }
@@ -817,17 +863,33 @@ class ReaderViewModel(
         val book = _state.value.book ?: return
         val position = lastPosition ?: _state.value.initialPosition ?: _state.value.initialPagePosition ?: return
         viewModelScope.launch {
-            try {
-                val now = System.currentTimeMillis()
-                driveSync.pushProgressNow(book, position, lastPercent, settings.value.mode)
-                kosync.pushNow(book, position, lastPercent, now)
+            val error = pushToAll(book, position, lastPercent)
+            if (error == null) {
                 showSyncMessage(text(R.string.kosync_sync_local_pushed))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showSyncMessage(text(R.string.kosync_sync_push_failed, syncError(e)))
+            } else {
+                showSyncMessage(text(R.string.kosync_sync_push_failed, syncError(error)))
             }
         }
+    }
+
+    /** Отправляет позицию во все настроенные источники независимо, возвращая первую ошибку. */
+    private suspend fun pushToAll(
+        book: Book,
+        position: BookPosition,
+        percent: Float,
+    ): Throwable? {
+        var firstError: Throwable? = null
+        val drive = driveSettings.value
+        if (drive.enabled && drive.syncProgress && drive.connected) {
+            runCatching {
+                driveSync.pushProgressNow(book, position, percent, settings.value.mode)
+            }.onFailure { firstError = it }
+        }
+        // KOSync отправляем всегда, даже если Drive не настроен или недоступен.
+        val now = System.currentTimeMillis()
+        runCatching { kosync.pushNow(book, position, percent, now) }
+            .onFailure { if (firstError == null) firstError = it }
+        return firstError
     }
 
     /** Сохраняет позицию, полученную с другого устройства, с её временем (без эха назад). */

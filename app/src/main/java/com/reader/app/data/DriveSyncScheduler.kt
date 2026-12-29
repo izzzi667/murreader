@@ -60,13 +60,19 @@ class DriveSyncWorker(
         if (!settings.enabled || !settings.connected || settings.syncIntervalMinutes <= 0) {
             return Result.success()
         }
-        repository.syncNow(manual = false)
-        val status = repository.status.value
-        return if (status is DriveSyncStatus.Error && status.failure == DriveSyncFailure.Network) {
-            Result.retry()
-        } else {
-            Result.success()
+        if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress &&
+            !settings.syncStats && !settings.syncNotes
+        ) {
+            return Result.success()
         }
+        val ran = repository.syncNow(manual = false)
+        val status = repository.status.value
+        val transientServer = status is DriveSyncStatus.Error &&
+            status.failure == DriveSyncFailure.Server &&
+            status.detail?.let { Regex("HTTP (5\\d\\d|429)").containsMatchIn(it) } == true
+        val shouldRetry = !ran ||
+            status is DriveSyncStatus.Error && (status.failure == DriveSyncFailure.Network || transientServer)
+        return if (shouldRetry) Result.retry() else Result.success()
     }
 }
 

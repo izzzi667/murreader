@@ -14,11 +14,25 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.math.roundToInt
+
+/** Неотправленная позиция KOSync, переживающая перезапуск процесса. */
+@Serializable
+data class KosyncPendingPush(
+    val bookId: String,
+    val chapterIndex: Int,
+    val paragraphIndex: Int,
+    val offset: Int = 0,
+    val percentage: Float = 0f,
+    val updatedAt: Long,
+)
 
 /** Настройки KOSync и идентификатор устройства в общем DataStore. */
 class KosyncSettingsStore(private val context: Context) {
@@ -43,15 +57,35 @@ class KosyncSettingsStore(private val context: Context) {
 
     /** Постоянный идентификатор устройства: сервер различает по нему источники прогресса. */
     suspend fun deviceId(): String {
-        context.readerDataStore.data.first()[KEY_DEVICE_ID]?.let { return it }
-        val created = UUID.randomUUID().toString()
-        context.readerDataStore.edit { it[KEY_DEVICE_ID] = created }
-        return created
+        var result = ""
+        context.readerDataStore.edit { prefs ->
+            val existing = prefs[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }
+            if (existing != null) {
+                result = existing
+            } else {
+                val created = UUID.randomUUID().toString()
+                prefs[KEY_DEVICE_ID] = created
+                result = created
+            }
+        }
+        return result
+    }
+
+    suspend fun loadPending(): List<KosyncPendingPush> {
+        val raw = context.readerDataStore.data.first()[KEY_PENDING] ?: return emptyList()
+        return runCatching { json.decodeFromString<List<KosyncPendingPush>>(raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun savePending(items: List<KosyncPendingPush>) {
+        context.readerDataStore.edit { prefs ->
+            if (items.isEmpty()) prefs.remove(KEY_PENDING) else prefs[KEY_PENDING] = json.encodeToString(items)
+        }
     }
 
     companion object {
         val KEY_SETTINGS = stringPreferencesKey("kosync_settings")
         val KEY_DEVICE_ID = stringPreferencesKey("kosync_device_id")
+        val KEY_PENDING = stringPreferencesKey("kosync_pending_push")
     }
 }
 
@@ -84,6 +118,14 @@ class KosyncRepository private constructor(private val context: Context) {
     private val lock = Any()
     private val pending = mutableMapOf<String, PendingPush>()
     private val workers = mutableMapOf<String, Job>()
+    private val persistMutex = Mutex()
+
+    init {
+        scope.launch {
+            val current = runCatching { settings.first() }.getOrNull()
+            if (current != null && current.configured && current.enabled) restorePending()
+        }
+    }
 
     /** Отправки с временем <= порога устарели: их перекрыла применённая чужая позиция. */
     private val suppressBefore = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -93,12 +135,62 @@ class KosyncRepository private constructor(private val context: Context) {
 
     val settings: Flow<KosyncSettings> = store.settings
 
-    suspend fun saveSettings(settings: KosyncSettings) = store.save(settings)
+    suspend fun saveSettings(settings: KosyncSettings) {
+        store.save(settings)
+        if (settings.configured && settings.enabled) restorePending()
+    }
 
     /** Быстрый переключатель синхронизации из читалки. */
     suspend fun setEnabled(enabled: Boolean) {
         val current = settings.first()
         store.save(current.copy(enabled = enabled))
+        if (enabled && current.configured) restorePending()
+    }
+
+    /** Возвращает в память неотправленные позиции из прошлого запуска. */
+    private fun restorePending() {
+        scope.launch {
+            val saved = runCatching { store.loadPending() }.getOrDefault(emptyList())
+            if (saved.isEmpty()) return@launch
+            val current = runCatching { settings.first() }.getOrNull() ?: return@launch
+            if (!current.configured || !current.enabled) return@launch
+            val books = runCatching { library.listBooks() }.getOrDefault(emptyList()).associateBy { it.id }
+            saved.forEach { item ->
+                val book = books[item.bookId] ?: return@forEach
+                // Не затираем более свежую позицию, уже стоящую в памяти.
+                val queued = synchronized(lock) { pending[book.id]?.updatedAt }
+                if (queued != null && queued >= item.updatedAt) return@forEach
+                enqueuePush(
+                    book = book,
+                    position = BookPosition(item.chapterIndex, item.paragraphIndex, item.offset),
+                    percentage = item.percentage,
+                    updatedAt = item.updatedAt,
+                    intervalMs = PUSH_INTERVAL_MS,
+                    checkRemote = false,
+                )
+            }
+        }
+    }
+
+    /** Сохраняет актуальную очередь на диск, чтобы она пережила закрытие процесса. */
+    private fun persistPending() {
+        scope.launch {
+            persistMutex.withLock {
+                val snapshot = synchronized(lock) {
+                    pending.values.map { item ->
+                        KosyncPendingPush(
+                            bookId = item.book.id,
+                            chapterIndex = item.position.chapterIndex,
+                            paragraphIndex = item.position.paragraphIndex,
+                            offset = item.position.offset,
+                            percentage = item.percentage,
+                            updatedAt = item.updatedAt,
+                        )
+                    }
+                }
+                runCatching { store.savePending(snapshot) }
+            }
+        }
     }
 
     /** Проверяет адрес и учётные данные; возвращает имя пользователя с сервера. */
@@ -153,6 +245,7 @@ class KosyncRepository private constructor(private val context: Context) {
             pending[book.id] = PendingPush(book, position, percentage, updatedAt, intervalMs, checkRemote)
             if (workers[book.id] == null) startWorker(book.id)
         }
+        persistPending()
     }
 
     /**
@@ -162,6 +255,7 @@ class KosyncRepository private constructor(private val context: Context) {
     fun suppressPendingPush(bookId: String, before: Long = System.currentTimeMillis()) {
         suppressBefore.merge(bookId, before) { old, new -> maxOf(old, new) }
         synchronized(lock) { pending.remove(bookId) }
+        persistPending()
     }
 
     /** Запускает отправку книги; вызывается под [lock], чтобы не было двух работников. */
@@ -198,13 +292,15 @@ class KosyncRepository private constructor(private val context: Context) {
                 synchronized(lock) {
                     if (pending[bookId] == item) pending.remove(bookId)
                 }
+                persistPending()
                 attemptItem = null
                 attempts = 0
                 delay(item.intervalMs)
                 continue
             }
             // При ошибке оставляем самую свежую позицию и пробуем ещё несколько раз:
-            // если пользователь сразу закроет книгу, последний прогресс не потеряется.
+            // после серии быстрых попыток продолжаем редко, но не удаляем последнюю
+            // позицию (она также сохранена в DataStore и переживёт перезапуск).
             val hasNewer = synchronized(lock) { pending[bookId] != item }
             if (hasNewer) {
                 attemptItem = null
@@ -212,12 +308,11 @@ class KosyncRepository private constructor(private val context: Context) {
             }
             attempts++
             if (attempts >= MAX_PUSH_ATTEMPTS) {
-                synchronized(lock) {
-                    if (pending[bookId] == item) pending.remove(bookId)
-                }
-                return
+                attempts = 0
+                delay(LONG_RETRY_DELAY_MS)
+            } else {
+                delay(RETRY_DELAY_MS * attempts)
             }
-            delay(RETRY_DELAY_MS * attempts)
         }
     }
 
@@ -278,14 +373,14 @@ class KosyncRepository private constructor(private val context: Context) {
                     val remoteTime = kosyncProgressUpdatedAtMs(remote) ?: System.currentTimeMillis()
                     val updateScroll = localItem == null || localItem.scrollPosition != null
                     val updatePage = localItem?.pagePosition != null
-                    progressStore.saveSyncedProgress(
+                    val applied = progressStore.saveSyncedProgress(
                         bookId = book.id,
                         scrollPosition = if (updateScroll) remotePos else null,
                         pagePosition = if (updatePage) remotePos else null,
                         percent = remote.percentage,
                         updatedAt = remoteTime,
                     )
-                    pulled++
+                    if (applied) pulled++
                 } else if (localPos != null) {
                     pushNow(book, localPos, localPercent, localTime.takeIf { it > 0L } ?: System.currentTimeMillis())
                     pushed++
@@ -366,6 +461,7 @@ class KosyncRepository private constructor(private val context: Context) {
         private const val DEVICE_NAME = "MurReader"
         private const val PUSH_INTERVAL_MS = 10_000L
         private const val RETRY_DELAY_MS = 5_000L
+        private const val LONG_RETRY_DELAY_MS = 60_000L
         private const val MAX_PUSH_ATTEMPTS = 3
 
         @Volatile

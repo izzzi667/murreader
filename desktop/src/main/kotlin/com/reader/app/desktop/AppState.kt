@@ -101,7 +101,14 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {
+        val oldPassword = settingsStore.current.drive.encryptionPassword
         settingsStore.update(transform)
+        val updated = settingsStore.current
+        if (updated.drive.encryptionPassword != oldPassword && !updated.drive.reencryptPending) {
+            // Пароль шифрования изменился: старые ассеты на Диске зашифрованы
+            // прежним ключом — их нужно перезаписать при следующей синхронизации.
+            settingsStore.update { it.copy(drive = it.drive.copy(reencryptPending = true)) }
+        }
         settings = settingsStore.current
     }
 
@@ -258,9 +265,10 @@ class AppState(val scope: CoroutineScope) {
                 val pushKosync = kosync.configured
                 val pushDrive = driveProgressConfigured()
                 if (pushKosync || pushDrive) {
+                    val actionTime = progress.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
                     scope.launch {
                         if (pushKosync) {
-                            withContext(Dispatchers.IO) { kosync.push(book, position, progress.percent) }
+                            withContext(Dispatchers.IO) { kosync.push(book, position, progress.percent, actionTime) }
                         }
                         if (pushDrive) {
                             runCatching { driveSync.syncProgressNow() }
@@ -307,8 +315,10 @@ class AppState(val scope: CoroutineScope) {
                                     val local = progressStore.get(book.id)
                                     val position = local?.page ?: local?.scroll
                                     if (position != null) {
+                                        val localTime = local?.updatedAt?.takeIf { it > 0L }
+                                            ?: System.currentTimeMillis()
                                         val result = withContext(Dispatchers.IO) {
-                                            kosync.push(book, position, local?.percent ?: 0f)
+                                            kosync.push(book, position, local?.percent ?: 0f, localTime)
                                         }
                                         if (result.isSuccess) sent++ else failed = result.exceptionOrNull()?.message
                                     }
@@ -355,8 +365,10 @@ class AppState(val scope: CoroutineScope) {
                             val local = progressStore.get(book.id)
                             val position = local?.page ?: local?.scroll
                             if (position != null) {
+                                val localTime = local?.updatedAt?.takeIf { it > 0L }
+                                    ?: System.currentTimeMillis()
                                 withContext(Dispatchers.IO) {
-                                    kosync.push(book, position, local?.percent ?: 0f)
+                                    kosync.push(book, position, local?.percent ?: 0f, localTime)
                                 }
                                 messages += "KOSync: отправлена моя позиция"
                             } else {
@@ -394,11 +406,19 @@ class AppState(val scope: CoroutineScope) {
         val parsed = BookParser.parse(file, book.format, book.defaultTitle)
         runCatching { textCache.write(book.id, fingerprint, parsed) }
         // Автор и оценка страниц попадают в библиотеку после первого разбора.
-        val author = parsed.author?.takeIf { it.isNotBlank() }
+        val author = parsed.author?.takeIf { it.isNotBlank() } ?: book.author
         val pages = parsed.estimatedPageCount()
-        if ((author != null && author != book.author) || book.pageCount != pages) {
+        if (author != book.author || book.pageCount != pages) {
             withContext(Dispatchers.Main) {
-                library.update(book.copy(author = author ?: book.author, pageCount = pages))
+                library.updateParsedMetadata(
+                    bookId = book.id,
+                    expectedTitle = book.title,
+                    expectedAuthor = book.author,
+                    expectedPageCount = book.pageCount,
+                    title = book.title,
+                    author = author,
+                    pageCount = pages,
+                )
             }
         }
         parsed
@@ -411,17 +431,21 @@ class AppState(val scope: CoroutineScope) {
         val pushKosync = kosync.configured
         val pushDrive = driveProgressConfigured()
         if (!pushKosync && !pushDrive) return
+        val actionTime = System.currentTimeMillis()
         pushJob?.cancel()
         pushJob = scope.launch {
             delay(if (settings.reader.fastSyncEnabled) 1_000L else PUSH_DELAY_MS)
             if (pushKosync) {
-                withContext(Dispatchers.IO) { kosync.push(book, position, percent) }
+                withContext(Dispatchers.IO) { kosync.push(book, position, percent, actionTime) }
             }
             if (pushDrive) {
                 val now = System.currentTimeMillis()
                 if (now - lastDriveProgressSyncAt >= DRIVE_PROGRESS_INTERVAL_MS) {
-                    lastDriveProgressSyncAt = now
-                    runCatching { driveSync.syncProgressNow() }
+                    val result = runCatching { driveSync.syncProgressNow() }
+                    // Отмечаем время только после фактической попытки: иначе
+                    // отменённая/упавшая отправка блокировала бы следующую на 10 с.
+                    lastDriveProgressSyncAt = System.currentTimeMillis()
+                    result
                 }
             }
         }

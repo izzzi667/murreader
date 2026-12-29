@@ -87,7 +87,6 @@ class DriveSyncRepository private constructor(context: Context) {
     private val quoteCards = QuoteCardsStore(appContext)
     private val tombstones = SyncTombstoneStore(appContext)
     private val settingsStore = SettingsStore(appContext)
-    private val kosyncStore = KosyncSettingsStore(appContext)
     private val stats = ReadingStatsRepository.get(appContext)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val tmpDir: File = File(appContext.cacheDir, "drive_sync_tmp").apply { mkdirs() }
@@ -100,12 +99,17 @@ class DriveSyncRepository private constructor(context: Context) {
     private val syncMutex = Mutex()
     private val progressMutex = Mutex()
     private val progressCache = ConcurrentHashMap<String, CachedProgress>()
+    private val syncFailures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+    @Volatile
+    private var inFullSync = false
+    @Volatile
+    private var reencryptAssets = false
 
     private data class DocumentKey(
         val sourceFileName: String,
         val length: Long,
         val modifiedAt: Long,
-        val checksum: KosyncChecksum,
+        val contentHash: String,
     )
 
     /**
@@ -149,6 +153,9 @@ class DriveSyncRepository private constructor(context: Context) {
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         DriveAuthManager.clearToken()
+        progressCache.clear()
+        documentCache.clear()
+        store.clearFileIds()
         val updated = store.updateAndGet { it.copy(connected = false) }
         DriveSyncScheduler.apply(appContext, updated)
         _status.value = DriveSyncStatus.Idle
@@ -158,6 +165,8 @@ class DriveSyncRepository private constructor(context: Context) {
 
     suspend fun saveSettings(settings: DriveSyncSettings, password: String?): DriveSyncSettings {
         val saved = store.save(settings, password)
+        // Расшифрованные снапшоты в памяти привязаны к старому паролю.
+        if (password != null) progressCache.clear()
         DriveSyncScheduler.apply(appContext, saved)
         return saved
     }
@@ -168,13 +177,13 @@ class DriveSyncRepository private constructor(context: Context) {
      * Запускает полную синхронизацию. [manual] == true — запуск пользователем:
      * запрет мобильной сети показывается ошибкой, фоновая попытка просто пропускается.
      */
-    suspend fun syncNow(manual: Boolean = true) {
+    suspend fun syncNow(manual: Boolean = true): Boolean {
         val settings = store.settings.first()
         if (!settings.enabled) {
             if (manual) {
                 _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Синхронизация выключена")
             }
-            return
+            return false
         }
         if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress &&
             !settings.syncStats && !settings.syncNotes
@@ -182,19 +191,19 @@ class DriveSyncRepository private constructor(context: Context) {
             if (manual) {
                 _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
             }
-            return
+            return false
         }
         if (!settings.connected) {
             if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.NotConnected)
-            return
+            return false
         }
         if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) {
             if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.WifiOnly)
-            return
+            return false
         }
         // Параллельный запуск (кнопка + расписание) не должен ставить вторую
         // синхронизацию в очередь: она повторила бы ту же работу сразу после первой.
-        if (!syncMutex.tryLock()) return
+        if (!syncMutex.tryLock()) return false
         try {
             // После отмены прошлой синхронизации статус мог остаться Running: он не должен
             // навсегда блокировать новые запуски.
@@ -210,7 +219,9 @@ class DriveSyncRepository private constructor(context: Context) {
                 val error = failureOf(e)
                 _status.value = DriveSyncStatus.Error(error.failure, error.detail)
             }
+            return true
         } finally {
+            inFullSync = false
             syncMutex.unlock()
         }
     }
@@ -223,31 +234,61 @@ class DriveSyncRepository private constructor(context: Context) {
         }
         val deviceId = store.deviceId()
         ensureToken()
+        syncFailures.clear()
+        inFullSync = true
+        reencryptAssets = store.reencryptPending()
         _status.value = DriveSyncStatus.Running(DriveSyncStage.Listing)
         val files = client.listFiles().associateBy { it.name }.toMutableMap()
+        // Каждая категория независима: ошибка расшифровки одного чужого снапшота
+        // не должна отменять остальные категории. Ошибки копим и показываем в конце.
+        suspend fun category(stage: DriveSyncStage, block: suspend () -> Unit) {
+            _status.value = DriveSyncStatus.Running(stage)
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncFailures += e
+            }
+        }
         if (settings.syncLibrary) {
-            _status.value = DriveSyncStatus.Running(DriveSyncStage.Library)
-            syncLibrary(password, deviceId, files)
+            category(DriveSyncStage.Library) { syncLibrary(password, deviceId, files) }
         }
         if (settings.syncSettings) {
-            _status.value = DriveSyncStatus.Running(DriveSyncStage.Settings)
-            syncSettings(settings, password, deviceId, files)
+            category(DriveSyncStage.Settings) { syncSettings(settings, password, deviceId, files) }
         }
         if (settings.syncProgress) {
-            _status.value = DriveSyncStatus.Running(DriveSyncStage.Progress)
-            syncProgressFull(password, deviceId, files)
+            category(DriveSyncStage.Progress) { syncProgressFull(password, deviceId, files) }
         }
         if (settings.syncStats) {
-            _status.value = DriveSyncStatus.Running(DriveSyncStage.Stats)
-            syncStats(password, deviceId, files)
+            category(DriveSyncStage.Stats) { syncStats(password, deviceId, files) }
         }
         if (settings.syncNotes) {
-            _status.value = DriveSyncStatus.Running(DriveSyncStage.Notes)
-            syncNotes(password, deviceId, files)
+            category(DriveSyncStage.Notes) { syncNotes(password, deviceId, files) }
         }
+        inFullSync = false
         val now = System.currentTimeMillis()
         store.update { it.copy(lastSyncAt = now) }
-        _status.value = DriveSyncStatus.Success(now)
+        val firstFailure = syncFailures.firstOrNull()
+        if (firstFailure != null) {
+            val base = failureOf(firstFailure)
+            _status.value = DriveSyncStatus.Error(
+                failure = base.failure,
+                detail = if (syncFailures.size > 1) {
+                    "Не удалось прочитать файлов: ${syncFailures.size}"
+                } else {
+                    base.detail
+                },
+            )
+        } else {
+            // Сбрасываем флаг перешифровки после успешного прохождения включённых
+            // категорий с ассетами, иначе он не давал бы покоя при каждой синхронизации.
+            if (reencryptAssets && (settings.syncLibrary || settings.syncNotes)) {
+                store.clearReencryptPending()
+            }
+            reencryptAssets = false
+            _status.value = DriveSyncStatus.Success(now)
+        }
     }
 
     // ---------- Библиотека ----------
@@ -284,10 +325,14 @@ class DriveSyncRepository private constructor(context: Context) {
 
         val remoteSnapshots = mutableListOf<LibrarySnapshot>()
         val ownName = ownName("library", deviceId)
-        files.keys.filter { it.startsWith(PREFIX_LIBRARY) && it.endsWith(".json") && it != ownName }.forEach { name ->
+        files.keys.filter { it.startsWith(PREFIX_LIBRARY) && it.endsWith(".json") && it != ownName }.sorted().forEach { name ->
             val file = files[name] ?: return@forEach
-            val data = decryptRemoteJson(file.id, password, KIND_LIBRARY)
-            remoteSnapshots += decodeSnapshot<LibrarySnapshot>(data.payload, "библиотека")
+            val data = decryptRemoteJsonSafe(file.id, password, KIND_LIBRARY) ?: return@forEach
+            try {
+                remoteSnapshots += decodeSnapshot<LibrarySnapshot>(data.payload, "библиотека")
+            } catch (e: Exception) {
+                syncFailures += e
+            }
         }
 
         val remoteTombstones = remoteSnapshots.flatMap { it.tombstones }
@@ -430,7 +475,9 @@ class DriveSyncRepository private constructor(context: Context) {
             }
         }
         localAssetFiles.forEach { (name, file) ->
-            if (!files.containsKey(name)) uploadBinary(name, file, password, files)
+            if (reencryptAssets || !files.containsKey(name)) {
+                uploadBinary(name, file, password, files, force = reencryptAssets)
+            }
         }
 
         val assetHashes = finalCoverHashes.mapKeys { "cover:${it.key}" }
@@ -444,6 +491,7 @@ class DriveSyncRepository private constructor(context: Context) {
             name = ownName,
             payloadJson = json.encodeToString(snapshot),
             password = password,
+            deviceId = deviceId,
             files = files,
             fileKind = "library",
         )
@@ -460,10 +508,15 @@ class DriveSyncRepository private constructor(context: Context) {
         val includeCredentials = settings.syncCredentials
         val remotes = mutableListOf<RemoteSettingsSnapshot>()
         val ownName = ownName("settings", deviceId)
-        files.keys.filter { it.startsWith(PREFIX_SETTINGS) && it.endsWith(".json") && it != ownName }.forEach { name ->
+        files.keys.filter { it.startsWith(PREFIX_SETTINGS) && it.endsWith(".json") && it != ownName }.sorted().forEach { name ->
             val file = files[name] ?: return@forEach
-            val data = decryptRemoteJson(file.id, password, KIND_SETTINGS)
-            val snapshot = decodeSnapshot<SettingsSnapshot>(data.payload, "настройки")
+            val data = decryptRemoteJsonSafe(file.id, password, KIND_SETTINGS) ?: return@forEach
+            val snapshot = try {
+                decodeSnapshot<SettingsSnapshot>(data.payload, "настройки")
+            } catch (e: Exception) {
+                syncFailures += e
+                return@forEach
+            }
             remotes += RemoteSettingsSnapshot(
                 deviceId = data.deviceId.ifBlank { name },
                 updatedAt = data.updatedAt,
@@ -476,6 +529,7 @@ class DriveSyncRepository private constructor(context: Context) {
             name = ownName,
             payloadJson = json.encodeToString(SettingsSnapshot(merged)),
             password = password,
+            deviceId = deviceId,
             files = files,
             fileKind = "settings",
         )
@@ -507,10 +561,14 @@ class DriveSyncRepository private constructor(context: Context) {
 
         val remoteSnapshots = mutableListOf<NotesSnapshot>()
         val ownName = ownName("notes", deviceId)
-        files.keys.filter { it.startsWith(PREFIX_NOTES) && it.endsWith(".json") && it != ownName }.forEach { name ->
+        files.keys.filter { it.startsWith(PREFIX_NOTES) && it.endsWith(".json") && it != ownName }.sorted().forEach { name ->
             val file = files[name] ?: return@forEach
-            val data = decryptRemoteJson(file.id, password, KIND_NOTES)
-            remoteSnapshots += decodeSnapshot<NotesSnapshot>(data.payload, "заметки")
+            val data = decryptRemoteJsonSafe(file.id, password, KIND_NOTES) ?: return@forEach
+            try {
+                remoteSnapshots += decodeSnapshot<NotesSnapshot>(data.payload, "заметки")
+            } catch (e: Exception) {
+                syncFailures += e
+            }
         }
 
         val noteTombstoneTypes = setOf(
@@ -614,7 +672,7 @@ class DriveSyncRepository private constructor(context: Context) {
 
         // mergeSynced уже атомарно записал заметки и карточки в DataStore.
         val finalCardIds = finalCards.map { it.id }.toSet()
-        localCards.filter { it.id !in finalCardIds }.forEach { quoteCards.deleteCardImage(it.id) }
+        localCards.filter { it.id !in finalCardIds }.forEach { quoteCards.deleteCardImage(it) }
 
         // Актуальные PNG и фоны после скачивания (пути могли замениться новым содержимым).
         finalCards.forEach { card ->
@@ -632,7 +690,9 @@ class DriveSyncRepository private constructor(context: Context) {
             }
         }
         localAssetFiles.forEach { (name, file) ->
-            if (!files.containsKey(name)) uploadBinary(name, file, password, files)
+            if (reencryptAssets || !files.containsKey(name)) {
+                uploadBinary(name, file, password, files, force = reencryptAssets)
+            }
         }
 
         val assetHashes = mutableMapOf<String, String>()
@@ -650,6 +710,7 @@ class DriveSyncRepository private constructor(context: Context) {
             name = ownName,
             payloadJson = json.encodeToString(snapshot),
             password = password,
+            deviceId = deviceId,
             files = files,
             fileKind = "notes",
         )
@@ -835,8 +896,7 @@ class DriveSyncRepository private constructor(context: Context) {
             withSilentAuth {
                 val password = store.password()
                 val deviceId = store.deviceId()
-                val checksum = kosyncStore.settings.first().checksum
-                val docs = documentsFor(book, checksum).toSet()
+                val docs = documentsFor(book).toSet()
                 val remoteRecords = loadProgressSnapshots(password, ignoreErrors = true, skipDeviceId = deviceId)
                     .flatMap { (sourceDevice, snapshot) ->
                         snapshot.records.map { record ->
@@ -877,14 +937,19 @@ class DriveSyncRepository private constructor(context: Context) {
         }
         if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) return ProgressPushOutcome.WifiOnly
         progressMutex.withLock {
+            // Пока позиция ждала блокировку/сеть, могла примениться более свежая
+            // чужая позиция: старые override-записи отправлять нельзя.
+            val freshOverrides = overrides.filterValues { item ->
+                item.at >= (suppressBefore[item.book.id] ?: 0L)
+            }
+            if (overrides.isNotEmpty() && freshOverrides.isEmpty()) return@withLock
             withSilentAuth {
                 val password = store.password()
                 val deviceId = store.deviceId()
                 val books = library.listBooks()
                 val local = settingsStore.localProgressSnapshot()
-                val checksum = kosyncStore.settings.first().checksum
-                val docMap = documentMap(books, checksum)
-                val records = buildProgressRecords(books, local, docMap, deviceId, overrides)
+                val docMap = documentMap(books)
+                val records = buildProgressRecords(books, local, docMap, deviceId, freshOverrides)
                 uploadProgressRecords(records, password, deviceId, null)
             }
         }
@@ -934,9 +999,8 @@ class DriveSyncRepository private constructor(context: Context) {
     ) = progressMutex.withLock {
         val books = library.listBooks()
         val local = settingsStore.localProgressSnapshot().toMutableMap()
-        val checksum = kosyncStore.settings.first().checksum
-        val docMap = documentMap(books, checksum)
-        val remoteRecords = loadProgressSnapshots(password, skipDeviceId = deviceId)
+        val docMap = documentMap(books)
+        val remoteRecords = loadProgressSnapshots(password, ignoreErrors = true, skipDeviceId = deviceId)
             .flatMap { (sourceDevice, snapshot) ->
                 snapshot.records.map { record ->
                     if (record.deviceId.isBlank()) record.copy(deviceId = sourceDevice) else record
@@ -956,37 +1020,45 @@ class DriveSyncRepository private constructor(context: Context) {
             if (newest.updatedAt > localTime) {
                 val scroll = newest.scrollPosition ?: current?.scrollPosition
                 val page = newest.pagePosition ?: current?.pagePosition
-                settingsStore.saveSyncedProgress(
+                val applied = settingsStore.saveSyncedProgress(
                     bookId = book.id,
                     scrollPosition = scroll,
                     pagePosition = page,
                     percent = newest.percent,
                     updatedAt = newest.updatedAt,
                 )
-                local[book.id] = LocalBookProgress(
-                    scrollPosition = scroll,
-                    pagePosition = page,
-                    percent = newest.percent,
-                    updatedAt = newest.updatedAt,
-                )
+                if (applied) {
+                    local[book.id] = LocalBookProgress(
+                        scrollPosition = scroll,
+                        pagePosition = page,
+                        percent = newest.percent,
+                        updatedAt = newest.updatedAt,
+                    )
+                }
             }
         }
         val records = buildProgressRecords(books, local, docMap, deviceId, emptyMap())
         uploadProgressRecords(records, password, deviceId, files)
     }
 
-    private suspend fun documentMap(books: List<Book>, checksum: KosyncChecksum): Map<String, List<String>> =
-        books.associate { book -> book.id to documentsFor(book, checksum) }
+    private suspend fun documentMap(books: List<Book>): Map<String, List<String>> =
+        books.associate { book -> book.id to documentsFor(book) }
 
-    /** Идентификаторы книги с кэшем: пересчёт только при смене файла или способа опознания. */
-    private fun documentsFor(book: Book, checksum: KosyncChecksum): List<String> {
+    /**
+     * Идентификаторы книги с кэшем: пересчёт только при смене файла.
+     * Для Drive прогресса всегда пишем оба варианта (содержимое и имя файла),
+     * чтобы книги находились независимо от настройки KOSync на другом устройстве.
+     */
+    private fun documentsFor(book: Book): List<String> {
         val file = library.booksFile(book)
         if (!file.exists()) return emptyList()
-        val key = DocumentKey(book.sourceFileName, file.length(), file.lastModified(), checksum)
+        val key = DocumentKey(book.sourceFileName, file.length(), file.lastModified(), book.contentHash)
         val cached = documentCache[book.id]
         if (cached != null && cached.first == key) return cached.second
-        val documents = runCatching { KosyncDocument.documentIds(book, file, checksum) }
-            .getOrDefault(emptyList())
+        val documents = runCatching {
+            (KosyncDocument.documentIds(book, file, KosyncChecksum.Content) +
+                KosyncDocument.documentIds(book, file, KosyncChecksum.FileName)).distinct()
+        }.getOrDefault(emptyList())
         documentCache[book.id] = key to documents
         return documents
     }
@@ -1000,13 +1072,16 @@ class DriveSyncRepository private constructor(context: Context) {
     ): List<SyncProgressRecord> = books.mapNotNull { book ->
         val current = local[book.id]
         val override = overrides[book.id]
+        // override отравляем только если он не старее уже сохранённого прогресса
+        // (иначе запоздавшая отправка перештамповала бы старую позицию новым временем).
+        val useOverride = override != null && override.at >= (current?.updatedAt ?: 0L)
         // Позиция не зависит от вёрстки: новое место чтения обновляет оба режима.
         // Иначе старая позиция другого режима получила бы свежий updatedAt и откатила
         // читателя на следующем устройстве.
-        val scroll = override?.position ?: current?.scrollPosition
-        val page = override?.position ?: current?.pagePosition
-        val percent = override?.percent ?: current?.percent ?: 0f
-        val updatedAt = maxOf(current?.updatedAt ?: 0L, override?.at ?: 0L)
+        val scroll = if (useOverride) override!!.position else current?.scrollPosition
+        val page = if (useOverride) override!!.position else current?.pagePosition
+        val percent = if (useOverride) override!!.percent else current?.percent ?: 0f
+        val updatedAt = maxOf(current?.updatedAt ?: 0L, if (useOverride) override!!.at else 0L)
         if (scroll == null && page == null && updatedAt == 0L) return@mapNotNull null
         SyncProgressRecord(
             bookId = book.id,
@@ -1051,6 +1126,7 @@ class DriveSyncRepository private constructor(context: Context) {
                     it.name.endsWith(".json") &&
                     it.name != ownProgressName
             }
+            .sortedBy { it.name }
         val result = mutableListOf<Pair<String, ProgressSnapshot>>()
         files.forEach { file ->
             try {
@@ -1076,6 +1152,7 @@ class DriveSyncRepository private constructor(context: Context) {
                 throw e
             } catch (e: Exception) {
                 if (!ignoreErrors) throw e
+                if (inFullSync) syncFailures += e
             }
         }
         return result
@@ -1098,10 +1175,15 @@ class DriveSyncRepository private constructor(context: Context) {
         val ownName = ownName("stats", deviceId)
         files.keys
             .filter { it.startsWith(PREFIX_STATS) && it.endsWith(".json") && it != ownName }
+            .sorted()
             .forEach { name ->
                 val file = files[name] ?: return@forEach
-                val data = decryptRemoteJson(file.id, password, KIND_STATS)
-                remotes += decodeSnapshot<StatsSnapshot>(data.payload, "статистика").progress
+                val data = decryptRemoteJsonSafe(file.id, password, KIND_STATS) ?: return@forEach
+                try {
+                    remotes += decodeSnapshot<StatsSnapshot>(data.payload, "статистика").progress
+                } catch (e: Exception) {
+                    syncFailures += e
+                }
             }
         val merged = stats.mergeData(remotes)
         uploadJsonSnapshot(
@@ -1109,6 +1191,7 @@ class DriveSyncRepository private constructor(context: Context) {
             name = ownName,
             payloadJson = json.encodeToString(StatsSnapshot(merged)),
             password = password,
+            deviceId = deviceId,
             files = files,
             fileKind = "stats",
         )
@@ -1157,6 +1240,20 @@ class DriveSyncRepository private constructor(context: Context) {
         return data
     }
 
+    /** Читает чужой снапшот; при ошибке расшифровки запоминает её и пропускает файл. */
+    private suspend fun decryptRemoteJsonSafe(
+        fileId: String,
+        password: String?,
+        expectedKind: String,
+    ): SyncEnvelopeData? = try {
+        decryptRemoteJson(fileId, password, expectedKind)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        syncFailures += e
+        null
+    }
+
     private inline fun <reified T> decodeSnapshot(payload: String, what: String): T = try {
         json.decodeFromString<T>(payload)
     } catch (e: Exception) {
@@ -1168,10 +1265,10 @@ class DriveSyncRepository private constructor(context: Context) {
         name: String,
         payloadJson: String,
         password: String?,
+        deviceId: String,
         files: MutableMap<String, DriveSyncFile>,
         fileKind: String,
     ) {
-        val deviceId = store.deviceId()
         val envelope = DriveSyncCrypto.encryptEnvelope(
             kind = kind,
             deviceId = deviceId,
@@ -1208,13 +1305,17 @@ class DriveSyncRepository private constructor(context: Context) {
         source: File,
         password: String?,
         files: MutableMap<String, DriveSyncFile>,
+        force: Boolean = false,
     ) {
-        if (files.containsKey(name)) return
+        val existing = files[name]
+        if (!force && existing != null) return
         tmpDir.mkdirs()
         val encrypted = File.createTempFile("upload", ".bin", tmpDir)
         try {
             DriveSyncCrypto.encryptBinary(source, encrypted, password)
-            val uploaded = client.uploadFile(name, encrypted, "application/octet-stream", null)
+            // При смене пароля перезаписываем файл с тем же именем-хэшем,
+            // иначе он останется зашифрованным старым ключом.
+            val uploaded = client.uploadFile(name, encrypted, "application/octet-stream", existing?.id)
             files[name] = uploaded.copy(name = name)
         } finally {
             encrypted.delete()

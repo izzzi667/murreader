@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -25,11 +26,17 @@ class SyncTombstoneStore(private val context: Context) {
     suspend fun snapshot(): List<SyncTombstone> = tombstones.first()
 
     suspend fun add(type: String, id: String, at: Long = System.currentTimeMillis()) {
-        context.readerDataStore.edit { prefs ->
-            val current = decode(prefs[KEY])
-            val updated = SyncMerge.mergeTombstones(current, listOf(SyncTombstone(type, id, at)))
-            prefs[KEY] = json.encodeToString(updated)
-        }
+        context.readerDataStore.edit { prefs -> addToPrefs(prefs, type, id, at) }
+    }
+
+    /**
+     * Добавляет надгробие в уже открытую транзакцию DataStore: удаление записи
+     * и надгробие должны попасть на диск вместе, иначе удалённое может воскреснуть.
+     */
+    fun addToPrefs(prefs: MutablePreferences, type: String, id: String, at: Long = System.currentTimeMillis()) {
+        val current = decode(prefs[KEY])
+        val updated = SyncMerge.mergeTombstones(current, listOf(SyncTombstone(type, id, at)))
+        prefs[KEY] = json.encodeToString(updated)
     }
 
     /** Объединяет локальные надгробия с полученными и сохраняет результат. */

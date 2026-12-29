@@ -9,6 +9,7 @@ import com.reader.app.data.OpdsCatalog
 import com.reader.app.data.Quote
 import com.reader.app.data.QuoteColor
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.SyncMerge
 import com.reader.app.data.SyncTombstone
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.SyncTombstoneType
@@ -139,6 +140,8 @@ data class DriveSettings(
     val syncCredentials: Boolean = false,
     /** Пароль шифрования снапшотов на Диске (пусто — без шифрования). */
     val encryptionPassword: String = "",
+    /** После смены пароля нужно перезалить свои ассеты в новом шифровании. */
+    val reencryptPending: Boolean = false,
     /** База последнего слияния настроек для трёхстороннего слияния. */
     val settingsSyncBase: Map<String, String> = emptyMap(),
     /**
@@ -162,12 +165,14 @@ class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
 
     val current: DesktopSettings get() = _settings.value
 
+    @Synchronized
     fun update(transform: (DesktopSettings) -> DesktopSettings) {
-        var next: DesktopSettings? = null
-        _settings.update { old -> transform(old).also { next = it } }
-        next?.let(::save)
+        val next = transform(_settings.value)
+        _settings.value = next
+        save(next)
     }
 
+    @Synchronized
     fun replace(settings: DesktopSettings) {
         _settings.value = settings
         save(settings)
@@ -265,12 +270,14 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
         persist()
     }
 
+    @Synchronized
     fun replaceAll(values: Map<String, LocalProgress>) {
         _all.value = values
         persist()
     }
 
     /** Помечает книгу прочитанной, не теряя последнюю позицию. */
+    @Synchronized
     fun markFinished(bookId: String) {
         val old = _all.value[bookId] ?: LocalProgress()
         _all.update { it + (bookId to old.copy(percent = 1f, updatedAt = System.currentTimeMillis())) }
@@ -281,6 +288,7 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
      * Помечает книгу непрочитанной. Нулевой процент со свежим временем синхронизируется,
      * а сохранённая позиция позволяет начать повторное чтение с прежнего места.
      */
+    @Synchronized
     fun clear(bookId: String) {
         val old = _all.value[bookId] ?: LocalProgress()
         _all.update { it + (bookId to old.copy(percent = 0f, updatedAt = System.currentTimeMillis())) }
@@ -320,6 +328,7 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
     private val _data = MutableStateFlow(load())
     val data: StateFlow<NotesData> = _data.asStateFlow()
 
+    @Synchronized
     fun addBookmark(bookId: String, bookmark: Bookmark) {
         val stored = bookmark.copy(updatedAt = bookmark.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
         _data.update { current ->
@@ -328,6 +337,7 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    @Synchronized
     fun updateBookmark(bookId: String, bookmark: Bookmark) {
         val updated = bookmark.copy(updatedAt = System.currentTimeMillis())
         _data.update { current ->
@@ -342,16 +352,21 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    @Synchronized
     fun removeBookmark(bookId: String, id: String) {
         _data.update { current ->
             current.copy(
                 bookmarks = current.bookmarks + (bookId to current.bookmarks[bookId].orEmpty().filterNot { it.id == id }),
-                tombstones = current.tombstones + SyncTombstone(SyncTombstoneType.BOOKMARK, id, System.currentTimeMillis()),
+                tombstones = SyncMerge.mergeTombstones(
+                    current.tombstones,
+                    listOf(SyncTombstone(SyncTombstoneType.BOOKMARK, id, System.currentTimeMillis())),
+                ),
             )
         }
         persist()
     }
 
+    @Synchronized
     fun addQuote(bookId: String, quote: Quote) {
         val stored = quote.copy(updatedAt = quote.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
         _data.update { current ->
@@ -360,6 +375,7 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    @Synchronized
     fun updateQuote(bookId: String, quote: Quote) {
         val updated = quote.copy(updatedAt = System.currentTimeMillis())
         _data.update { current ->
@@ -374,16 +390,21 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    @Synchronized
     fun removeQuote(bookId: String, id: String) {
         _data.update { current ->
             current.copy(
                 quotes = current.quotes + (bookId to current.quotes[bookId].orEmpty().filterNot { it.id == id }),
-                tombstones = current.tombstones + SyncTombstone(SyncTombstoneType.QUOTE, id, System.currentTimeMillis()),
+                tombstones = SyncMerge.mergeTombstones(
+                    current.tombstones,
+                    listOf(SyncTombstone(SyncTombstoneType.QUOTE, id, System.currentTimeMillis())),
+                ),
             )
         }
         persist()
     }
 
+    @Synchronized
     fun setQuoteColors(bookId: String, id: String, colors: List<QuoteColor>) {
         _data.update { current ->
             val updated = current.quotes[bookId].orEmpty().map {
@@ -394,6 +415,7 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
         persist()
     }
 
+    @Synchronized
     fun replaceAll(values: NotesData) {
         _data.value = values
         persist()
@@ -478,6 +500,7 @@ class DesktopLibrary(
         }
     }
 
+    @Synchronized
     private fun importStream(
         rawName: String,
         input: InputStream,
@@ -520,18 +543,25 @@ class DesktopLibrary(
         return ImportResult.Imported(book)
     }
 
+    @Synchronized
     fun delete(book: Book) {
+        // Надгробие пишем до удаления файлов и индекса, чтобы книга не воскресла.
+        tombstonesCache = SyncMerge.mergeTombstones(
+            tombstonesCache,
+            listOf(SyncTombstone(SyncTombstoneType.BOOK, book.id, System.currentTimeMillis())),
+        )
+        writeTombstones()
         booksFile(book).delete()
         coverFile(book)?.delete()
         commit(_books.value.filterNot { it.id == book.id })
-        tombstonesCache = tombstonesCache + SyncTombstone(SyncTombstoneType.BOOK, book.id, System.currentTimeMillis())
-        writeTombstones()
     }
 
+    @Synchronized
     fun tombstones(): List<SyncTombstone> = tombstonesCache
 
+    @Synchronized
     fun replaceTombstones(values: List<SyncTombstone>) {
-        tombstonesCache = values
+        tombstonesCache = SyncMerge.mergeTombstones(values)
         writeTombstones()
     }
 
@@ -543,17 +573,22 @@ class DesktopLibrary(
 
     private fun writeTombstones() {
         runCatching {
-            tombstonesFile.writeText(json.encodeToString(tombstonesCache))
+            tombstonesFile.parentFile?.mkdirs()
+            val tmp = File(tombstonesFile.parentFile, "${tombstonesFile.name}.tmp")
+            tmp.writeText(json.encodeToString(tombstonesCache))
+            Files.move(tmp.toPath(), tombstonesFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
             restrictToOwner(tombstonesFile)
         }
     }
 
+    @Synchronized
     fun update(book: Book) {
         // Любая правка записи книги должна быть новее чужой копии при слиянии библиотеки.
         val updated = book.copy(updatedAt = System.currentTimeMillis())
         commit(_books.value.map { if (it.id == updated.id) updated else it })
     }
 
+    @Synchronized
     fun saveCover(book: Book, bytes: ByteArray): Book {
         coversDir.mkdirs()
         val name = "${book.id}.img"
@@ -563,6 +598,7 @@ class DesktopLibrary(
         return updated
     }
 
+    @Synchronized
     fun replaceAll(books: List<Book>) = commit(books)
 
     /**
@@ -577,13 +613,23 @@ class DesktopLibrary(
         val currentById = existingById.filter { (id, current) ->
             remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
         }
-        val finalIds = books.map { it.id }.toSet()
+        // Книги, импортированные во время синхронизации, сохраняем.
+        val addedDuringSync = existingById.filterKeys { it !in remoteById }
+        // Книги, удалённые локально во время синхронизации, не воскрешаем.
+        val locallyDeleted = remoteById.keys - existingById.keys
+        val synced = books.filterNot { it.id in locallyDeleted }
+        val mergedBooks = (synced.map { book ->
+            currentById[book.id]?.takeIf {
+                it.fileName == book.fileName && it.coverFileName == book.coverFileName
+            }?.copy(contentHash = book.contentHash) ?: book
+        } + addedDuringSync.values).distinctBy { it.id }
+        val finalIds = mergedBooks.map { it.id }.toSet()
         (removedIds + existingById.keys.filter { it !in finalIds }).forEach { id ->
             val old = existingById[id] ?: return@forEach
             booksFile(old).delete()
             coverFile(old)?.delete()
         }
-        books.filter { book ->
+        mergedBooks.filter { book ->
             currentById[book.id]?.let {
                 it.fileName == book.fileName && it.coverFileName == book.coverFileName
             } != true
@@ -594,14 +640,11 @@ class DesktopLibrary(
                 old.coverFileName?.let(::coverFileByName)?.delete()
             }
         }
-        commit(books.map { book ->
-            currentById[book.id]?.takeIf {
-                it.fileName == book.fileName && it.coverFileName == book.coverFileName
-            }?.copy(contentHash = book.contentHash) ?: book
-        })
+        commit(mergedBooks)
     }
 
     /** Записывает файл книги, пришедший с другого устройства. */
+    @Synchronized
     fun writeBookFile(book: Book, source: File) {
         booksDir.mkdirs()
         val target = booksFile(book)
@@ -611,6 +654,7 @@ class DesktopLibrary(
     }
 
     /** Записывает файл обложки с другим устройств. */
+    @Synchronized
     fun writeCoverFile(name: String, bytes: ByteArray) {
         coversDir.mkdirs()
         val target = coverFileByName(name)
@@ -618,6 +662,32 @@ class DesktopLibrary(
         tmp.writeBytes(bytes)
         Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         restrictToOwner(target)
+    }
+
+    /**
+     * Обновляет поля, полученные парсером, только если их не изменила
+     * синхронизация, и не поднимает updatedAt (аналогично Android).
+     */
+    @Synchronized
+    fun updateParsedMetadata(
+        bookId: String,
+        expectedTitle: String,
+        expectedAuthor: String?,
+        expectedPageCount: Int,
+        title: String,
+        author: String?,
+        pageCount: Int,
+    ) {
+        val books = _books.value
+        val current = books.firstOrNull { it.id == bookId } ?: return
+        val merged = current.copy(
+            title = if (current.title == expectedTitle) title else current.title,
+            author = if (current.author == expectedAuthor) author else current.author,
+            pageCount = if (current.pageCount == expectedPageCount) pageCount else current.pageCount,
+        )
+        if (merged != current) {
+            commit(books.map { if (it.id == bookId) merged else it })
+        }
     }
 
     private fun readIndex(): List<Book> {
@@ -664,6 +734,7 @@ class DesktopLibrary(
     }
 
     /** Запись индекса с обновлением подписчиков (во время init _books ещё не создан). */
+    @Synchronized
     private fun commit(books: List<Book>) {
         writeIndex(books)
         _books.value = books

@@ -228,6 +228,9 @@ class LibraryRepository(private val context: Context) {
     }
 
     suspend fun deleteBook(book: Book) {
+        // Сначала надгробие: если удаление прервётся, книга не воскреснет из
+        // снапшота другого устройства, а файлы уже можно безопасно удалить.
+        SyncTombstoneStore(context).add(SyncTombstoneType.BOOK, book.id)
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 booksFile(book).delete()
@@ -235,13 +238,41 @@ class LibraryRepository(private val context: Context) {
                 writeIndex(readIndex().filterNot { it.id == book.id })
             }
         }
-        SyncTombstoneStore(context).add(SyncTombstoneType.BOOK, book.id)
     }
 
     suspend fun updateBook(book: Book) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val updated = book.copy(updatedAt = System.currentTimeMillis())
             writeIndex(readIndex().map { if (it.id == book.id) updated else it })
+        }
+    }
+
+    /**
+     * Обновляет только поля, полученные парсером при первом разборе (название,
+     * автор, число страниц), и только если их не успела изменить синхронизация.
+     * Не поднимает updatedAt: служебные метаданные одного устройства не должны
+     * перебивать пользовательские правки библиотеки с другого.
+     */
+    suspend fun updateParsedMetadata(
+        bookId: String,
+        expectedTitle: String,
+        expectedAuthor: String?,
+        expectedPageCount: Int,
+        title: String,
+        author: String?,
+        pageCount: Int,
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val books = readIndex()
+            val current = books.firstOrNull { it.id == bookId } ?: return@withLock
+            val merged = current.copy(
+                title = if (current.title == expectedTitle) title else current.title,
+                author = if (current.author == expectedAuthor) author else current.author,
+                pageCount = if (current.pageCount == expectedPageCount) pageCount else current.pageCount,
+            )
+            if (merged != current) {
+                writeIndex(books.map { if (it.id == bookId) merged else it })
+            }
         }
     }
 
@@ -273,12 +304,19 @@ class LibraryRepository(private val context: Context) {
             val currentById = existingById.filter { (id, current) ->
                 remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
             }
-            val mergedBooks = books.map { book ->
+            // Книги, импортированные во время сетевой синхронизации, в снимке
+            // remoteById отсутствуют — их нельзя удалять как «удалённые с сервера».
+            val addedDuringSync = existingById.filterKeys { it !in remoteById }
+            // Книги, удалённые локально во время синхронизации: были в снимке,
+            // но пропали из индекса — не воскрешаем их записью из old-снимка.
+            val locallyDeleted = remoteById.keys - existingById.keys
+            val synced = books.filterNot { it.id in locallyDeleted }
+            val mergedBooks = (synced.map { book ->
                 currentById[book.id]?.takeIf {
                     it.fileName == book.fileName && it.coverFileName == book.coverFileName
                 }?.copy(contentHash = book.contentHash) ?: book
-            }
-            val finalIds = books.map { it.id }.toSet()
+            } + addedDuringSync.values).distinctBy { it.id }
+            val finalIds = mergedBooks.map { it.id }.toSet()
             // Удалённые на другом устройстве книги и книги, убранные из индекса без надгробия.
             (removedIds + existingById.keys.filter { it !in finalIds }).forEach removal@{ id ->
                 val old = existingById[id] ?: return@removal
@@ -286,7 +324,7 @@ class LibraryRepository(private val context: Context) {
                 coverFile(old)?.delete()
             }
             // Если у оставшейся книги сменились имена файлов, старые копии удаляем.
-            books.filter { book ->
+            mergedBooks.filter { book ->
                 currentById[book.id]?.let {
                     it.fileName == book.fileName && it.coverFileName == book.coverFileName
                 } != true
@@ -337,10 +375,8 @@ class LibraryRepository(private val context: Context) {
                     error("Не удалось сохранить файл книги")
                 }
             }
-            // После смены имени файла у книги с тем же id старый файл больше не нужен.
-            booksDir.listFiles()
-                ?.filter { it.isFile && it.name != target.name && it.name.startsWith("${book.id}_") }
-                ?.forEach { it.delete() }
+            // Старый файл удаляет replaceBooksForSync после обновления индекса:
+            // удаление здесь оставило бы книгу без файла при отмене синхронизации.
         }
     }
 

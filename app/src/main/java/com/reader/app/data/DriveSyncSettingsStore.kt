@@ -72,7 +72,6 @@ class DriveSyncSettingsStore(private val context: Context) {
      */
     suspend fun save(settings: DriveSyncSettings, password: String?): DriveSyncSettings =
         withContext(Dispatchers.IO) {
-            val previous = current()
             val existingPassword = readPassword()
             val prospective = when {
                 password == null -> existingPassword
@@ -84,26 +83,31 @@ class DriveSyncSettingsStore(private val context: Context) {
             }
             val newPassword: String? = when {
                 password == null -> existingPassword
-                password.isEmpty() -> {
-                    appContext.readerDataStore.edit { it.remove(KEY_PASSWORD) }
-                    vault.clear()
-                    null
-                }
-                else -> {
-                    val encrypted = vault.encrypt(password)
-                    appContext.readerDataStore.edit { it[KEY_PASSWORD] = encrypted }
-                    password
-                }
+                password.isEmpty() -> null
+                else -> password
             }
-            val normalized = settings.copy(
-                connected = previous.connected,
-                lastSyncAt = previous.lastSyncAt,
-                hasPassword = !newPassword.isNullOrEmpty(),
-                syncIntervalMinutes = normalizeInterval(settings.syncIntervalMinutes),
-            )
+            val passwordChanged = password != null && existingPassword != newPassword
+            val encrypted = password?.takeIf { it.isNotEmpty() }?.let { vault.encrypt(it) }
+            var normalized = settings
+            // Пароль и настройки сохраняем одной транзакцией DataStore, чтобы
+            // hasPassword не разошёлся с фактическим паролем при сбое/гонке.
             appContext.readerDataStore.edit { prefs ->
+                val previous = decodeSettings(prefs[KEY_SETTINGS])
+                when {
+                    password == null -> Unit
+                    password.isEmpty() -> prefs.remove(KEY_PASSWORD)
+                    else -> prefs[KEY_PASSWORD] = encrypted!!
+                }
+                if (passwordChanged) prefs[KEY_REENCRYPT] = "1"
+                normalized = settings.copy(
+                    connected = previous.connected,
+                    lastSyncAt = previous.lastSyncAt,
+                    hasPassword = !newPassword.isNullOrEmpty(),
+                    syncIntervalMinutes = normalizeInterval(settings.syncIntervalMinutes),
+                )
                 prefs[KEY_SETTINGS] = json.encodeToString(normalized)
             }
+            if (password != null && password.isEmpty()) vault.clear()
             normalized
         }
 
@@ -132,10 +136,18 @@ class DriveSyncSettingsStore(private val context: Context) {
 
     /** Постоянный идентификатор устройства для имён файлов синхронизации. */
     suspend fun deviceId(): String {
-        appContext.readerDataStore.data.first()[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }?.let { return it }
-        val created = UUID.randomUUID().toString()
-        appContext.readerDataStore.edit { it[KEY_DEVICE_ID] = created }
-        return created
+        var result = ""
+        appContext.readerDataStore.edit { prefs ->
+            val existing = prefs[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }
+            if (existing != null) {
+                result = existing
+            } else {
+                val created = UUID.randomUUID().toString()
+                prefs[KEY_DEVICE_ID] = created
+                result = created
+            }
+        }
+        return result
     }
 
     suspend fun fileId(kind: String): String? =
@@ -143,6 +155,24 @@ class DriveSyncSettingsStore(private val context: Context) {
 
     suspend fun saveFileId(kind: String, id: String) {
         appContext.readerDataStore.edit { it[fileIdKey(kind)] = id }
+    }
+
+    /** Нужно ли перешифровать свои файлы/снапшоты после смены пароля. */
+    suspend fun reencryptPending(): Boolean =
+        appContext.readerDataStore.data.first()[KEY_REENCRYPT] == "1"
+
+    suspend fun clearReencryptPending() {
+        appContext.readerDataStore.edit { it.remove(KEY_REENCRYPT) }
+    }
+
+    /** Забывает кэшированные id файлов Drive (например, после отключения аккаунта). */
+    suspend fun clearFileIds() {
+        appContext.readerDataStore.edit { prefs ->
+            prefs.asMap().keys
+                .map { it.name }
+                .filter { it.startsWith(FILE_ID_PREFIX) }
+                .forEach { name -> prefs.remove(stringPreferencesKey(name)) }
+        }
     }
 
     private fun decodeSettings(raw: String?): DriveSyncSettings =
@@ -153,11 +183,13 @@ class DriveSyncSettingsStore(private val context: Context) {
     private fun normalizeInterval(minutes: Int): Int =
         if (minutes <= 0) 0 else minutes.coerceAtLeast(15)
 
-    private fun fileIdKey(kind: String) = stringPreferencesKey("drive_sync_file_$kind")
+    private fun fileIdKey(kind: String) = stringPreferencesKey("$FILE_ID_PREFIX$kind")
 
     private companion object {
+        const val FILE_ID_PREFIX = "drive_sync_file_"
         val KEY_SETTINGS = stringPreferencesKey("drive_sync_settings")
         val KEY_PASSWORD = stringPreferencesKey("drive_sync_password")
+        val KEY_REENCRYPT = stringPreferencesKey("drive_sync_reencrypt_pending")
         val KEY_DEVICE_ID = stringPreferencesKey("drive_sync_device_id")
     }
 }

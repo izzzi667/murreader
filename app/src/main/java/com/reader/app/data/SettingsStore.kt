@@ -541,13 +541,20 @@ class SettingsStore(private val context: Context) {
         pagePosition: BookPosition?,
         percent: Float,
         updatedAt: Long,
-    ) {
+    ): Boolean {
+        var applied = false
         context.readerDataStore.edit { prefs ->
+            val existingTime = prefs[progressTimeKey(bookId)] ?: 0L
+            // Пока сеть скачивала снапшот, пользователь мог уйти дальше:
+            // более старую серверную позицию поверх свежей не пишем.
+            if (updatedAt > 0L && existingTime > updatedAt) return@edit
             if (scrollPosition != null) prefs[positionKey(bookId)] = encodePosition(scrollPosition)
             if (pagePosition != null) prefs[pagePositionKey(bookId)] = encodePosition(pagePosition)
             prefs[percentKey(bookId)] = percent.coerceIn(0f, 1f)
             if (updatedAt > 0L) prefs[progressTimeKey(bookId)] = updatedAt
+            applied = true
         }
+        return applied
     }
 
     // ---------- Синхронизация настроек с Google Drive ----------

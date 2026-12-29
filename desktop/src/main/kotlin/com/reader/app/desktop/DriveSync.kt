@@ -68,6 +68,8 @@ class DriveSync(
     // Полная и быстрая синхронизации не должны идти одновременно: иначе они
     // перезапишут снапшоты прогресса/библиотеки устаревшими данными.
     private val syncMutex = Mutex()
+    private val syncFailures = mutableListOf<Throwable>()
+    private var reencryptAssets = false
 
     suspend fun sync(onProgress: (String) -> Unit = {}): Result<String> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
@@ -85,32 +87,61 @@ class DriveSync(
                     patchSender = DesktopDriveHttp::patch,
                 )
                 val files = client.listFiles(FILE_PREFIX)
+                syncFailures.clear()
+                reencryptAssets = drive.reencryptPending
+                fun category(block: () -> Unit) {
+                    try {
+                        block()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        syncFailures += e
+                    }
+                }
 
                 if (drive.syncLibrary) {
                     onProgress("Библиотека…")
-                    syncLibrary(client, files, deviceId, password)
+                    category { syncLibrary(client, files, deviceId, password) }
                 }
                 if (drive.syncSettings) {
                     onProgress("Настройки…")
-                    syncSettings(drive, client, files, deviceId, password)
+                    category { syncSettings(drive, client, files, deviceId, password) }
                 }
                 if (drive.syncProgress) {
                     onProgress("Прогресс чтения…")
-                    syncProgress(client, files, deviceId, password)
+                    category { syncProgress(client, files, deviceId, password) }
                 }
                 if (drive.syncStats) {
                     onProgress("Статистика…")
-                    syncStats(client, files, deviceId, password)
+                    category { syncStats(client, files, deviceId, password) }
                 }
                 if (drive.syncNotes) {
                     onProgress("Заметки и фотоцитаты…")
-                    syncNotes(client, files, deviceId, password)
+                    category { syncNotes(client, files, deviceId, password) }
                 }
 
                 val summary = "Синхронизировано в " +
                     SimpleDateFormat("HH:mm", Locale("ru")).format(Date())
+                val failures = syncFailures.toList()
+                val clearReencrypt = reencryptAssets && failures.isEmpty() &&
+                    (drive.syncLibrary || drive.syncNotes)
                 settingsStore.update {
-                    it.copy(drive = it.drive.copy(lastSyncAt = System.currentTimeMillis(), lastSyncResult = summary))
+                    it.copy(
+                        drive = it.drive.copy(
+                            lastSyncAt = System.currentTimeMillis(),
+                            lastSyncResult = summary,
+                            reencryptPending = if (clearReencrypt) false else it.drive.reencryptPending,
+                        ),
+                    )
+                }
+                reencryptAssets = false
+                if (failures.isNotEmpty()) {
+                    val first = failures.first()
+                    throw if (failures.size > 1) {
+                        SyncDecryptionException("Не удалось прочитать файлов: ${failures.size}", first)
+                    } else {
+                        first
+                    }
                 }
                 summary
             }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
@@ -132,12 +163,15 @@ class DriveSync(
                 )
                 val files = client.listFiles(FILE_PREFIX)
                 val password = drive.encryptionPassword.takeIf { it.isNotBlank() }
+                syncFailures.clear()
                 syncProgress(client, files, deviceId, password)
+                syncFailures.firstOrNull()?.let { throw it }
                 "Прогресс синхронизирован"
             }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         }
     }
 
+    @Synchronized
     private fun deviceId(): String {
         val existing = settingsStore.current.drive.deviceId
         if (existing.isNotBlank()) return existing
@@ -156,6 +190,7 @@ class DriveSync(
         deviceId: String,
         password: String?,
     ) {
+        // Ошибки декодирования одного чужого снапшота копим и пропускаем файл.
         val localBooks = library.books.value.map { book ->
             val file = library.booksFile(book)
             val hash = if (file.exists()) {
@@ -179,7 +214,14 @@ class DriveSync(
         }
 
         val remoteSnapshots = readPayloads(client, files, KIND_LIBRARY, deviceId, password)
-            .map { decodeOrThrow<LibrarySnapshot>(it, "библиотека") }
+            .mapNotNull { payload ->
+                try {
+                    decodeOrThrow<LibrarySnapshot>(payload, "библиотека")
+                } catch (e: Exception) {
+                    syncFailures += e
+                    null
+                }
+            }
 
         val remoteTombstones = remoteSnapshots.flatMap { it.tombstones }
         val mergedTombstones = SyncMerge.mergeTombstones(library.tombstones(), remoteTombstones)
@@ -317,13 +359,13 @@ class DriveSync(
             if (book.contentHash.isNotEmpty() && bookFile.exists() &&
                 DriveSyncCrypto.sha256Hex(bookFile) == book.contentHash
             ) {
-                uploadBinaryAsset(client, "$PREFIX_BOOK${book.contentHash}", bookFile, password, remoteFiles)
+                uploadBinaryAsset(client, "$PREFIX_BOOK${book.contentHash}", bookFile, password, remoteFiles, reencryptAssets)
             }
             val cover = book.coverFileName?.let { library.coverFileByName(it) }
             if (cover != null && cover.exists()) {
                 val hash = DriveSyncCrypto.sha256Hex(cover)
                 finalCoverHashes[book.id] = hash
-                uploadBinaryAsset(client, "$PREFIX_COVER$hash", cover, password, remoteFiles)
+                uploadBinaryAsset(client, "$PREFIX_COVER$hash", cover, password, remoteFiles, reencryptAssets)
             }
         }
 
@@ -348,7 +390,14 @@ class DriveSync(
         val books = library.books.value
         val docMap = books.associate { it.id to documentIds(it) }
         val remotes = readPayloads(client, files, KIND_PROGRESS, deviceId, password)
-            .map { decodeOrThrow<ProgressSnapshot>(it, "прогресс") }
+            .mapNotNull { payload ->
+                try {
+                    decodeOrThrow<ProgressSnapshot>(payload, "прогресс")
+                } catch (e: Exception) {
+                    syncFailures += e
+                    null
+                }
+            }
         val remoteRecords = remotes.flatMap { it.records }
 
         // Как в Android: для каждой книги применяем только самую свежую чужую
@@ -463,29 +512,38 @@ class DriveSync(
         if (drive.syncCredentials && password.isNullOrEmpty()) {
             throw DriveSyncConfigException("Для синхронизации ключей и паролей задайте пароль шифрования")
         }
-        val current = settingsStore.current
-        val base = drive.settingsSyncBase.filterKeys { isAllowedSettingKey(it, includeCredentials) }
-        val local = localSettingsForSync(current, base, includeCredentials)
         val remotes = readEnvelopeData(client, files, KIND_SETTINGS, deviceId, password)
-            .map { data ->
-                val snapshot = decodeOrThrow<SettingsSnapshot>(data.payload, "настройки")
-                RemoteSettingsSnapshot(
-                    deviceId = data.deviceId,
-                    updatedAt = data.updatedAt,
-                    values = snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) },
-                )
+            .mapNotNull { data ->
+                try {
+                    val snapshot = decodeOrThrow<SettingsSnapshot>(data.payload, "настройки")
+                    RemoteSettingsSnapshot(
+                        deviceId = data.deviceId,
+                        updatedAt = data.updatedAt,
+                        values = snapshot.values.filterKeys { isAllowedSettingKey(it, includeCredentials) },
+                    )
+                } catch (e: Exception) {
+                    syncFailures += e
+                    null
+                }
             }
-        val (merged, seen) = SyncMerge.mergeSettingsSnapshots(
-            base = base,
-            local = local,
-            seen = drive.settingsSyncSeen,
-            remotes = remotes,
-        )
+        var merged = emptyMap<String, String>()
+        // Пересчитываем слияние с актуальными локальными настройками после сети:
+        // настройку, изменённую пользователем во время синхронизации, не откатываем.
         settingsStore.update { old ->
-            DesktopSettingsSync.apply(old, merged, includeCredentials).copy(
+            val currentBase = old.drive.settingsSyncBase
+                .filterKeys { isAllowedSettingKey(it, includeCredentials) }
+            val localNow = localSettingsForSync(old, currentBase, includeCredentials)
+            val (mergedNow, seenNow) = SyncMerge.mergeSettingsSnapshots(
+                base = currentBase,
+                local = localNow,
+                seen = old.drive.settingsSyncSeen,
+                remotes = remotes,
+            )
+            merged = mergedNow
+            DesktopSettingsSync.apply(old, mergedNow, includeCredentials).copy(
                 drive = old.drive.copy(
-                    settingsSyncBase = merged,
-                    settingsSyncSeen = seen,
+                    settingsSyncBase = mergedNow,
+                    settingsSyncSeen = seenNow,
                 ),
             )
         }
@@ -539,7 +597,14 @@ class DriveSync(
         }.toMap()
 
         val remotes = readPayloads(client, files, KIND_NOTES, deviceId, password)
-            .map { decodeOrThrow<NotesSnapshot>(it, "заметки") }
+            .mapNotNull { payload ->
+                try {
+                    decodeOrThrow<NotesSnapshot>(payload, "заметки")
+                } catch (e: Exception) {
+                    syncFailures += e
+                    null
+                }
+            }
         val noteTypes = setOf(
             SyncTombstoneType.BOOKMARK,
             SyncTombstoneType.QUOTE,
@@ -550,9 +615,6 @@ class DriveSync(
             quoteCards.data.value.tombstones,
             *remotes.map { it.tombstones }.toTypedArray(),
         )
-        val bookmarkTombstones = tombstones.filter {
-            it.type == SyncTombstoneType.BOOKMARK || it.type == SyncTombstoneType.QUOTE
-        }
         val bookmarks = SyncMerge.mergeBookmarks(local.bookmarks, remotes.map { it.bookmarks }, tombstones)
         val quotes = SyncMerge.mergeQuotes(local.quotes, remotes.map { it.quotes }, tombstones)
         val mergedCards = SyncMerge.mergeQuoteCards(localCards, remotes.map { it.quoteCards }, tombstones)
@@ -593,7 +655,11 @@ class DriveSync(
                     val tmp = client.newTempFile("card")
                     try {
                         downloadBinaryAsset(client, "$PREFIX_CARD$cardHash", tmp, cardHash, password, remoteFiles)
-                        quoteCards.writeCardImage(card, tmp.readBytes())
+                        val currentPngHash = if (png.isFile) DriveSyncCrypto.sha256Hex(png) else null
+                        // Не перезаписываем PNG, который изменили во время синхронизации.
+                        if (currentPngHash == localHash) {
+                            quoteCards.writeCardImage(card, tmp.readBytes())
+                        }
                     } finally {
                         tmp.delete()
                     }
@@ -619,7 +685,10 @@ class DriveSync(
                         val tmp = client.newTempFile("bg")
                         try {
                             downloadBinaryAsset(client, "$PREFIX_BG$expected", tmp, expected, password, remoteFiles)
-                            quoteCards.writeBackground(bgName, tmp.readBytes())
+                            val currentBgHash = if (bgFile.exists()) DriveSyncCrypto.sha256Hex(bgFile) else null
+                            if (currentBgHash == bgLocalHash) {
+                                quoteCards.writeBackground(bgName, tmp.readBytes())
+                            }
                         } finally {
                             tmp.delete()
                         }
@@ -633,32 +702,47 @@ class DriveSync(
             finalCards += card
         }
 
+        // Финальный merge с актуальным состоянием: заметки/карточки, созданные
+        // или удалённые во время сетевой части, не должны потеряться.
+        val notesNow = notesStore.data.value
+        val cardsNow = quoteCards.cardsSnapshot()
+        val finalTombstones = SyncMerge.mergeTombstones(
+            tombstones,
+            notesNow.tombstones,
+            quoteCards.data.value.tombstones,
+        )
+        val finalBookmarks = SyncMerge.mergeBookmarks(notesNow.bookmarks, listOf(bookmarks), finalTombstones)
+        val finalQuotes = SyncMerge.mergeQuotes(notesNow.quotes, listOf(quotes), finalTombstones)
+        val finalCardsNow = SyncMerge.mergeQuoteCards(cardsNow, listOf(finalCards), finalTombstones)
+        val bookmarkTombstones = finalTombstones.filter {
+            it.type == SyncTombstoneType.BOOKMARK || it.type == SyncTombstoneType.QUOTE
+        }
         notesStore.replaceAll(
-            local.copy(bookmarks = bookmarks, quotes = quotes, tombstones = bookmarkTombstones),
+            notesNow.copy(bookmarks = finalBookmarks, quotes = finalQuotes, tombstones = bookmarkTombstones),
         )
         quoteCards.replaceAll(
-            finalCards,
-            tombstones.filter { it.type == SyncTombstoneType.QUOTE_CARD },
+            finalCardsNow,
+            finalTombstones.filter { it.type == SyncTombstoneType.QUOTE_CARD },
         )
-        val finalCardIds = finalCards.map { it.id }.toSet()
+        val finalCardIds = finalCardsNow.map { it.id }.toSet()
         localCards.filter { it.id !in finalCardIds }.forEach {
-            quoteCards.deleteCardImage(it.id)
+            quoteCards.deleteCardImage(it)
         }
 
         // После скачивания пересчитываем хэши по фактическим файлам и выгружаем
         // недостающие PNG и фоны в appDataFolder (в бинарном формате с заголовком).
-        finalCards.forEach { card ->
+        finalCardsNow.forEach { card ->
             val png = quoteCards.imageFile(card)
             if (png.isFile) {
                 val hash = DriveSyncCrypto.sha256Hex(png)
                 finalCardHashes[card.id] = hash
-                uploadBinaryAsset(client, "$PREFIX_CARD$hash", png, password, remoteFiles)
+                uploadBinaryAsset(client, "$PREFIX_CARD$hash", png, password, remoteFiles, reencryptAssets)
             }
             val bg = backgroundFile(card)
             if (bg != null && bg.isFile) {
                 val hash = DriveSyncCrypto.sha256Hex(bg)
                 finalBgHashes[bg.name] = hash
-                uploadBinaryAsset(client, "$PREFIX_BG$hash", bg, password, remoteFiles)
+                uploadBinaryAsset(client, "$PREFIX_BG$hash", bg, password, remoteFiles, reencryptAssets)
             }
         }
         val assetHashes = buildMap {
@@ -666,10 +750,10 @@ class DriveSync(
             finalBgHashes.forEach { (name, hash) -> put("bg:$name", hash) }
         }
         val snapshot = NotesSnapshot(
-            bookmarks = bookmarks,
-            quotes = quotes,
-            quoteCards = finalCards,
-            tombstones = tombstones.filter { it.type in noteTypes },
+            bookmarks = finalBookmarks,
+            quotes = finalQuotes,
+            quoteCards = finalCardsNow,
+            tombstones = finalTombstones.filter { it.type in noteTypes },
             assetHashes = assetHashes,
         )
         uploadText(client, files, KIND_NOTES, json.encodeToString(snapshot), deviceId, password)
@@ -686,8 +770,14 @@ class DriveSync(
         password: String?,
     ) {
         val remotes = readPayloads(client, files, KIND_STATS, deviceId, password)
-            .map { decodeOrThrow<StatsSnapshot>(it, "статистика") }
-            .map { it.progress }
+            .mapNotNull { payload ->
+                try {
+                    decodeOrThrow<StatsSnapshot>(payload, "статистика").progress
+                } catch (e: Exception) {
+                    syncFailures += e
+                    null
+                }
+            }
         val merged = statsStore.mergeData(remotes)
         uploadText(
             client,
@@ -735,12 +825,14 @@ class DriveSync(
         source: File,
         password: String?,
         files: MutableMap<String, DriveSyncFile>,
+        force: Boolean = false,
     ) {
-        if (files.containsKey(name)) return
+        val existing = files[name]
+        if (!force && existing != null) return
         val encrypted = client.newTempFile("upload")
         try {
             DriveSyncCrypto.encryptBinary(source, encrypted, password)
-            val uploaded = client.uploadFile(name, encrypted, "application/octet-stream", null)
+            val uploaded = client.uploadFile(name, encrypted, "application/octet-stream", existing?.id)
             files[name] = uploaded.copy(name = name)
         } finally {
             encrypted.delete()
@@ -797,13 +889,19 @@ class DriveSync(
                 it.name.endsWith(".json") &&
                 it.name != "$FILE_PREFIX$kind.$deviceId.json"
         }
-        .map { file ->
-            val envelope = DriveSyncCrypto.decodeEnvelope(client.downloadText(file.id))
-            val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
-            if (data.kind != kind) {
-                throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
+        .sortedBy { it.name }
+        .mapNotNull { file ->
+            try {
+                val envelope = DriveSyncCrypto.decodeEnvelope(client.downloadText(file.id))
+                val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
+                if (data.kind != kind) {
+                    throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
+                }
+                data
+            } catch (e: Exception) {
+                syncFailures += e
+                null
             }
-            data
         }
 
     /** Читает и расшифровывает полезную нагрузку чужих снапшотов нужного вида. */

@@ -72,8 +72,8 @@ class AnnotationsStore(private val context: Context) {
         context.readerDataStore.edit { prefs ->
             val key = bookmarksKey(bookId)
             prefs[key] = json.encodeToString(prefs[key].decodeList<Bookmark>().filterNot { it.id == bookmarkId })
+            tombstones.addToPrefs(prefs, SyncTombstoneType.BOOKMARK, bookmarkId)
         }
-        tombstones.add(SyncTombstoneType.BOOKMARK, bookmarkId)
     }
 
     /** Полностью обновляет закладку с тем же id (название, комментарий, позиция). */
@@ -100,8 +100,8 @@ class AnnotationsStore(private val context: Context) {
         context.readerDataStore.edit { prefs ->
             val key = quotesKey(bookId)
             prefs[key] = json.encodeToString(prefs[key].decodeList<Quote>().filterNot { it.id == quoteId })
+            tombstones.addToPrefs(prefs, SyncTombstoneType.QUOTE, quoteId)
         }
-        tombstones.add(SyncTombstoneType.QUOTE, quoteId)
     }
 
     /** Меняет цвета-метки цитаты, не трогая текст и позицию. */

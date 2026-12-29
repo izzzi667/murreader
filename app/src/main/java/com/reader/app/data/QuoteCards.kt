@@ -116,9 +116,15 @@ class QuoteCardsStore(context: Context) {
     }
 
     suspend fun deleteCardImage(cardId: String) {
-        withContext(Dispatchers.IO) {
-            File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png")).delete()
-        }
+        deleteCardImageFile(File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png")))
+    }
+
+    suspend fun deleteCardImage(card: QuoteCard) {
+        deleteCardImageFile(imageFile(card))
+    }
+
+    private suspend fun deleteCardImageFile(file: File) {
+        withContext(Dispatchers.IO) { file.delete() }
     }
 
     /** Атомарно сливает скачанные карточки с актуальным содержимым DataStore. */
@@ -164,11 +170,15 @@ class QuoteCardsStore(context: Context) {
 
     suspend fun remove(cardId: String) {
         var removedBackground: String? = null
+        var removedCard: QuoteCard? = null
         appContext.readerDataStore.edit { prefs ->
             val current = prefs[cardsKey()].decodeCards()
             val removed = current.firstOrNull { it.id == cardId }
+            removedCard = removed
             val updated = current.filterNot { it.id == cardId }
             prefs[cardsKey()] = json.encodeToString(updated)
+            // Надгробие пишем в той же транзакции, что и удаление метаданных.
+            tombstones.addToPrefs(prefs, SyncTombstoneType.QUOTE_CARD, cardId)
             val bg = removed?.backgroundId
             if (bg != null && bg.startsWith(QuoteCard.USER_BACKGROUND_PREFIX) &&
                 updated.none { it.backgroundId == bg }
@@ -177,10 +187,11 @@ class QuoteCardsStore(context: Context) {
             }
         }
         withContext(Dispatchers.IO) {
-            File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png")).delete()
+            val target = removedCard?.let { imageFile(it) }
+                ?: File(cardsDir, safeSyncFileName("$cardId.png", "card_${cardId.hashCode()}.png"))
+            target.delete()
             removedBackground?.let { backgroundFile(it)?.delete() }
         }
-        tombstones.add(SyncTombstoneType.QUOTE_CARD, cardId)
     }
 
     private fun String?.decodeCards(): List<QuoteCard> =
