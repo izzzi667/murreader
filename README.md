@@ -149,8 +149,8 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew :desktop:packageDeb   # нуж�
 
 В GitHub Actions (`.github/workflows/build.yml`) на push/PR собираются тесты Android и
 десктопа, debug APK и Linux-пакеты (`.deb` и `.tar.gz`); на тег `vX.Y.Z` — подписанный
-release APK и пакеты Windows MSI/macOS DMG в GitHub Release. Версия задаётся в
-`gradle.properties` (`appVersion`) и должна совпадать с тегом.
+release APK и пакет Windows MSI в GitHub Release (сборка macOS DMG временно отключена).
+Версия задаётся в `gradle.properties` (`appVersion`) и должна совпадать с тегом.
 
 Данные лежат в `~/.local/share/MurReader` (Linux), `%APPDATA%\MurReader` (Windows) или
 `~/Library/Application Support/MurReader` (macOS); путь можно переопределить переменной

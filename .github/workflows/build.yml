@@ -182,12 +182,13 @@ jobs:
             glob: desktop/build/compose/binaries/main/msi/*.msi
             ext: msi
             artifact: murreader-desktop-windows
-          - os: macos-latest
-            platform: macos
-            task: ':desktop:packageDmg'
-            glob: desktop/build/compose/binaries/main/dmg/*.dmg
-            ext: dmg
-            artifact: murreader-desktop-macos
+          # Сборка macOS на GitHub Actions временно нестабильна — отключена в 0.7.0.
+          # - os: macos-latest
+          #   platform: macos
+          #   task: ':desktop:packageDmg'
+          #   glob: desktop/build/compose/binaries/main/dmg/*.dmg
+          #   ext: dmg
+          #   artifact: murreader-desktop-macos
 
     steps:
       - name: Checkout
