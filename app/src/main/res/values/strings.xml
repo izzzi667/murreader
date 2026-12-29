@@ -188,6 +188,8 @@
     <string name="opds_password">Пароль</string>
     <string name="opds_self_signed">Самоподписанный сертификат</string>
     <string name="opds_self_signed_hint">Отключает проверку сертификата и имени хоста для этого каталога.</string>
+    <string name="opds_password_unavailable">Сохранённый пароль не удалось расшифровать (ключ устройства потерян). Введите пароль заново.</string>
+    <string name="opds_password_unavailable_short">Пароль недоступен — введите заново</string>
     <string name="opds_empty_catalogs">Каталогов пока нет</string>
     <string name="opds_empty_catalogs_hint">Добавьте каталог в настройках → «Каталоги», чтобы просматривать и скачивать книги прямо из приложения.</string>
     <string name="opds_empty_feed">В каталоге ничего нет</string>
@@ -263,6 +265,7 @@
     <string name="kosync_connected">Подключение работает: %1$s</string>
     <string name="kosync_saved">Настройки сохранены</string>
     <string name="kosync_error_not_configured">Заполните адрес, логин и пароль</string>
+    <string name="kosync_password_unavailable">Сохранённый пароль не удалось расшифровать (ключ устройства потерян). Введите пароль заново.</string>
     <string name="kosync_error_unauthorized">Неверный логин или пароль</string>
     <string name="kosync_error_not_found">Книга не найдена на сервере</string>
     <string name="kosync_error_server">Ошибка сервера: %1$s</string>

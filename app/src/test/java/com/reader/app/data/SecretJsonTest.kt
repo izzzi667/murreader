@@ -34,6 +34,45 @@ class SecretJsonTest {
     }
 
     @Test
+    fun `failed decryption keeps ciphertext and marks password unavailable`() {
+        val original = json.encodeToString(
+            KosyncSettings(serverUrl = "https://sync.example", username = "u", password = "secret"),
+        )
+        val storage = SecretJson.encodeKosync(
+            json.decodeFromString<KosyncSettings>(original),
+            ::encrypt,
+        )
+        val brokenKey: (String) -> String? = { null }
+        val (decoded, legacy) = SecretJson.decodeKosync(storage, brokenKey)
+        assertFalse(legacy)
+        assertEquals("", decoded.password)
+        assertTrue(decoded.passwordUnavailable)
+        // Шифротекст из старой записи возвращается для сохранения без потери.
+        val cipher = SecretJson.rawEncryptedKosyncPassword(storage)
+        assertTrue(cipher != null && cipher.startsWith(SecretJson.PREFIX))
+        // Синхронизация настроек не отправляет пустой пароль вместо шифротекста.
+        assertEquals(storage, SecretJson.kosyncStorageToPlain(storage, brokenKey))
+    }
+
+    @Test
+    fun `unreadable opds password is marked and ciphertext can be preserved`() {
+        val catalogs = listOf(
+            OpdsCatalog(id = "c1", name = "One", url = "https://one.example", password = "p1"),
+        )
+        val storage = SecretJson.encodeOpds(catalogs, ::encrypt)
+        val brokenKey: (String) -> String? = { null }
+        val (decoded, _) = SecretJson.decodeOpds(storage, brokenKey)
+        assertEquals("", decoded.single().password)
+        assertTrue(decoded.single().passwordUnavailable)
+        val cipher = SecretJson.rawEncryptedOpdsPasswords(storage)["c1"]
+        val preserved = SecretJson.encodeOpds(
+            decoded.map { it.copy(password = cipher ?: "") },
+            ::encrypt,
+        )
+        assertEquals(storage, preserved)
+    }
+
+    @Test
     fun `opds catalog passwords are encrypted and plaintext view for drive sync works`() {
         val catalogs = listOf(
             OpdsCatalog(id = "c1", name = "One", url = "https://one.example/opds", username = "u", password = "p1"),

@@ -51,7 +51,7 @@ class OpdsRepository(private val context: Context) {
             } else {
                 existing + normalized
             }
-            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(updated, vault::encrypt)
+            prefs[KEY_CATALOGS] = encodePreservingUnreadablePasswords(updated, prefs[KEY_CATALOGS])
         }
         return normalized
     }
@@ -59,7 +59,7 @@ class OpdsRepository(private val context: Context) {
     suspend fun deleteCatalog(id: String) {
         context.readerDataStore.edit { prefs ->
             val updated = decodeCatalogs(prefs[KEY_CATALOGS]).filterNot { it.id == id }
-            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(updated, vault::encrypt)
+            prefs[KEY_CATALOGS] = encodePreservingUnreadablePasswords(updated, prefs[KEY_CATALOGS])
         }
     }
 
@@ -69,8 +69,23 @@ class OpdsRepository(private val context: Context) {
         val (catalogs, legacy) = SecretJson.decodeOpds(raw, vault::decrypt)
         if (!legacy) return
         context.readerDataStore.edit { prefs ->
-            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(catalogs, vault::encrypt)
+            prefs[KEY_CATALOGS] = encodePreservingUnreadablePasswords(catalogs, raw)
         }
+    }
+
+    private fun encodePreservingUnreadablePasswords(
+        catalogs: List<OpdsCatalog>,
+        previousRaw: String?,
+    ): String {
+        val encrypted = SecretJson.rawEncryptedOpdsPasswords(previousRaw)
+        val prepared = catalogs.map { catalog ->
+            if (catalog.passwordUnavailable && catalog.password.isEmpty()) {
+                encrypted[catalog.id]?.let { catalog.copy(password = it) } ?: catalog
+            } else {
+                catalog
+            }
+        }
+        return SecretJson.encodeOpds(prepared, vault::encrypt)
     }
 
     /** Открывает адрес каталога (или вложенный раздел) и разбирает фид. */

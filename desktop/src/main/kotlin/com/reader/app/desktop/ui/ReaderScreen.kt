@@ -264,16 +264,31 @@ private fun ReaderContent(
     val bookFile = remember(book.id) { state.library.booksFile(book) }
 
     val initialProgress = remember(book.id) { state.progressStore.get(book.id) }
+    fun normalize(position: BookPosition?): BookPosition? =
+        position?.let {
+            com.reader.app.ui.normalizeReadPosition(it, parsed, book.format, settings)
+        }
     val initialPosition = remember(book.id) {
         val pending = state.pendingPosition
-        pending
-            ?: (if (state.settings.readerMode.usesPages) initialProgress?.page else initialProgress?.scroll)
-            ?: initialProgress?.page
-            ?: initialProgress?.scroll
-            ?: initialProgress?.percent?.takeIf { it > 0f }?.let { parsed.positionAtPercent(it) }
-            ?: BookPosition(0, 0)
+        normalize(
+            pending
+                ?: (if (state.settings.readerMode.usesPages) initialProgress?.page else initialProgress?.scroll)
+                ?: initialProgress?.page
+                ?: initialProgress?.scroll
+                ?: initialProgress?.percent?.takeIf { it > 0f }?.let { parsed.positionAtPercent(it) }
+                ?: BookPosition(0, 0),
+        )!!
     }
-    LaunchedEffect(book.id) { state.consumePendingPosition() }
+    LaunchedEffect(book.id, parsed) {
+        state.consumePendingPosition()
+        initialProgress?.let { progress ->
+            val scroll = normalize(progress.scroll)
+            val page = normalize(progress.page)
+            if (scroll != progress.scroll || page != progress.page) {
+                state.progressStore.migratePositions(book.id, scroll, page)
+            }
+        }
+    }
 
     var position by remember(book.id) { mutableStateOf(initialPosition) }
     var percent by remember(book.id) { mutableStateOf(parsed.percentAt(initialPosition)) }

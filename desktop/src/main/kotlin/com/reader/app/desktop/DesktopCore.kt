@@ -239,6 +239,20 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
         persist()
     }
 
+    /** Заменяет мигрированные позиции TXT, сохраняя время изменения прогресса. */
+    @Synchronized
+    fun migratePositions(bookId: String, scroll: BookPosition?, page: BookPosition?) {
+        val old = _all.value[bookId] ?: return
+        if ((scroll == null || scroll == old.scroll) && (page == null || page == old.page)) return
+        _all.update {
+            it + (bookId to old.copy(
+                scroll = scroll ?: old.scroll,
+                page = page ?: old.page,
+            ))
+        }
+        persist()
+    }
+
     /** Файл книги в `books/`; запись прогресса не зависит от вёрстки. */
     fun applyRemote(bookId: String, position: BookPosition, percent: Float, updatedAt: Long) {
         applyRemote(bookId, position, position, percent, updatedAt)
@@ -325,6 +339,27 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
 
     private val _data = MutableStateFlow(load())
     val data: StateFlow<NotesData> = _data.asStateFlow()
+
+    /** Пересчитывает позиции заметок после миграции разбиения TXT на главы. */
+    @Synchronized
+    fun migrateLegacyPositions(bookId: String, transform: (BookPosition) -> BookPosition) {
+        val current = _data.value
+        val oldBookmarks = current.bookmarks[bookId].orEmpty()
+        val newBookmarks = oldBookmarks.map { it.copy(position = transform(it.position)) }
+        val oldQuotes = current.quotes[bookId].orEmpty()
+        val newQuotes = oldQuotes.map { quote ->
+            quote.copy(
+                position = transform(quote.position),
+                endPosition = quote.endPosition?.let(transform),
+            )
+        }
+        if (newBookmarks == oldBookmarks && newQuotes == oldQuotes) return
+        _data.value = current.copy(
+            bookmarks = if (newBookmarks != oldBookmarks) current.bookmarks + (bookId to newBookmarks) else current.bookmarks,
+            quotes = if (newQuotes != oldQuotes) current.quotes + (bookId to newQuotes) else current.quotes,
+        )
+        persist()
+    }
 
     @Synchronized
     fun addBookmark(bookId: String, bookmark: Bookmark) {

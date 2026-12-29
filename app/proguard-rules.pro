@@ -3,17 +3,23 @@
 
 -keepattributes *Annotation*,InnerClasses,EnclosingMethod,Signature
 
-# Сгенерированные сериализаторы и Companion у @Serializable-классов.
+# Только сериализуемые модели и их сгенерированные сериализаторы:
+# остальные классы data/parser минифицируются как обычно.
 -keepclassmembers @kotlinx.serialization.Serializable class * {
     *** Companion;
     *** INSTANCE;
     kotlinx.serialization.KSerializer serializer(...);
 }
--keepclasseswithmembers class * {
+-keep,includedescriptorclasses class com.reader.app.**$$serializer {
+    *;
+}
+-keepclasseswithmembers class com.reader.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep class com.reader.app.data.** { *; }
--keep class com.reader.app.parser.** { *; }
+-keepclassmembers enum com.reader.app.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 
 # DataStore Preferences и protobuf-классы подключаются рефлексией.
 -keep class androidx.datastore.** { *; }

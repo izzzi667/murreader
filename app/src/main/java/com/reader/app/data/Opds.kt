@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.net.URI
 import java.net.URLEncoder
 
@@ -18,6 +19,9 @@ data class OpdsCatalog(
     val customCertificate: String = "",
     /** Пользователь осознанно подтвердил использование незашифрованного HTTP для каталога. */
     val allowInsecureHttp: Boolean = false,
+    /** Шифротекст сохранён, но ключ недоступен: пароль нужно ввести заново. */
+    @Transient
+    val passwordUnavailable: Boolean = false,
 )
 
 /** Одна страница OPDS-каталога (Atom-фид). */

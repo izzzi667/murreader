@@ -134,6 +134,7 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
         conflict = conflict,
         checksum = checksum,
         allowInsecureHttp = allowInsecureHttp,
+        passwordUnavailable = settings.passwordUnavailable && password.isEmpty(),
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,6 +165,13 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
                 )
                 Text(stringResource(R.string.network_http_confirm))
             }
+        }
+        if (settings.passwordUnavailable && password.isEmpty()) {
+            Text(
+                stringResource(R.string.kosync_password_unavailable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         OutlinedTextField(
             value = username,

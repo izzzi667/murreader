@@ -134,6 +134,13 @@ fun OpdsCatalogsTab(viewModel: OpdsCatalogsViewModel = viewModel()) {
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (catalog.passwordUnavailable) {
+                            Text(
+                                stringResource(R.string.opds_password_unavailable_short),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                     IconButton(onClick = { editing = catalog }) {
                         AppIcon(MurIcons.Edit, contentDescription = stringResource(R.string.opds_edit_catalog))
@@ -215,6 +222,9 @@ internal fun CatalogEditorDialog(
     var allowInsecureHttp by remember(initial) {
         mutableStateOf(initial?.allowInsecureHttp ?: false)
     }
+    var passwordUnavailable by remember(initial) {
+        mutableStateOf(initial?.passwordUnavailable ?: false)
+    }
     var passwordVisible by remember { mutableStateOf(false) }
     val trimmedUrl = url.trim()
     val lowerUrl = trimmedUrl.lowercase()
@@ -274,9 +284,19 @@ internal fun CatalogEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (passwordUnavailable && password.isEmpty()) {
+                    Text(
+                        stringResource(R.string.opds_password_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        if (it.isNotEmpty()) passwordUnavailable = false
+                    },
                     label = { Text(stringResource(R.string.opds_password)) },
                     singleLine = true,
                     visualTransformation = if (passwordVisible) {
@@ -316,6 +336,8 @@ internal fun CatalogEditorDialog(
                             password = password,
                             certificateTrust = trustMode,
                             customCertificate = customCertificate.trim(),
+                            allowInsecureHttp = allowInsecureHttp,
+                            passwordUnavailable = passwordUnavailable && password.isEmpty(),
                         ),
                     )
                 },

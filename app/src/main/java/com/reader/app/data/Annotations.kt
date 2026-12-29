@@ -76,6 +76,26 @@ class AnnotationsStore(private val context: Context) {
         }
     }
 
+    /** Пересчитывает позиции закладок и цитат (например, после разбиения TXT на главы). */
+    suspend fun migrateLegacyPositions(bookId: String, transform: (BookPosition) -> BookPosition) {
+        context.readerDataStore.edit { prefs ->
+            val bKey = bookmarksKey(bookId)
+            val oldBookmarks = prefs[bKey].decodeList<Bookmark>()
+            val newBookmarks = oldBookmarks.map { it.copy(position = transform(it.position)) }
+            if (newBookmarks != oldBookmarks) prefs[bKey] = json.encodeToString(newBookmarks)
+
+            val qKey = quotesKey(bookId)
+            val oldQuotes = prefs[qKey].decodeList<Quote>()
+            val newQuotes = oldQuotes.map { quote ->
+                quote.copy(
+                    position = transform(quote.position),
+                    endPosition = quote.endPosition?.let(transform),
+                )
+            }
+            if (newQuotes != oldQuotes) prefs[qKey] = json.encodeToString(newQuotes)
+        }
+    }
+
     /** Полностью обновляет закладку с тем же id (название, комментарий, позиция). */
     suspend fun updateBookmark(bookId: String, bookmark: Bookmark) {
         val updated = bookmark.copy(updatedAt = System.currentTimeMillis())

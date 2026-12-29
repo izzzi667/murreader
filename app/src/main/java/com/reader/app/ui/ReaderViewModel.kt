@@ -10,6 +10,7 @@ import com.reader.app.R
 import com.reader.app.data.AnnotationsStore
 import com.reader.app.data.BackupManager
 import com.reader.app.data.Book
+import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.Bookmark
@@ -232,6 +233,23 @@ class ReaderViewModel(
                 return@launch
             }
 
+            // TXT после обновления разбит на главы: старые позиции с глобальным
+            // paragraphIndex пересчитываем и сразу сохраняем миграцию локально.
+            val migratedPosition = position?.let { parsed.migrateLegacyReadPosition(it, book.format, settings.value) }
+            val migratedPagePosition = pagePosition?.let { parsed.migrateLegacyReadPosition(it, book.format, settings.value) }
+            if (migratedPosition != position || migratedPagePosition != pagePosition) {
+                settingsStore.migrateLegacyReadPositions(
+                    bookId,
+                    migratedPosition.takeIf { position != null },
+                    migratedPagePosition.takeIf { pagePosition != null },
+                )
+            }
+            if (book.format == BookFormat.TXT && parsed.chapters.size > 1) {
+                annotationsStore.migrateLegacyPositions(bookId) { position ->
+                    parsed.migrateLegacyReadPosition(position, book.format, settings.value)
+                }
+            }
+
             // Оба запроса идут параллельно, поэтому дедлайн общий: отдельный таймаут
             // на каждый растягивал бы открытие книги с сетью до 6 секунд.
             val pullDeadline = System.nanoTime() + KOSYNC_PULL_TIMEOUT_MS * 1_000_000L
@@ -275,12 +293,14 @@ class ReaderViewModel(
             val localPercent = settingsStore.bookPercents().first()[bookId] ?: 0f
             val localTime = settingsStore.progressTime(bookId).firstOrNull() ?: 0L
             val localPosition = if (settings.value.mode.usesPages) {
-                pagePosition ?: position
+                migratedPagePosition ?: migratedPosition
             } else {
-                position ?: pagePosition
+                migratedPosition ?: migratedPagePosition
             }
             val remotePosition = remote?.let { progress ->
-                KosyncDocument.decodeProgress(progress.progress) ?: parsed.positionAtPercent(progress.percentage)
+                val decoded = KosyncDocument.decodeProgress(progress.progress)
+                    ?: parsed.positionAtPercent(progress.percentage)
+                decoded?.let { parsed.migrateLegacyReadPosition(it, book.format, settings.value) }
             }
             // При конфликте политика решает: спросить пользователя или взять самую свежую версию.
             var appliedRemote: BookPosition? = null
@@ -323,8 +343,8 @@ class ReaderViewModel(
                     loading = false,
                     initialParagraph = paragraph,
                     initialPage = page,
-                    initialPosition = appliedRemote ?: position,
-                    initialPagePosition = appliedRemote ?: pagePosition,
+                    initialPosition = appliedRemote ?: migratedPosition,
+                    initialPagePosition = appliedRemote ?: migratedPagePosition,
                     syncConflict = conflict,
                 )
             }
@@ -676,7 +696,10 @@ class ReaderViewModel(
                 val remote = listOfNotNull(kosyncRemote, driveRemote)
                     .maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: 0L }
                 val remotePosition = remote?.let {
-                    KosyncDocument.decodeProgress(it.progress) ?: parsed.positionAtPercent(it.percentage)
+                    val decoded = KosyncDocument.decodeProgress(it.progress)
+                        ?: parsed.positionAtPercent(it.percentage)
+                    val format = _state.value.book?.format ?: return@let null
+                    decoded?.let { parsed.migrateLegacyReadPosition(it, format, settings.value) }
                 }
                 if (remote != null && remotePosition != null &&
                     kosyncProgressDiffers(remotePosition, remote.percentage, lastPosition, lastPercent)
@@ -789,7 +812,10 @@ class ReaderViewModel(
                     )
                 }
                 val remotePosition = remote?.let {
-                    KosyncDocument.decodeProgress(it.progress) ?: parsed.positionAtPercent(it.percentage)
+                    val decoded = KosyncDocument.decodeProgress(it.progress)
+                        ?: parsed.positionAtPercent(it.percentage)
+                    val format = _state.value.book?.format ?: return@let null
+                    decoded?.let { parsed.migrateLegacyReadPosition(it, format, settings.value) }
                 }
                 when {
                     remote == null -> {
@@ -912,14 +938,21 @@ class ReaderViewModel(
         percent: Float,
         updatedAt: Long = System.currentTimeMillis(),
     ) {
-        remoteAppliedPosition = position
+        val format = _state.value.book?.format
+        val parsed = rawParsed
+        val normalized = if (format != null && parsed != null) {
+            parsed.migrateLegacyReadPosition(position, format, settings.value)
+        } else {
+            position
+        }
+        remoteAppliedPosition = normalized
         lastPositionChangedAt = 0L
         lastFastPushPosition = null
         lastFastPushAt = 0L
-        lastPosition = position
+        lastPosition = normalized
         lastPercent = percent
-        persistRemoteProgress(position, percent, updatedAt)
-        _state.update { it.copy(jumpTarget = position) }
+        persistRemoteProgress(normalized, percent, updatedAt)
+        _state.update { it.copy(jumpTarget = normalized) }
     }
 
     private fun showSyncMessage(text: String) {

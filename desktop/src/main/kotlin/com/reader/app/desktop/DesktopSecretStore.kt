@@ -76,7 +76,16 @@ internal object DesktopSecretStore {
             val cipher = Cipher.getInstance(ALGORITHM)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.getOrElse { error ->
+            // Ключ потерян/повреждён: не подменяем секрет пустой строкой, иначе
+            // следующее сохранение настроек затрёт шифротекст. вернём маркер как есть.
+            com.reader.app.data.AppLog.warn(
+                "DesktopSecretStore",
+                "Не удалось расшифровать секрет в settings.json",
+                error,
+            )
+            value
+        }
     }
 
     /** Шифрует секретные поля настроек перед записью в файл. */

@@ -2,7 +2,11 @@ package com.reader.app.data
 
 import kotlinx.serialization.Serializable
 
-/** Позиция в книге: глава и абзац внутри неё (не зависит от шрифта и вёрстки). */
+/**
+ * Позиция в книге: глава и абзац внутри неё (не зависит от шрифта и вёрстки).
+ * Для TXT-книг, разбитых на главы начиная с версии с `TxtParser.CHAPTER_TARGET_CHARS`,
+ * старые позиции мигрируются через `ParsedBook.migrateLegacyReadPosition`.
+ */
 @Serializable
 data class BookPosition(
     val chapterIndex: Int,

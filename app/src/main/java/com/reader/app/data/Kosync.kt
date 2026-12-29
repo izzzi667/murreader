@@ -2,6 +2,7 @@ package com.reader.app.data
 
 import com.reader.app.parser.ParsedBook
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
@@ -32,6 +33,9 @@ data class KosyncSettings(
     val checksum: KosyncChecksum = KosyncChecksum.Content,
     /** Пользователь осознанно подтвердил передачу пароля по незашифрованному HTTP. */
     val allowInsecureHttp: Boolean = false,
+    /** Шифротекст сохранён, но ключ недоступен: пароль нужно ввести заново. */
+    @Transient
+    val passwordUnavailable: Boolean = false,
 ) {
     /** Заполнено ли всё нужное для синхронизации. */
     val configured: Boolean

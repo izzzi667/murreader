@@ -155,7 +155,19 @@ class KosyncSettingsStore(private val context: Context) {
             username = settings.username.trim(),
         )
         context.readerDataStore.edit { prefs ->
-            prefs[KEY_SETTINGS] = SecretJson.encodeKosync(normalized, vault::encrypt)
+            // Если пароль не удалось расшифровать, не затираем исходный шифротекст
+            // пустым значением при сохранении остальных настроек.
+            val preservePassword = if (normalized.passwordUnavailable && normalized.password.isEmpty()) {
+                SecretJson.rawEncryptedKosyncPassword(prefs[KEY_SETTINGS])
+            } else {
+                null
+            }
+            val toStore = if (preservePassword != null) {
+                normalized.copy(password = preservePassword)
+            } else {
+                normalized
+            }
+            prefs[KEY_SETTINGS] = SecretJson.encodeKosync(toStore, vault::encrypt)
         }
     }
 

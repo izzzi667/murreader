@@ -220,7 +220,7 @@ fun OpdsScreen(state: AppState) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (catalogs.isEmpty()) {
                 Text(
-                    "Добавьте адрес каталога, например Библиотеки Максима Мошкова: http://lib.ru/opds/",
+                    "Добавьте адрес каталога, например Библиотеки Максима Мошкова: https://lib.ru/opds/",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

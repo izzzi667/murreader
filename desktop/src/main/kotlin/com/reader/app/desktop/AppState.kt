@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.reader.app.data.Book
+import com.reader.app.data.BookFormat
 import com.reader.app.data.BookPosition
 import com.reader.app.data.BookTextCache
 import com.reader.app.data.QuoteCard
@@ -14,6 +15,7 @@ import com.reader.app.data.ReadingMode
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
+import com.reader.app.ui.migrateLegacyReadPosition
 import com.reader.app.desktop.ui.DesktopTtsPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -203,6 +205,44 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    /** Разбирает TXT, чтобы мигрировать старые позиции с глобальным номером абзаца. */
+    private suspend fun parsedForPositionMigration(book: Book): ParsedBook? =
+        if (book.format == BookFormat.TXT) runCatching { parsedBook(book) }.getOrNull() else null
+
+    private fun normalizedPosition(
+        position: BookPosition?,
+        book: Book,
+        parsed: ParsedBook?,
+    ): BookPosition? {
+        if (position == null || parsed == null) return position
+        return parsed.migrateLegacyReadPosition(position, book.format, settings.reader)
+    }
+
+    /** Мигрирует сохранённый прогресс TXT; возвращает актуальные позиции. */
+    private fun migrateStoredProgress(book: Book, parsed: ParsedBook?): Pair<BookPosition?, BookPosition?>? {
+        val current = progressStore.get(book.id) ?: return null
+        val scroll = normalizedPosition(current.scroll, book, parsed)
+        val page = normalizedPosition(current.page, book, parsed)
+        if (scroll != current.scroll || page != current.page) {
+            progressStore.migratePositions(book.id, scroll, page)
+        }
+        if (parsed != null && parsed.chapters.size > 1) {
+            notesStore.migrateLegacyPositions(book.id) { position ->
+                parsed.migrateLegacyReadPosition(position, book.format, settings.reader)
+            }
+        }
+        return scroll to page
+    }
+
+    private suspend fun pullKosyncNormalized(book: Book, parsed: ParsedBook?): KosyncPull {
+        val raw = withContext(Dispatchers.IO) { kosync.pull(book) }
+        return if (raw is KosyncPull.Remote) {
+            raw.copy(position = normalizedPosition(raw.position, book, parsed))
+        } else {
+            raw
+        }
+    }
+
     fun openBook(book: Book, at: BookPosition? = null) {
         // Отложенная отправка предыдущей позиции не должна перезаписать прогресс,
         // который сейчас будет получен с другого устройства.
@@ -215,9 +255,14 @@ class AppState(val scope: CoroutineScope) {
             pendingPosition = at
         }
         scope.launch {
+            val parsedForMigration = parsedForPositionMigration(book)
+            migrateStoredProgress(book, parsedForMigration)
+            if (at != null) {
+                pendingPosition = normalizedPosition(at, book, parsedForMigration)
+            }
             // Свежий прогресс с сервера подтягиваем до открытия книги (кроме явного перехода).
             if (at == null && kosync.configured) {
-                when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                when (val remote = pullKosyncNormalized(book, parsedForMigration)) {
                     is KosyncPull.Remote -> {
                         if (kosync.remoteIsNewer(book, remote)) {
                             if (settings.kosync.conflict == KosyncConflict.Newest) {
@@ -235,6 +280,7 @@ class AppState(val scope: CoroutineScope) {
             }
             if (at == null && driveProgressConfigured()) {
                 runCatching { withContext(Dispatchers.IO) { driveSync.syncProgressNow() } }
+                migrateStoredProgress(book, parsedForMigration)
             }
             openBookNow(book)
         }
@@ -300,7 +346,9 @@ class AppState(val scope: CoroutineScope) {
                     var failed: String? = null
                     var conflictFound = false
                     for (book in books.toList()) {
-                        when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                        val parsed = parsedForPositionMigration(book)
+                        migrateStoredProgress(book, parsed)
+                        when (val remote = pullKosyncNormalized(book, parsed)) {
                             is KosyncPull.Remote -> {
                                 if (kosync.remoteIsNewer(book, remote)) {
                                     if (settings.kosync.conflict == KosyncConflict.Newest) {
@@ -350,8 +398,10 @@ class AppState(val scope: CoroutineScope) {
     fun syncNow(book: Book) {
         scope.launch {
             val messages = mutableListOf<String>()
+            val parsed = parsedForPositionMigration(book)
+            migrateStoredProgress(book, parsed)
             if (kosync.configured) {
-                when (val remote = withContext(Dispatchers.IO) { kosync.pull(book) }) {
+                when (val remote = pullKosyncNormalized(book, parsed)) {
                     is KosyncPull.Remote -> {
                         if (kosync.remoteIsNewer(book, remote)) {
                             if (settings.kosync.conflict == KosyncConflict.Newest) {

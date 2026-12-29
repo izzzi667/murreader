@@ -514,6 +514,18 @@ class SettingsStore(private val context: Context) {
         p[pagePositionKey(bookId)]?.let(::decodePosition)
     }
 
+    /** Заменяет старые позиции TXT после миграции, не меняя время изменения прогресса. */
+    suspend fun migrateLegacyReadPositions(
+        bookId: String,
+        position: BookPosition?,
+        pagePosition: BookPosition?,
+    ) {
+        context.readerDataStore.edit { prefs ->
+            if (position != null) prefs[positionKey(bookId)] = encodePosition(position)
+            if (pagePosition != null) prefs[pagePositionKey(bookId)] = encodePosition(pagePosition)
+        }
+    }
+
     suspend fun savePagePosition(
         bookId: String,
         position: BookPosition,
