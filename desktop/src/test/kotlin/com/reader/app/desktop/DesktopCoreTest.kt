@@ -175,7 +175,7 @@ class DesktopCoreTest {
         library.replaceBooksForSync(
             books = emptyList(),
             removedIds = setOf(bookA.id),
-            remoteBooks = snapshot,
+            localSnapshot = snapshot,
         )
         val ids = library.books.value.map { it.id }
         assertEquals(listOf(bookB.id), ids)

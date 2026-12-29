@@ -605,18 +605,22 @@ class DesktopLibrary(
      * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг
      * и обложек, которые были удалены или переименованы на другом устройстве.
      */
+    /**
+     * [localSnapshot] — локальный индекс на начало синхронизации (не ответ сети!):
+     * по нему отличаем импортированные/удалённые во время сети книги от обычных.
+     */
     @Synchronized
-    fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>, remoteBooks: List<Book> = emptyList()) {
+    fun replaceBooksForSync(books: List<Book>, removedIds: Set<String>, localSnapshot: List<Book> = emptyList()) {
         val existing = _books.value
-        val remoteById = remoteBooks.associateBy { it.id }
+        val snapshotById = localSnapshot.associateBy { it.id }
         val existingById = existing.associateBy { it.id }
         val currentById = existingById.filter { (id, current) ->
-            remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
+            snapshotById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
         }
         // Книги, импортированные во время синхронизации, сохраняем.
-        val addedDuringSync = existingById.filterKeys { it !in remoteById }
+        val addedDuringSync = existingById.filterKeys { it !in snapshotById }
         // Книги, удалённые локально во время синхронизации, не воскрешаем.
-        val locallyDeleted = remoteById.keys - existingById.keys
+        val locallyDeleted = snapshotById.keys - existingById.keys
         val synced = books.filterNot { it.id in locallyDeleted }
         val mergedBooks = (synced.map { book ->
             currentById[book.id]?.takeIf {

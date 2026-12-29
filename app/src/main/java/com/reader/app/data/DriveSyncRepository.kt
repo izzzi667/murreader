@@ -457,7 +457,7 @@ class DriveSyncRepository private constructor(context: Context) {
             finalBooks += book
         }
 
-        library.replaceBooksForSync(finalBooks, removedIds, localRaw)
+        library.replaceBooksForSync(finalBooks, removedIds, localSnapshot = localRaw)
         val syncedBooks = library.listBooks()
 
         // Собираем актуальные файлы уже после скачивания: старые хэши могли

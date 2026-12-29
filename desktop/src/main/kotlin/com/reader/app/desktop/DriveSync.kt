@@ -348,7 +348,7 @@ class DriveSync(
             finalBooks += book
         }
 
-        library.replaceBooksForSync(finalBooks, removedIds, localBooks)
+        library.replaceBooksForSync(finalBooks, removedIds, localSnapshot = localBooks)
         library.replaceTombstones(mergedTombstones)
         val syncedBooks = library.books.value
 

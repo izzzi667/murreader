@@ -289,27 +289,28 @@ class LibraryRepository(private val context: Context) {
     /**
      * Применяет итог слияния библиотеки: заменяет индекс и удаляет файлы книг,
      * которые были удалены на другом устройстве. [removedIds] — id удалённых книг.
-     * [remoteBooks] — начальный снимок: более свежие локальные метаданные сохраняются,
-     * если файл и обложка не менялись во время сетевой части синхронизации.
+     * [localSnapshot] — локальный индекс на начало синхронизации (не ответ сети!):
+     * по нему отличаем импортированные/удалённые во время сети книги от обычных.
+     * Более свежие локальные метаданные сохраняются, если файл и обложка не менялись.
      */
     suspend fun replaceBooksForSync(
         books: List<Book>,
         removedIds: Set<String>,
-        remoteBooks: List<Book> = emptyList(),
+        localSnapshot: List<Book> = emptyList(),
     ) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val existing = readIndex()
-            val remoteById = remoteBooks.associateBy { it.id }
+            val snapshotById = localSnapshot.associateBy { it.id }
             val existingById = existing.associateBy { it.id }
             val currentById = existingById.filter { (id, current) ->
-                remoteById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
+                snapshotById[id]?.let { old -> current.updatedAt > old.updatedAt } == true
             }
             // Книги, импортированные во время сетевой синхронизации, в снимке
-            // remoteById отсутствуют — их нельзя удалять как «удалённые с сервера».
-            val addedDuringSync = existingById.filterKeys { it !in remoteById }
+            // отсутствуют — их нельзя удалять как «удалённые с сервера».
+            val addedDuringSync = existingById.filterKeys { it !in snapshotById }
             // Книги, удалённые локально во время синхронизации: были в снимке,
             // но пропали из индекса — не воскрешаем их записью из old-снимка.
-            val locallyDeleted = remoteById.keys - existingById.keys
+            val locallyDeleted = snapshotById.keys - existingById.keys
             val synced = books.filterNot { it.id in locallyDeleted }
             val mergedBooks = (synced.map { book ->
                 currentById[book.id]?.takeIf {
