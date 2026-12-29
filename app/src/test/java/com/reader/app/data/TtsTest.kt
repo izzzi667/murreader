@@ -75,6 +75,7 @@ class TtsTest {
         assertFalse(isRetryableTtsError(SSLHandshakeException("сертификат")))
         assertFalse(isRetryableTtsError(UnknownHostException("хост")))
         assertFalse(isRetryableTtsError(TlsConfigurationException("неверный PEM")))
+        assertFalse(isRetryableTtsError(InsecureHttpException("HTTP не разрешён")))
     }
 
     @Test

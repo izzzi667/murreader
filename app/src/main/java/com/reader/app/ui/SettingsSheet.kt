@@ -75,6 +75,7 @@ import com.reader.app.data.AccentColor
 import com.reader.app.data.AppIconTheme
 import com.reader.app.data.AppOrientation
 import com.reader.app.data.CertificateTrustMode
+import com.reader.app.data.InsecureHttpException
 import com.reader.app.data.NetworkPolicy
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
@@ -1200,6 +1201,9 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                                 } else {
                                     context.getString(R.string.tts_error_server, error.code)
                                 }
+
+                                is InsecureHttpException ->
+                                    context.getString(R.string.tts_error_http_blocked)
 
                                 is com.reader.app.data.TlsConfigurationException ->
                                     context.getString(R.string.tts_error_tls_config)

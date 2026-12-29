@@ -12,6 +12,7 @@ import com.reader.app.R
 import com.reader.app.data.BookFormat
 import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.BookPosition
+import com.reader.app.data.InsecureHttpException
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SileroTtsClient
@@ -979,6 +980,7 @@ class TtsController(private val context: Context) {
         error is SileroTtsException ->
             context.getString(R.string.tts_error_server, error.code)
 
+        error is InsecureHttpException -> context.getString(R.string.tts_error_http_blocked)
         error is TlsConfigurationException -> context.getString(R.string.tts_error_tls_config)
         error is SSLException -> context.getString(R.string.tts_error_certificate)
         error is SocketTimeoutException -> context.getString(R.string.tts_error_timeout)

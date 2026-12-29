@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  По умолчанию незашифрованный HTTP запрещён платформой Android.
-  Пользовательские адреса проверяются дополнительно в NetworkPolicy:
-  HTTP допускается только после явного подтверждения пользователя.
+  Платформа Android должна пропускать HTTP к пользовательским серверам, иначе
+  явно разрешённые в настройках адреса (OPDS, KOSync, Silero, LibreTranslate)
+  всё равно блокируются до проверки приложения. Защита держится в коде:
+  NetworkPolicy пропускает http:// только после явного подтверждения пользователя.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

@@ -23,6 +23,7 @@ class SileroTtsException(val code: Int, message: String) : Exception(message)
  */
 fun isRetryableTtsError(error: Throwable): Boolean = when (error) {
     is SileroTtsException -> error.code >= 500 || error.code == 408 || error.code == 429
+    is InsecureHttpException -> false
     is TlsConfigurationException -> false
     is SSLException -> false
     is UnknownHostException -> false
