@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import com.reader.app.desktop.DesktopQuoteCardsStore
 import androidx.compose.material.icons.Icons
@@ -89,13 +87,12 @@ fun ResourceImage(
     }
 }
 
-/** Кошачья PNG-маска из ресурсов, окрашенная цветом темы. */
+/** Полноцветная кошачья PNG-иконка из ресурсов (цвет темы не применяется). */
 @Composable
 fun CatIcon(
     name: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    tint: Color = LocalContentColor.current,
 ) {
     val bitmap = remember(name) { desktopResourceBitmap("cat/ic_cat_$name.png") }
     if (bitmap != null) {
@@ -103,7 +100,6 @@ fun CatIcon(
             bitmap = bitmap,
             contentDescription = contentDescription,
             modifier = modifier,
-            colorFilter = ColorFilter.tint(tint),
             contentScale = ContentScale.Fit,
         )
     }

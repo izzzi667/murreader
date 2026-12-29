@@ -369,7 +369,7 @@
     <string name="icon_theme">Тема иконок</string>
     <string name="icon_theme_cat">Кошачьи</string>
     <string name="icon_theme_standard">Обычные</string>
-    <string name="icon_theme_hint">«Кошачьи» заменяют стандартные значки мультяшными котами; «Обычные» возвращают привычные иконки Material. Кошачьи иконки окрашиваются в цвет текущей темы.</string>
+    <string name="icon_theme_hint">«Кошачьи» заменяют стандартные значки мультяшными котами; «Обычные» возвращают привычные иконки Material. Кошачьи иконки полноцветные и сохраняют свою тёплую палитру в любой теме.</string>
 
     <!-- Кнопки громкости -->
     <string name="volume_keys_turn_pages">Кнопки громкости листают страницы</string>

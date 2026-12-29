@@ -292,7 +292,6 @@ private fun NavItem(
                     name = catName,
                     contentDescription = label,
                     modifier = Modifier.size(22.dp),
-                    tint = content,
                 )
             } else {
                 Icon(

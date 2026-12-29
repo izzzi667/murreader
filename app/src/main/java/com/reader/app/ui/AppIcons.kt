@@ -53,6 +53,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,7 +73,8 @@ val LocalCatIcons = staticCompositionLocalOf { false }
 
 /**
  * Все значки приложения. В кошачьей теме вместо стандартной векторной иконки
- * рисуется мультяшный кот; цвет берётся из tint, поэтому коты подходят любой теме.
+ * рисуется полноцветный мультяшный кот в собственной тёплой палитре; tint для
+ * кошачьих PNG не применяется (сохраняется только его прозрачность).
  */
 object MurIcons {
     val Search = AppIconSpec(Icons.Filled.Search, R.drawable.ic_cat_search)
@@ -121,7 +123,7 @@ object MurIcons {
     val Person = AppIconSpec(Icons.Filled.Person)
     val Photo = AppIconSpec(Icons.Filled.Image)
     val Crop = AppIconSpec(Icons.Filled.Crop)
-    val Timer = AppIconSpec(Icons.Filled.Timer)
+    val Timer = AppIconSpec(Icons.Filled.Timer, R.drawable.ic_cat_timer)
     val Progress = AppIconSpec(Icons.Filled.Star)
 }
 
@@ -134,15 +136,18 @@ fun AppIcon(
 ) {
     val catRes = icon.catRes
     if (LocalCatIcons.current && catRes != null) {
-        // PNG-маски лежат в drawable-nodpi и имеют собственный размер 144 px:
+        // Полноцветные PNG лежат в drawable-nodpi и имеют собственный размер 256 px:
         // без ограничения Icon берёт его как dp и на планшете коты раздуваются.
         // Как и у векторных иконок Material, по умолчанию это 24 dp; явный
-        // Modifier.size(...) у вызывающего кода имеет приоритет.
+        // Modifier.size(...) у вызывающего кода имеет приоритет. Цвет не
+        // перекрашиваем, иначе теряется вся палитра кота; alpha из tint сохраняем.
         Icon(
             painter = painterResource(catRes),
             contentDescription = contentDescription,
-            modifier = modifier.size(24.dp),
-            tint = tint,
+            modifier = modifier
+                .size(24.dp)
+                .alpha(tint.alpha),
+            tint = Color.Unspecified,
         )
     } else {
         Icon(
