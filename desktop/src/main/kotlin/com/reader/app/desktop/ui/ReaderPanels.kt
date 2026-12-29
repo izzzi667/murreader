@@ -513,13 +513,17 @@ private fun quoteColor(color: com.reader.app.data.QuoteColor): Color = when (col
     com.reader.app.data.QuoteColor.Pink -> Color(0xFFD98FB0)
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ReaderSettingsPanel(state: AppState, onDismiss: () -> Unit) {
     val settings = state.settings.reader
     SidePanel("Настройки чтения", onDismiss) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Text("Режим", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 4.dp),
+            ) {
                 val mode = state.settings.readerMode
                 DesktopReaderMode.entries.forEach { option ->
                     FilterChip(
@@ -528,6 +532,10 @@ fun ReaderSettingsPanel(state: AppState, onDismiss: () -> Unit) {
                         label = { Text(option.label) },
                     )
                 }
+            }
+            if (state.settings.readerMode == DesktopReaderMode.Rsvp) {
+                DesktopRsvpSettingsControls(state)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
             }
 
             SettingRow("Тема") {

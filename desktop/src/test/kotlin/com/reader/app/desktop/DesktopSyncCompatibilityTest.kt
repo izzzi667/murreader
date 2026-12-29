@@ -103,6 +103,19 @@ class DesktopSyncCompatibilityTest {
             ttsCustomCertificate = "-----BEGIN CERTIFICATE-----",
             translationEngine = TranslationEngine.DeepL,
             translationTarget = TranslationLanguage.English,
+            rsvpWpm = 420,
+            rsvpFontSizeSp = 40f,
+            rsvpFont = ReaderFont.Serif,
+            rsvpTextColor = 0xFFF5F1EA.toInt(),
+            rsvpOrpColor = 0xFFE0B325.toInt(),
+            rsvpBackgroundColor = 0xFF121418.toInt(),
+            rsvpCommaPauseMs = 150,
+            rsvpPeriodPauseMs = 350,
+            rsvpSemicolonPauseMs = 200,
+            rsvpColonPauseMs = 220,
+            rsvpQuestionPauseMs = 400,
+            rsvpExclamationPauseMs = 450,
+            rsvpParagraphPauseMs = 600,
             deeplApiKey = "deepl-key",
             yandexApiKey = "yandex-key",
             yandexFolderId = "folder-1",
@@ -150,6 +163,11 @@ class DesktopSyncCompatibilityTest {
         assertEquals("s:Custom", encoded["tts_certificate_trust"])
         assertEquals("s:English", encoded["translation_target"])
         assertEquals("s:folder-1", encoded["yandex_folder_id"])
+        assertEquals("i:420", encoded["rsvp_wpm"])
+        assertEquals("f:40.0", encoded["rsvp_font_size"])
+        assertEquals("s:Serif", encoded["rsvp_font"])
+        assertEquals("i:${0xFFE0B325.toInt()}", encoded["rsvp_orp_color"])
+        assertEquals("i:600", encoded["rsvp_pause_paragraph"])
 
         // Строковые JSON-настройки Android лежат в DataStore как s:<json>.
         assertEquals("s:silero-key", encoded["tts_api_key"])

@@ -74,8 +74,8 @@ fun restrictToOwner(file: File) {
     }
 }
 
-/** Режим чтения на десктопе: к двум общим режимам добавлен книжный разворот. */
-enum class DesktopReaderMode { Scroll, Pages, Book }
+/** Режим чтения на десктопе: прокрутка, страницы, книжный разворот и RSVP. */
+enum class DesktopReaderMode { Scroll, Pages, Book, Rsvp }
 
 /** Настройки десктопного приложения: общая модель чтения плюс десктопные разделы. */
 @Serializable
@@ -112,12 +112,32 @@ val DesktopSettings.readerMode: DesktopReaderMode
         com.reader.app.data.ReadingMode.Scroll -> DesktopReaderMode.Scroll
         com.reader.app.data.ReadingMode.Pages -> DesktopReaderMode.Pages
         com.reader.app.data.ReadingMode.Book -> DesktopReaderMode.Book
-        // RSVP-режим есть только на Android; на десктопе открываем прокрутку.
-        com.reader.app.data.ReadingMode.Rsvp -> DesktopReaderMode.Scroll
+        com.reader.app.data.ReadingMode.Rsvp -> DesktopReaderMode.Rsvp
     }
 
-/** Оба постраничных режима хранят одну и ту же позицию страницы. */
-val DesktopReaderMode.usesPages: Boolean get() = this != DesktopReaderMode.Scroll
+/**
+ * Применяет выбранный режим: книжный разворот живёт в отдельном флаге `bookMode`,
+ * а остальные режимы (включая RSVP) сохраняются в общем `reader.mode`.
+ */
+fun DesktopSettings.withReaderMode(mode: DesktopReaderMode): DesktopSettings = when (mode) {
+    DesktopReaderMode.Book -> copy(bookMode = true)
+    DesktopReaderMode.Pages -> copy(
+        bookMode = false,
+        reader = reader.copy(mode = com.reader.app.data.ReadingMode.Pages),
+    )
+    DesktopReaderMode.Scroll -> copy(
+        bookMode = false,
+        reader = reader.copy(mode = com.reader.app.data.ReadingMode.Scroll),
+    )
+    DesktopReaderMode.Rsvp -> copy(
+        bookMode = false,
+        reader = reader.copy(mode = com.reader.app.data.ReadingMode.Rsvp),
+    )
+}
+
+/** Постраничные режимы хранят одну и ту же позицию страницы (RSVP — нет). */
+val DesktopReaderMode.usesPages: Boolean
+    get() = this == DesktopReaderMode.Pages || this == DesktopReaderMode.Book
 
 /** Настройки синхронизации через Google Drive (OAuth и выбор данных). */
 @Serializable

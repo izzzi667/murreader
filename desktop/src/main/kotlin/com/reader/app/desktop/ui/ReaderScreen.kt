@@ -327,6 +327,10 @@ private fun ReaderContent(
     val mode by rememberUpdatedState(readerMode)
     val latestPosition by rememberUpdatedState(position)
     val tts = state.tts
+    // RSVP и озвучка одновременно не нужны: при входе в режим останавливаем TTS.
+    LaunchedEffect(readerMode) {
+        if (readerMode == DesktopReaderMode.Rsvp) tts.stop()
+    }
     DisposableEffect(Unit) {
         state.statsStore.beginReading(book)
         onDispose {
@@ -376,6 +380,16 @@ private fun ReaderContent(
     LaunchedEffect(tts.active, tts.bookId) {
         if (tts.active && tts.bookId == book.id) {
             tts.attachFollow(book.id) { goTo(it) }
+        }
+    }
+
+    // Позиция, подтянутая с сервера уже после открытия книги: переводим
+    // открытую читалку на неё, не закрывая и не переоткрывая книгу.
+    val pendingReaderJump = state.pendingReaderJump
+    LaunchedEffect(pendingReaderJump, book.id) {
+        if (pendingReaderJump != null) {
+            goTo(pendingReaderJump)
+            state.consumePendingReaderJump()
         }
     }
 
@@ -457,10 +471,13 @@ private fun ReaderContent(
             lastMode = readerMode
             jumpTarget = latestPosition
             jumpRequest++
+            // После смены режима кнопка прошлого режима исчезает — возвращаем
+            // клавиатурный фокус читалке, чтобы Ctrl+M и стрелки работали сразу.
+            if (!modalOpen) runCatching { focusRequester.requestFocus() }
         }
     }
     LaunchedEffect(readerMode) {
-        if (readerMode == DesktopReaderMode.Scroll) pageLabel = null
+        if (!readerMode.usesPages) pageLabel = null
     }
     DisposableEffect(Unit) {
         onDispose { persist(latestPosition, mode.usesPages) }
@@ -554,7 +571,8 @@ private fun ReaderContent(
             when (readerMode) {
                 DesktopReaderMode.Scroll -> DesktopReaderMode.Pages
                 DesktopReaderMode.Pages -> DesktopReaderMode.Book
-                DesktopReaderMode.Book -> DesktopReaderMode.Scroll
+                DesktopReaderMode.Book -> DesktopReaderMode.Rsvp
+                DesktopReaderMode.Rsvp -> DesktopReaderMode.Scroll
             },
         )
     }
@@ -594,6 +612,7 @@ private fun ReaderContent(
 
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     val pageStep = remember { mutableStateOf<(Int) -> Unit>({}) }
+    val rsvpController = remember(book.id) { RsvpController() }
     val density = LocalDensity.current
     val showChromeBlocked by rememberUpdatedState(modalOpen || viewerImage != null)
     val currentOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
@@ -752,6 +771,18 @@ private fun ReaderContent(
                     event.key == Key.B && event.isCtrlPressed -> { requestAddBookmark(); true }
                     event.key == Key.M && event.isCtrlPressed -> { cycleMode(); true }
                     event.key == Key.Comma && event.isCtrlPressed -> { fullSettings = true; true }
+                    readerMode == DesktopReaderMode.Rsvp && !showChromeBlocked &&
+                        event.key == Key.Spacebar -> {
+                        rsvpController.togglePlay(); true
+                    }
+                    readerMode == DesktopReaderMode.Rsvp && !showChromeBlocked &&
+                        event.key in setOf(Key.DirectionLeft, Key.DirectionUp) -> {
+                        rsvpController.stepWord(-1); true
+                    }
+                    readerMode == DesktopReaderMode.Rsvp && !showChromeBlocked &&
+                        event.key in setOf(Key.DirectionRight, Key.DirectionDown) -> {
+                        rsvpController.stepWord(1); true
+                    }
                     readerMode.usesPages && !showChromeBlocked &&
                         event.key in setOf(Key.DirectionRight, Key.PageDown, Key.Spacebar) -> {
                         pageStep.value(1); true
@@ -881,9 +912,37 @@ private fun ReaderContent(
                     onImageOpen = { viewerImage = it },
                 )
             }
+            DesktopReaderMode.Rsvp -> {
+                DesktopRsvpReader(
+                    bookId = book.id,
+                    parsed = displayParsed,
+                    settings = settings,
+                    jumpRequest = jumpRequest,
+                    jumpTarget = jumpTarget,
+                    controller = rsvpController,
+                    pausedByModal = modalOpen,
+                    topInset = if (chromeVisible) 56.dp else 0.dp,
+                    onPosition = {
+                        position = it
+                        percent = parsed.percentAt(it)
+                        jumpTarget = it
+                    },
+                    onSave = { pos -> persist(pos, false) },
+                    onWpmChange = { wpm ->
+                        state.updateReader { it.copy(rsvpWpm = wpm) }
+                    },
+                    onQuickSettings = { quickSettings = true },
+                    onExit = {
+                        persist(latestPosition, false)
+                        state.closeBook()
+                    },
+                )
+            }
             }
 
-            if (!chromeVisible && (settings.fullscreenClock || settings.fullscreenProgress)) {
+            if (!chromeVisible && readerMode != DesktopReaderMode.Rsvp &&
+                (settings.fullscreenClock || settings.fullscreenProgress)
+            ) {
                 ReaderFullscreenOverlay(
                     settings = settings,
                     percent = percent,
@@ -946,15 +1005,17 @@ private fun ReaderContent(
                     ttsActive = tts.active,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
-                ReaderBottomBar(
-                    chapter = chapterTitle(position.chapterIndex),
-                    percent = percent,
-                    mode = readerMode,
-                    pageLabel = pageLabel,
-                    settings = settings,
-                    onSeek = ::seek,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                if (readerMode != DesktopReaderMode.Rsvp) {
+                    ReaderBottomBar(
+                        chapter = chapterTitle(position.chapterIndex),
+                        percent = percent,
+                        mode = readerMode,
+                        pageLabel = pageLabel,
+                        settings = settings,
+                        onSeek = ::seek,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
         }
 
@@ -1120,12 +1181,14 @@ private fun ReaderTopBar(
                 tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
         }
-        IconButton(onClick = onTts) {
-            Icon(
-                Icons.Outlined.RecordVoiceOver,
-                contentDescription = "Озвучка",
-                tint = if (ttsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
+        if (mode != DesktopReaderMode.Rsvp) {
+            IconButton(onClick = onTts) {
+                Icon(
+                    Icons.Outlined.RecordVoiceOver,
+                    contentDescription = "Озвучка",
+                    tint = if (ttsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
         IconButton(onClick = { onPanel(ReaderPanel.Quotes) }) {
             Icon(Icons.Outlined.FormatQuote, contentDescription = "Цитаты книги")
@@ -2526,6 +2589,7 @@ internal val DesktopReaderMode.label: String
         DesktopReaderMode.Scroll -> "Прокрутка"
         DesktopReaderMode.Pages -> "Страницы"
         DesktopReaderMode.Book -> "Книга"
+        DesktopReaderMode.Rsvp -> "RSVP"
     }
 
 /** Имя закладки по умолчанию: глава, а если её нет — короткий фрагмент. */

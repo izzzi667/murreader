@@ -11,7 +11,6 @@ import com.reader.app.data.QuoteCard
 import com.reader.app.data.DriveAuthManager
 import com.reader.app.data.KosyncConflict
 import com.reader.app.data.ReaderSettings
-import com.reader.app.data.ReadingMode
 import com.reader.app.data.textCacheFingerprint
 import com.reader.app.parser.BookParser
 import com.reader.app.parser.ParsedBook
@@ -20,7 +19,9 @@ import com.reader.app.desktop.ui.DesktopTtsPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -84,11 +85,20 @@ class AppState(val scope: CoroutineScope) {
     var pendingPosition by mutableStateOf<BookPosition?>(null)
         private set
 
+    /** Позиция с сервера, на которую нужно перевести уже открытую читалку. */
+    var pendingReaderJump by mutableStateOf<BookPosition?>(null)
+        private set
+
     /** Черновик поиска/фильтров, общий для библиотеки и авторов. */
     var libraryQuery by mutableStateOf("")
     var selectedAuthor by mutableStateOf<String?>(null)
 
     private var pushJob: Job? = null
+    private var openBookJob: Job? = null
+    private var openingJob: Job? = null
+    private var openingToken = 0
+    /** Растёт при каждом сохранении позиции читалкой: фоновый sync не должен перебивать чтение. */
+    private var progressSaveVersion = 0L
     private var lastDriveProgressSyncAt = 0L
     private var autoSyncJob: Job? = null
     private var lastFullSyncAttemptAt = 0L
@@ -121,19 +131,7 @@ class AppState(val scope: CoroutineScope) {
 
     /** Переключает режим чтения на десктопе, включая книжный разворот. */
     fun setReaderMode(mode: DesktopReaderMode) {
-        settingsStore.update { current ->
-            when (mode) {
-                DesktopReaderMode.Book -> current.copy(bookMode = true)
-                DesktopReaderMode.Pages -> current.copy(
-                    bookMode = false,
-                    reader = current.reader.copy(mode = ReadingMode.Pages),
-                )
-                DesktopReaderMode.Scroll -> current.copy(
-                    bookMode = false,
-                    reader = current.reader.copy(mode = ReadingMode.Scroll),
-                )
-            }
-        }
+        settingsStore.update { it.withReaderMode(mode) }
         settings = settingsStore.current
     }
 
@@ -192,16 +190,26 @@ class AppState(val scope: CoroutineScope) {
 
     /** Открытие книги из библиотеки с короткой анимацией раскрытия обложки. */
     fun openBookAnimated(book: Book, at: BookPosition? = null) {
-        if (openingBook != null) return
         if (!settings.reader.libraryOpenAnimation || at != null) {
+            openingJob?.cancel()
+            openingJob = null
+            openingToken++
+            openingBook = null
             openBook(book, at)
             return
         }
+        // Быстрый клик по другой книге во время анимации переключает выбор,
+        // а не открывает первую нажатую книгу после завершения анимации.
+        openingJob?.cancel()
+        openingToken++
+        val token = openingToken
         openingBook = book
-        scope.launch {
+        openingJob = scope.launch {
             delay(650)
-            openingBook = null
-            openBook(book)
+            if (token == openingToken) {
+                openingBook = null
+                openBook(book)
+            }
         }
     }
 
@@ -248,42 +256,68 @@ class AppState(val scope: CoroutineScope) {
         // который сейчас будет получен с другого устройства.
         pushJob?.cancel()
         pushJob = null
+        // Новый клик по книге отменяет прошлое открытие и его фоновую синхронизацию.
+        openBookJob?.cancel()
+        openBookJob = null
+        pendingReaderJump = null
         if (tts.active && tts.bookId != null && tts.bookId != book.id) {
             tts.stop()
         }
         if (at != null) {
             pendingPosition = at
         }
-        scope.launch {
+        openBookJob = scope.launch {
             val parsedForMigration = parsedForPositionMigration(book)
             migrateStoredProgress(book, parsedForMigration)
             if (at != null) {
                 pendingPosition = normalizedPosition(at, book, parsedForMigration)
             }
-            // Свежий прогресс с сервера подтягиваем до открытия книги (кроме явного перехода).
-            if (at == null && kosync.configured) {
-                when (val remote = pullKosyncNormalized(book, parsedForMigration)) {
-                    is KosyncPull.Remote -> {
-                        if (kosync.remoteIsNewer(book, remote)) {
-                            if (settings.kosync.conflict == KosyncConflict.Newest) {
-                                kosync.applyRemote(book, remote)
-                            } else {
-                                // Спрашиваем до открытия: иначе читалка останется на старой позиции.
-                                conflict = ProgressConflict(book, remote)
-                                return@launch
-                            }
+            // Открываем книгу сразу по локальному прогрессу. Сеть (KOSync/Drive)
+            // не должна задерживать чтение: раньше клик по книге показывал
+            // анимацию, а книга не открывалась, пока не завершится синхронизация.
+            openBookNow(book)
+            if (at == null) syncProgressAfterOpen(book, parsedForMigration)
+        }
+    }
+
+    /** Фоновая подтяжка свежего прогресса; открытие книги её не ждёт. */
+    private suspend fun syncProgressAfterOpen(book: Book, parsedForMigration: ParsedBook?) {
+        val before = progressStore.get(book.id)
+        val saveVersion = progressSaveVersion
+        if (kosync.configured) {
+            val remote = pullKosyncNormalized(book, parsedForMigration)
+            // Открытие другой книги могло отменить этот фоновый запрос.
+            currentCoroutineContext().ensureActive()
+            when (remote) {
+                is KosyncPull.Remote -> {
+                    if (kosync.remoteIsNewer(book, remote)) {
+                        if (settings.kosync.conflict == KosyncConflict.Newest) {
+                            kosync.applyRemote(book, remote)
+                        } else {
+                            conflict = ProgressConflict(book, remote)
                         }
                     }
-                    is KosyncPull.Failed -> showMessage(remote.message)
-                    else -> Unit
                 }
+                is KosyncPull.Failed -> showMessage(remote.message)
+                else -> Unit
             }
-            if (at == null && driveProgressConfigured()) {
-                runCatching { withContext(Dispatchers.IO) { driveSync.syncProgressNow() } }
-                migrateStoredProgress(book, parsedForMigration)
-            }
-            openBookNow(book)
         }
+        if (driveProgressConfigured()) {
+            runCatching { withContext(Dispatchers.IO) { driveSync.syncProgressNow() } }
+            currentCoroutineContext().ensureActive()
+            migrateStoredProgress(book, parsedForMigration)
+        }
+        val after = progressStore.get(book.id)
+        // Если пользователь уже сам читал, пока шла сеть, позицию не откатываем.
+        if (readingBookId == book.id && saveVersion == progressSaveVersion &&
+            after != null && after != before
+        ) {
+            (after.page ?: after.scroll)?.let { pendingReaderJump = it }
+        }
+    }
+
+    fun consumePendingReaderJump() {
+        pendingReaderJump = null
     }
 
     private fun openBookNow(book: Book) {
@@ -301,6 +335,9 @@ class AppState(val scope: CoroutineScope) {
     fun closeBook() {
         val book = readingBook
         readingBookId = null
+        pendingReaderJump = null
+        openBookJob?.cancel()
+        openBookJob = null
         pushJob?.cancel()
         pushJob = null
         if (book != null) {
@@ -406,6 +443,9 @@ class AppState(val scope: CoroutineScope) {
                         if (kosync.remoteIsNewer(book, remote)) {
                             if (settings.kosync.conflict == KosyncConflict.Newest) {
                                 kosync.applyRemote(book, remote)
+                                if (readingBookId == book.id) {
+                                    remote.position?.let { pendingReaderJump = it }
+                                }
                                 messages += "KOSync: позиция с сервера"
                             } else {
                                 conflict = ProgressConflict(book, remote)
@@ -442,9 +482,13 @@ class AppState(val scope: CoroutineScope) {
         val pending = conflict ?: return
         pushJob?.cancel()
         pushJob = null
-        if (takeRemote) kosync.applyRemote(pending.book, pending.remote)
+        val alreadyOpen = readingBookId == pending.book.id
+        if (takeRemote) {
+            kosync.applyRemote(pending.book, pending.remote)
+            if (alreadyOpen) pending.remote.position?.let { pendingReaderJump = it }
+        }
         conflict = null
-        openBookNow(pending.book)
+        if (!alreadyOpen) openBookNow(pending.book)
     }
 
     /** Загружает книгу из кэша разобранного текста или разбирает файл заново. */
@@ -476,6 +520,7 @@ class AppState(val scope: CoroutineScope) {
 
     /** Сохраняет позицию и (не чаще таймера) отправляет её на сервер синхронизации. */
     fun saveProgress(book: Book, position: BookPosition, pageMode: Boolean, percent: Float) {
+        progressSaveVersion += 1
         progressStore.save(book.id, position, pageMode, percent)
         statsStore.recordProgress(book, percent)
         val pushKosync = kosync.configured

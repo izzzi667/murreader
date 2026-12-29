@@ -11,6 +11,9 @@ import com.reader.app.data.BookPosition
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingMode
+import com.reader.app.data.RsvpText
+import com.reader.app.data.chapterPosition
+import com.reader.app.data.rsvpWordIndexForPosition
 import com.reader.app.desktop.ui.bookPageIndexAt
 import com.reader.app.desktop.ui.bookSpreadCount
 import com.reader.app.desktop.ui.bookSpreadIndexForPage
@@ -22,9 +25,11 @@ import com.reader.app.parser.NoteLink
 import com.reader.app.parser.ParsedBook
 import com.reader.app.ui.ChapterLayout
 import com.reader.app.ui.ReaderPage
+import com.reader.app.ui.bookParagraphStarts
 import com.reader.app.ui.displaySizeDp
 import com.reader.app.ui.layoutChapter
 import com.reader.app.ui.toAnnotatedString
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -161,5 +166,64 @@ class DesktopBookModeTest {
         assertEquals(DesktopReaderMode.Pages, pages.readerMode)
         assertEquals(DesktopReaderMode.Pages, pages.copy(bookMode = true).copy(bookMode = false).readerMode)
         assertEquals(DesktopReaderMode.Book, pages.copy(bookMode = true).readerMode)
+    }
+
+    @Test
+    fun `rsvp mode is shared with android and does not count as page mode`() {
+        val rsvp = DesktopSettings(reader = ReaderSettings(mode = ReadingMode.Rsvp))
+        assertEquals(DesktopReaderMode.Rsvp, rsvp.readerMode)
+        assertFalse(DesktopReaderMode.Rsvp.usesPages)
+        assertTrue(DesktopReaderMode.Pages.usesPages)
+        assertTrue(DesktopReaderMode.Book.usesPages)
+        assertFalse(DesktopReaderMode.Scroll.usesPages)
+
+        // Переключение из книжного разворота в RSVP снимает десктопный флаг bookMode.
+        val fromBook = DesktopSettings(
+            reader = ReaderSettings(mode = ReadingMode.Pages),
+            bookMode = true,
+        )
+        val switched = fromBook.withReaderMode(DesktopReaderMode.Rsvp)
+        assertFalse(switched.bookMode)
+        assertEquals(ReadingMode.Rsvp, switched.reader.mode)
+        assertEquals(DesktopReaderMode.Rsvp, switched.readerMode)
+
+        val backToPages = switched.withReaderMode(DesktopReaderMode.Pages)
+        assertFalse(backToPages.bookMode)
+        assertEquals(ReadingMode.Pages, backToPages.reader.mode)
+        assertEquals(DesktopReaderMode.Pages, backToPages.readerMode)
+
+        val bookAgain = backToPages.withReaderMode(DesktopReaderMode.Book)
+        assertTrue(bookAgain.bookMode)
+        assertEquals(DesktopReaderMode.Book, bookAgain.readerMode)
+    }
+
+    @Test
+    fun `rsvp words and page layout use the same chapter positions`() {
+        val chapter = ParsedBook.Chapter(
+            title = "Глава",
+            paragraphs = listOf("Раз два.", "Три четыре!"),
+        )
+        val parsed = ParsedBook(title = "Книга", author = null, chapters = listOf(chapter))
+        val settings = ReaderSettings(firstLineIndent = true, paragraphGap = 1)
+        val indent = "\u2003\u2003"
+        val starts = bookParagraphStarts(parsed, indent, settings.paragraphGap)
+        val layout = layoutChapter(chapter, indent, settings.paragraphGap)
+        assertArrayEquals(layout.paragraphStarts, starts[0])
+
+        val words = RsvpText.words(parsed)
+        val positions = words.map { it.chapterPosition(starts) }
+        assertEquals(layout.paragraphStarts[0] + words[0].position.offset, positions[0].offset)
+        assertEquals(layout.paragraphStarts[1] + words[2].position.offset, positions[2].offset)
+
+        // Позиция страницы в середине абзаца восстанавливает то же слово RSVP,
+        // а позиция слова возвращает ту же страницу (с тем же смещением абзаца).
+        for (wordIndex in words.indices) {
+            val pos = positions[wordIndex]
+            assertEquals(wordIndex, rsvpWordIndexForPosition(words, pos, starts))
+            assertEquals(
+                words[wordIndex].position.paragraphIndex,
+                layout.paragraphAt(pos.offset),
+            )
+        }
     }
 }

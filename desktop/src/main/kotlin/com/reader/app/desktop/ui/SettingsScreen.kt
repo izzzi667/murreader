@@ -185,6 +185,18 @@ private fun ReadingSettings(state: AppState) {
             }
         }
     }
+    if (state.settings.readerMode == DesktopReaderMode.Rsvp) {
+        Text(
+            "RSVP: слова показываются по одному на фиксированной точке ORP. " +
+                "Пробел запускает и ставит чтение на паузу, стрелки ←/→ переключают слова. " +
+                "Настройки режима также открываются кнопкой в самом RSVP-экране.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        DesktopRsvpSettingsControls(state)
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
     SettingRow("Размер шрифта") {
         NumberStepper(settings.fontSizeSp, 12f, 40f, 1f) { value ->
             state.updateReader { it.copy(fontSizeSp = value) }
