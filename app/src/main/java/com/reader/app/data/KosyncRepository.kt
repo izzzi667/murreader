@@ -118,6 +118,8 @@ class KosyncRepository private constructor(private val context: Context) {
     private val lock = Any()
     private val pending = mutableMapOf<String, PendingPush>()
     private val workers = mutableMapOf<String, Job>()
+    /** Книги, для которых отправка приостановлена до новой позиции/перезапуска. */
+    private val paused = mutableSetOf<String>()
     private val persistMutex = Mutex()
 
     init {
@@ -243,6 +245,7 @@ class KosyncRepository private constructor(private val context: Context) {
     ) {
         synchronized(lock) {
             pending[book.id] = PendingPush(book, position, percentage, updatedAt, intervalMs, checkRemote)
+            paused.remove(book.id)
             if (workers[book.id] == null) startWorker(book.id)
         }
         persistPending()
@@ -254,7 +257,10 @@ class KosyncRepository private constructor(private val context: Context) {
      */
     fun suppressPendingPush(bookId: String, before: Long = System.currentTimeMillis()) {
         suppressBefore.merge(bookId, before) { old, new -> maxOf(old, new) }
-        synchronized(lock) { pending.remove(bookId) }
+        synchronized(lock) {
+            pending.remove(bookId)
+            paused.remove(bookId)
+        }
         persistPending()
     }
 
@@ -266,7 +272,9 @@ class KosyncRepository private constructor(private val context: Context) {
         job.invokeOnCompletion {
             synchronized(lock) {
                 if (workers[bookId] === job) workers.remove(bookId)
-                if (pending[bookId] != null && workers[bookId] == null) startWorker(bookId)
+                if (pending[bookId] != null && workers[bookId] == null && bookId !in paused) {
+                    startWorker(bookId)
+                }
             }
         }
     }
@@ -280,12 +288,14 @@ class KosyncRepository private constructor(private val context: Context) {
                 attemptItem = item
                 attempts = 0
             }
+            var error: Exception? = null
             val sent = try {
                 push(item, automatic = true)
                 true
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                error = e
                 false
             }
             if (sent) {
@@ -298,9 +308,9 @@ class KosyncRepository private constructor(private val context: Context) {
                 delay(item.intervalMs)
                 continue
             }
-            // При ошибке оставляем самую свежую позицию и пробуем ещё несколько раз:
-            // после серии быстрых попыток продолжаем редко, но не удаляем последнюю
-            // позицию (она также сохранена в DataStore и переживёт перезапуск).
+            // При ошибке оставляем самую свежую позицию и пробуем ещё несколько раз.
+            // Постоянные ошибки (401/403/404, нет идентификатора) отбрасываем, а для
+            // временных после серии попыток останавливаемся до новой позиции/запуска.
             val hasNewer = synchronized(lock) { pending[bookId] != item }
             if (hasNewer) {
                 attemptItem = null
@@ -308,12 +318,25 @@ class KosyncRepository private constructor(private val context: Context) {
             }
             attempts++
             if (attempts >= MAX_PUSH_ATTEMPTS) {
-                attempts = 0
-                delay(LONG_RETRY_DELAY_MS)
-            } else {
-                delay(RETRY_DELAY_MS * attempts)
+                val permanent = isPermanentPushError(error)
+                synchronized(lock) {
+                    if (pending[bookId] == item) {
+                        if (permanent) pending.remove(bookId) else paused.add(bookId)
+                    }
+                }
+                persistPending()
+                return
             }
+            delay(RETRY_DELAY_MS * attempts)
         }
+    }
+
+    /** Постоянная ошибка: повторять отправку той же позиции бессмысленно. */
+    private fun isPermanentPushError(error: Throwable?): Boolean = when (error) {
+        is KosyncHttpException -> error.code in setOf(401, 403, 404)
+        is IllegalArgumentException -> true
+        is IllegalStateException -> true
+        else -> false
     }
 
     /** Принудительная отправка позиции: выполняется сразу, даже если синхронизация выключена. */
@@ -461,7 +484,6 @@ class KosyncRepository private constructor(private val context: Context) {
         private const val DEVICE_NAME = "MurReader"
         private const val PUSH_INTERVAL_MS = 10_000L
         private const val RETRY_DELAY_MS = 5_000L
-        private const val LONG_RETRY_DELAY_MS = 60_000L
         private const val MAX_PUSH_ATTEMPTS = 3
 
         @Volatile

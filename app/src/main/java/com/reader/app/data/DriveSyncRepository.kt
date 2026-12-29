@@ -179,27 +179,29 @@ class DriveSyncRepository private constructor(context: Context) {
      */
     suspend fun syncNow(manual: Boolean = true): Boolean {
         val settings = store.settings.first()
-        if (!settings.enabled) {
-            if (manual) {
-                _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Синхронизация выключена")
+        // Конфигурационные отказы — не повод для бесконечного retry воркера:
+        // возвращаем true (запуск обработан) и для фонового запуска сбрасываем статус.
+        fun refuse(failure: DriveSyncFailure, detail: String? = null): Boolean {
+            _status.value = if (manual) {
+                DriveSyncStatus.Error(failure, detail)
+            } else {
+                DriveSyncStatus.Idle
             }
-            return false
+            return true
+        }
+        if (!settings.enabled) {
+            return refuse(DriveSyncFailure.Config, "Синхронизация выключена")
         }
         if (!settings.syncLibrary && !settings.syncSettings && !settings.syncProgress &&
             !settings.syncStats && !settings.syncNotes
         ) {
-            if (manual) {
-                _status.value = DriveSyncStatus.Error(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
-            }
-            return false
+            return refuse(DriveSyncFailure.Config, "Не выбрано, что синхронизировать")
         }
         if (!settings.connected) {
-            if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.NotConnected)
-            return false
+            return refuse(DriveSyncFailure.NotConnected)
         }
         if (DriveNetworkGate.isWifiOnlyBlocked(appContext, settings)) {
-            if (manual) _status.value = DriveSyncStatus.Error(DriveSyncFailure.WifiOnly)
-            return false
+            return refuse(DriveSyncFailure.WifiOnly)
         }
         // Параллельный запуск (кнопка + расписание) не должен ставить вторую
         // синхронизацию в очередь: она повторила бы ту же работу сразу после первой.

@@ -155,6 +155,35 @@ class DesktopCoreTest {
     }
 
     @Test
+    fun librarySyncKeepsImportDuringSyncAndDeletesRemoteRemovedBook() = runBlocking {
+        val root = tempDir()
+        val library = DesktopLibrary(
+            booksDir = File(root, "books"),
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val first = sample("pushkin.fb2").inputStream().use { library.importBook("pushkin.fb2", it) }
+        val bookA = (first as DesktopLibrary.ImportResult.Imported).book
+        val snapshot = library.books.value
+
+        // Книга импортирована во время сетевой синхронизации и отсутствует в снимке.
+        val second = sample("pushkin.txt").inputStream().use { library.importBook("pushkin.txt", it) }
+        val bookB = (second as DesktopLibrary.ImportResult.Imported).book
+
+        // Книга A удалена на другом устройстве (пришла с надгробием и без записи в books).
+        library.replaceBooksForSync(
+            books = emptyList(),
+            removedIds = setOf(bookA.id),
+            remoteBooks = snapshot,
+        )
+        val ids = library.books.value.map { it.id }
+        assertEquals(listOf(bookB.id), ids)
+        assertTrue(library.booksFile(bookB).exists())
+        assertTrue(!library.booksFile(bookA).exists())
+    }
+
+    @Test
     fun progressRecordsMergeBySharedDocumentHash() {
         val root = tempDir()
         val settings = DesktopSettingsStore(File(root, "settings.json"))
