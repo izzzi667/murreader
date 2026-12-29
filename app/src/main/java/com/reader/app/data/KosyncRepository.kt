@@ -23,6 +23,32 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** У книги не нашлось ни одного подходящего идентификатора для сервера. */
+class KosyncNoDocumentException : IllegalStateException("Нет идентификатора книги")
+
+/** Что делать с неотправленной позицией KOSync после очередной неудачи. */
+internal enum class KosyncPushRetryDecision { Retry, Drop, Pause }
+
+/**
+ * Политика повторов: до [maxAttempts] пробуем снова; после — постоянные ошибки
+ * (401/403/404, отсутствие идентификатора) отбрасываем, а временные приостанавливаем
+ * до новой позиции или следующего запуска. Прочие исключения считаем временными,
+ * чтобы новая ошибка выполнения не привела к тихой потере позиции.
+ */
+internal fun kosyncPushRetryDecision(
+    error: Throwable?,
+    attempts: Int,
+    maxAttempts: Int = 3,
+): KosyncPushRetryDecision {
+    if (attempts < maxAttempts) return KosyncPushRetryDecision.Retry
+    val permanent = when (error) {
+        is KosyncHttpException -> error.code == 401 || error.code == 403 || error.code == 404
+        is KosyncNoDocumentException -> true
+        else -> false
+    }
+    return if (permanent) KosyncPushRetryDecision.Drop else KosyncPushRetryDecision.Pause
+}
+
 /** Неотправленная позиция KOSync, переживающая перезапуск процесса. */
 @Serializable
 data class KosyncPendingPush(
@@ -317,26 +343,23 @@ class KosyncRepository private constructor(private val context: Context) {
                 continue
             }
             attempts++
-            if (attempts >= MAX_PUSH_ATTEMPTS) {
-                val permanent = isPermanentPushError(error)
-                synchronized(lock) {
-                    if (pending[bookId] == item) {
-                        if (permanent) pending.remove(bookId) else paused.add(bookId)
+            when (val decision = kosyncPushRetryDecision(error, attempts, MAX_PUSH_ATTEMPTS)) {
+                KosyncPushRetryDecision.Retry -> delay(RETRY_DELAY_MS * attempts)
+                KosyncPushRetryDecision.Drop, KosyncPushRetryDecision.Pause -> {
+                    synchronized(lock) {
+                        if (pending[bookId] == item) {
+                            if (decision == KosyncPushRetryDecision.Drop) {
+                                pending.remove(bookId)
+                            } else {
+                                paused.add(bookId)
+                            }
+                        }
                     }
+                    persistPending()
+                    return
                 }
-                persistPending()
-                return
             }
-            delay(RETRY_DELAY_MS * attempts)
         }
-    }
-
-    /** Постоянная ошибка: повторять отправку той же позиции бессмысленно. */
-    private fun isPermanentPushError(error: Throwable?): Boolean = when (error) {
-        is KosyncHttpException -> error.code in setOf(401, 403, 404)
-        is IllegalArgumentException -> true
-        is IllegalStateException -> true
-        else -> false
     }
 
     /** Принудительная отправка позиции: выполняется сразу, даже если синхронизация выключена. */
@@ -467,7 +490,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 notFound = e
             }
         }
-        throw notFound ?: IllegalStateException("Нет идентификатора книги")
+        throw notFound ?: KosyncNoDocumentException()
     }
 
     /** Варианты идентификатора книги: сначала уже известный серверу, потом остальные. */

@@ -184,6 +184,29 @@ class DesktopCoreTest {
     }
 
     @Test
+    fun deleteWritesPersistentTombstoneAndRemovesBook() = runBlocking {
+        val root = tempDir()
+        val library = DesktopLibrary(
+            booksDir = File(root, "books"),
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        val imported = sample("pushkin.fb2").inputStream().use { library.importBook("pushkin.fb2", it) }
+        val book = (imported as DesktopLibrary.ImportResult.Imported).book
+        library.delete(book)
+        assertTrue(library.books.value.isEmpty())
+        assertTrue(!library.booksFile(book).exists())
+        val reopened = DesktopLibrary(
+            booksDir = File(root, "books"),
+            coversDir = File(root, "covers"),
+            indexFile = File(root, "library.json"),
+            backupFile = File(root, "library.json.bak"),
+        )
+        assertTrue(reopened.tombstones().any { it.type == com.reader.app.data.SyncTombstoneType.BOOK && it.id == book.id })
+    }
+
+    @Test
     fun progressRecordsMergeBySharedDocumentHash() {
         val root = tempDir()
         val settings = DesktopSettingsStore(File(root, "settings.json"))
