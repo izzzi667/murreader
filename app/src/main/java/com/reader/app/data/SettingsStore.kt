@@ -33,6 +33,32 @@ data class ReadingProgress(
 class SettingsStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val kosyncVault = SecretVault(context.applicationContext, SecretVault.KOSYNC_PASSWORD_ALIAS)
+    private val opdsVault = SecretVault(context.applicationContext, SecretVault.OPDS_PASSWORD_ALIAS)
+
+    /** Значение DataStore → открытое значение для снапшота настроек Drive. */
+    private fun storageToPlain(name: String, encoded: String): String {
+        if (!SyncKeys.isCredentialKey(name)) return encoded
+        val raw = SyncSettingsCodec.decode(encoded) as? String ?: return encoded
+        val plain = when (name) {
+            "kosync_settings" -> SecretJson.kosyncStorageToPlain(raw, kosyncVault::decrypt)
+            "opds_catalogs" -> SecretJson.opdsStorageToPlain(raw, opdsVault::decrypt)
+            else -> raw
+        }
+        return SyncSettingsCodec.encode(plain)
+    }
+
+    /** Открытое значение из снапшота/слияния → зашифрованное значение DataStore. */
+    private fun plainToStorage(name: String, encoded: String): String {
+        if (!SyncKeys.isCredentialKey(name)) return encoded
+        val raw = SyncSettingsCodec.decode(encoded) as? String ?: return encoded
+        val storage = when (name) {
+            "kosync_settings" -> SecretJson.kosyncPlainToStorage(raw, kosyncVault::encrypt)
+            "opds_catalogs" -> SecretJson.opdsPlainToStorage(raw, opdsVault::encrypt)
+            else -> raw
+        }
+        return SyncSettingsCodec.encode(storage)
+    }
 
     val settings: Flow<ReaderSettings> = context.readerDataStore.data.map { p ->
         ReaderSettings(
@@ -86,6 +112,7 @@ class SettingsStore(private val context: Context) {
             ttsApiKey = p[KEY_TTS_API_KEY].orEmpty(),
             ttsCertificateTrust = p[KEY_TTS_CERTIFICATE_TRUST].toEnum(CertificateTrustMode.System),
             ttsCustomCertificate = p[KEY_TTS_CUSTOM_CERTIFICATE].orEmpty(),
+            ttsAllowInsecureHttp = p[KEY_TTS_ALLOW_INSECURE_HTTP] ?: false,
             translationEngine = p[KEY_TRANSLATION_ENGINE].toEnum(TranslationEngine.Google),
             translationTarget = p[KEY_TRANSLATION_TARGET].toEnum(TranslationLanguage.Russian),
             deeplApiKey = p[KEY_DEEPL_API_KEY].orEmpty(),
@@ -93,6 +120,7 @@ class SettingsStore(private val context: Context) {
             yandexFolderId = p[KEY_YANDEX_FOLDER_ID].orEmpty(),
             libreTranslateUrl = p[KEY_LIBRE_TRANSLATE_URL].orEmpty(),
             libreTranslateApiKey = p[KEY_LIBRE_TRANSLATE_API_KEY].orEmpty(),
+            libreAllowInsecureHttp = p[KEY_LIBRE_ALLOW_INSECURE_HTTP] ?: false,
             rsvpWpm = (p[KEY_RSVP_WPM] ?: 250).coerceIn(100, 1000),
             rsvpFontSizeSp = (p[KEY_RSVP_FONT_SIZE] ?: 34f).coerceIn(16f, 72f),
             rsvpFont = p[KEY_RSVP_FONT].toEnum(ReaderFont.Sans),
@@ -326,6 +354,10 @@ class SettingsStore(private val context: Context) {
         context.readerDataStore.edit { it[KEY_TTS_CUSTOM_CERTIFICATE] = value }
     }
 
+    suspend fun updateTtsAllowInsecureHttp(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_TTS_ALLOW_INSECURE_HTTP] = enabled }
+    }
+
     suspend fun updateTranslationEngine(engine: TranslationEngine) {
         context.readerDataStore.edit { it[KEY_TRANSLATION_ENGINE] = engine.name }
     }
@@ -352,6 +384,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateLibreTranslateApiKey(key: String) {
         context.readerDataStore.edit { it[KEY_LIBRE_TRANSLATE_API_KEY] = key.trim() }
+    }
+
+    suspend fun updateLibreAllowInsecureHttp(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_LIBRE_ALLOW_INSECURE_HTTP] = enabled }
     }
 
     suspend fun updateNoteDisplay(value: NoteDisplay) {
@@ -566,7 +602,8 @@ class SettingsStore(private val context: Context) {
             val name = key.name
             if (!SyncKeys.isSyncableSettingKey(name)) return@mapNotNull null
             if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@mapNotNull null
-            name to SyncSettingsCodec.encode(value)
+            val encoded = SyncSettingsCodec.encode(value)
+            name to if (includeCredentials) storageToPlain(name, encoded) else encoded
         }.toMap()
     }
 
@@ -589,16 +626,23 @@ class SettingsStore(private val context: Context) {
                 val name = key.name
                 if (!SyncKeys.isSyncableSettingKey(name)) return@mapNotNull null
                 if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@mapNotNull null
-                name to SyncSettingsCodec.encode(value)
+                val encoded = SyncSettingsCodec.encode(value)
+                name to if (includeCredentials) storageToPlain(name, encoded) else encoded
             }.toMap()
             val base = prefs[KEY_SYNC_BASE]?.let { raw ->
-                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+                runCatchingLogged("SettingsSync", "Не удалось прочитать базу слияния настроек") {
+                    json.decodeFromString<Map<String, String>>(raw)
+                }.getOrDefault(emptyMap())
             }.orEmpty().filterKeys { name ->
                 SyncKeys.isSyncableSettingKey(name) &&
                     (includeCredentials || !SyncKeys.isCredentialKey(name))
+            }.mapValues { (name, encoded) ->
+                if (includeCredentials) storageToPlain(name, encoded) else encoded
             }
             val seen = prefs[KEY_SYNC_SEEN]?.let { raw ->
-                runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrDefault(emptyMap())
+                runCatchingLogged("SettingsSync", "Не удалось прочитать метки синхронизации настроек") {
+                    json.decodeFromString<Map<String, Long>>(raw)
+                }.getOrDefault(emptyMap())
             }.orEmpty()
             val remotes = remoteSnapshots.map { snapshot ->
                 snapshot.copy(
@@ -611,7 +655,12 @@ class SettingsStore(private val context: Context) {
             val (newMerged, newSeen) = SyncMerge.mergeSettingsSnapshots(base, local, seen, remotes)
             merged = newMerged
             applySyncedSettings(prefs, newMerged, includeCredentials)
-            prefs[KEY_SYNC_BASE] = json.encodeToString(newMerged)
+            // В базе слияния пароли тоже храним только зашифрованными.
+            prefs[KEY_SYNC_BASE] = json.encodeToString(
+                newMerged.mapValues { (name, encoded) ->
+                    if (includeCredentials) plainToStorage(name, encoded) else encoded
+                },
+            )
             prefs[KEY_SYNC_SEEN] = json.encodeToString(newSeen)
         }
         return merged
@@ -635,7 +684,8 @@ class SettingsStore(private val context: Context) {
         values.forEach { (name, encoded) ->
             if (!SyncKeys.isSyncableSettingKey(name)) return@forEach
             if (!includeCredentials && SyncKeys.isCredentialKey(name)) return@forEach
-            when (val decoded = SyncSettingsCodec.decode(encoded)) {
+            val stored = if (includeCredentials) plainToStorage(name, encoded) else encoded
+            when (val decoded = SyncSettingsCodec.decode(stored)) {
                 is Boolean -> prefs[booleanPreferencesKey(name)] = decoded
                 is Int -> prefs[intPreferencesKey(name)] = decoded
                 is Long -> prefs[longPreferencesKey(name)] = decoded
@@ -650,12 +700,17 @@ class SettingsStore(private val context: Context) {
     /** База последней синхронизации настроек для трёхстороннего слияния. */
     suspend fun syncSettingsBase(): Map<String, String> {
         val raw = context.readerDataStore.data.first()[KEY_SYNC_BASE] ?: return emptyMap()
-        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        return runCatchingLogged("SettingsSync", "Не удалось прочитать базу слияния настроек") {
+            json.decodeFromString<Map<String, String>>(raw)
+        }.getOrDefault(emptyMap())
+            .mapValues { (name, encoded) -> storageToPlain(name, encoded) }
     }
 
     suspend fun saveSyncSettingsBase(base: Map<String, String>) {
         context.readerDataStore.edit { prefs ->
-            prefs[KEY_SYNC_BASE] = json.encodeToString(base)
+            prefs[KEY_SYNC_BASE] = json.encodeToString(
+                base.mapValues { (name, encoded) -> plainToStorage(name, encoded) },
+            )
         }
     }
 
@@ -760,6 +815,7 @@ class SettingsStore(private val context: Context) {
         val KEY_TTS_API_KEY = stringPreferencesKey("tts_api_key")
         val KEY_TTS_CERTIFICATE_TRUST = stringPreferencesKey("tts_certificate_trust")
         val KEY_TTS_CUSTOM_CERTIFICATE = stringPreferencesKey("tts_custom_certificate")
+        val KEY_TTS_ALLOW_INSECURE_HTTP = booleanPreferencesKey("tts_allow_insecure_http")
         val KEY_TRANSLATION_ENGINE = stringPreferencesKey("translation_engine")
         val KEY_TRANSLATION_TARGET = stringPreferencesKey("translation_target")
         val KEY_DEEPL_API_KEY = stringPreferencesKey("deepl_api_key")
@@ -767,6 +823,7 @@ class SettingsStore(private val context: Context) {
         val KEY_YANDEX_FOLDER_ID = stringPreferencesKey("yandex_folder_id")
         val KEY_LIBRE_TRANSLATE_URL = stringPreferencesKey("libre_translate_url")
         val KEY_LIBRE_TRANSLATE_API_KEY = stringPreferencesKey("libre_translate_api_key")
+        val KEY_LIBRE_ALLOW_INSECURE_HTTP = booleanPreferencesKey("libre_allow_insecure_http")
         val KEY_RSVP_WPM = intPreferencesKey("rsvp_wpm")
         val KEY_RSVP_FONT_SIZE = floatPreferencesKey("rsvp_font_size")
         val KEY_RSVP_FONT = stringPreferencesKey("rsvp_font")

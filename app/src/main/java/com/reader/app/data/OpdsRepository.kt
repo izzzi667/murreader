@@ -7,7 +7,9 @@ import com.reader.app.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -24,13 +26,14 @@ class OpdsRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val library = LibraryRepository.get(context)
     private val client = OpdsClient()
+    private val vault = SecretVault(context.applicationContext, SecretVault.OPDS_PASSWORD_ALIAS)
 
     /** Шаблоны поиска по адресу OpenSearch-описания: не запрашиваем их каждый раз. */
     private val searchTemplates = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    fun catalogs(): Flow<List<OpdsCatalog>> = context.readerDataStore.data.map { prefs ->
-        decodeCatalogs(prefs[KEY_CATALOGS])
-    }
+    fun catalogs(): Flow<List<OpdsCatalog>> = context.readerDataStore.data
+        .map { prefs -> decodeCatalogs(prefs[KEY_CATALOGS]) }
+        .onStart { migrateLegacyPasswords() }
 
     /** Добавляет или обновляет каталог (id пустой — значит новый). */
     suspend fun saveCatalog(catalog: OpdsCatalog): OpdsCatalog {
@@ -48,14 +51,25 @@ class OpdsRepository(private val context: Context) {
             } else {
                 existing + normalized
             }
-            prefs[KEY_CATALOGS] = json.encodeToString(updated)
+            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(updated, vault::encrypt)
         }
         return normalized
     }
 
     suspend fun deleteCatalog(id: String) {
         context.readerDataStore.edit { prefs ->
-            prefs[KEY_CATALOGS] = json.encodeToString(decodeCatalogs(prefs[KEY_CATALOGS]).filterNot { it.id == id })
+            val updated = decodeCatalogs(prefs[KEY_CATALOGS]).filterNot { it.id == id }
+            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(updated, vault::encrypt)
+        }
+    }
+
+    /** Переносит открытые пароли старых каталогов в SecretVault. */
+    private suspend fun migrateLegacyPasswords() {
+        val raw = context.readerDataStore.data.first()[KEY_CATALOGS] ?: return
+        val (catalogs, legacy) = SecretJson.decodeOpds(raw, vault::decrypt)
+        if (!legacy) return
+        context.readerDataStore.edit { prefs ->
+            prefs[KEY_CATALOGS] = SecretJson.encodeOpds(catalogs, vault::encrypt)
         }
     }
 
@@ -83,6 +97,7 @@ class OpdsRepository(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // Намеренно молча: обложка необязательна и не должна ломать список каталога.
                 null
             }
         }
@@ -124,6 +139,7 @@ class OpdsRepository(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // Намеренно молча: догрузка обложки best-effort после добавления книги.
                 return@withContext null
             }
             try {
@@ -131,6 +147,7 @@ class OpdsRepository(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // Намеренно молча: ошибка сохранения обложки не отменяет импорт книги.
                 null
             }
         }
@@ -140,7 +157,7 @@ class OpdsRepository(private val context: Context) {
             // Пока пользователь ничего не менял, в списке есть каталог по умолчанию.
             listOf(DEFAULT_CATALOG)
         } else {
-            runCatching { json.decodeFromString<List<OpdsCatalog>>(raw) }.getOrDefault(emptyList())
+            SecretJson.decodeOpds(raw, vault::decrypt).first
         }
 
     /** Без схемы адрес бесполезен: по умолчанию считаем, что это https. */
@@ -167,11 +184,14 @@ class OpdsRepository(private val context: Context) {
         /** Ключ DataStore со списком каталогов в JSON. */
         val KEY_CATALOGS = stringPreferencesKey("opds_catalogs")
 
-        /** Каталог OPDS по умолчанию — Библиотека Максима Мошкова. */
+        /**
+         * Каталог OPDS по умолчанию — Библиотека Максима Мошкова.
+         * lib.ru отдаёт OPDS и по HTTPS, поэтому используется защищённый адрес.
+         */
         val DEFAULT_CATALOG = OpdsCatalog(
             id = "lib-ru-moshkov",
             name = "Библиотека Максима Мошкова",
-            url = "http://lib.ru/opds/",
+            url = "https://lib.ru/opds/",
         )
     }
 }

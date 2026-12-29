@@ -15,9 +15,10 @@ import javax.crypto.spec.GCMParameterSpec
  * шифрует его ключом Android Keystore (AES-256-GCM), поэтому в DataStore
  * пароль не лежит открытым текстом и не попадает в резервные копии как есть.
  */
-class SecretVault(private val context: Context) {
-
-    private val alias = "murreader_drive_sync_password"
+class SecretVault(
+    private val context: Context,
+    private val alias: String = DRIVE_PASSWORD_ALIAS,
+) {
 
     fun encrypt(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -66,8 +67,12 @@ class SecretVault(private val context: Context) {
         return generator.generateKey()
     }
 
-    private companion object {
-        const val PROVIDER = "AndroidKeyStore"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
+    companion object {
+        const val DRIVE_PASSWORD_ALIAS = "murreader_drive_sync_password"
+        const val KOSYNC_PASSWORD_ALIAS = "murreader_kosync_password"
+        const val OPDS_PASSWORD_ALIAS = "murreader_opds_passwords"
+
+        private const val PROVIDER = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

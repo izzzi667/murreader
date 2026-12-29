@@ -93,7 +93,7 @@ data class DesktopSettings(
         OpdsCatalog(
             id = "lib-ru-moshkov",
             name = "Библиотека Максима Мошкова",
-            url = "http://lib.ru/opds/",
+            url = "https://lib.ru/opds/",
         ),
     ),
     val kosync: KosyncSettings = KosyncSettings(),
@@ -195,11 +195,12 @@ class DesktopSettingsStore(private val file: File = AppDirs.settingsFile) {
 
     @Synchronized
     private fun save(settings: DesktopSettings) {
-        runCatching {
+        com.reader.app.data.runCatchingLogged("DesktopSettings", "Не удалось сохранить settings.json") {
             file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(DesktopSecretStore.protect(settings)))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            com.reader.app.data.AtomicFiles.writeText(
+                file,
+                json.encodeToString(DesktopSecretStore.protect(settings)),
+            )
             restrictToOwner(file)
         }
     }
@@ -303,11 +304,8 @@ class DesktopProgressStore(private val file: File = AppDirs.progressFile) {
 
     @Synchronized
     private fun persist() {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(_all.value))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        com.reader.app.data.runCatchingLogged("DesktopProgress", "Не удалось сохранить progress.json") {
+            com.reader.app.data.AtomicFiles.writeText(file, json.encodeToString(_all.value))
             restrictToOwner(file)
         }
     }
@@ -429,11 +427,8 @@ class DesktopNotesStore(private val file: File = AppDirs.notesFile) {
     @Synchronized
     private fun persist() {
         val data = _data.value
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(data))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        com.reader.app.data.runCatchingLogged("DesktopNotes", "Не удалось сохранить notes.json") {
+            com.reader.app.data.AtomicFiles.writeText(file, json.encodeToString(data))
             restrictToOwner(file)
         }
     }
@@ -572,11 +567,8 @@ class DesktopLibrary(
     }
 
     private fun writeTombstones() {
-        runCatching {
-            tombstonesFile.parentFile?.mkdirs()
-            val tmp = File(tombstonesFile.parentFile, "${tombstonesFile.name}.tmp")
-            tmp.writeText(json.encodeToString(tombstonesCache))
-            Files.move(tmp.toPath(), tombstonesFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        com.reader.app.data.runCatchingLogged("DesktopNotes", "Не удалось сохранить tombstones.json") {
+            com.reader.app.data.AtomicFiles.writeText(tombstonesFile, json.encodeToString(tombstonesCache))
             restrictToOwner(tombstonesFile)
         }
     }
@@ -650,9 +642,9 @@ class DesktopLibrary(
     fun writeBookFile(book: Book, source: File) {
         booksDir.mkdirs()
         val target = booksFile(book)
-        val tmp = File(booksDir, "${target.name}.tmp")
-        source.copyTo(tmp, overwrite = true)
-        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        com.reader.app.data.AtomicFiles.write(target) { output ->
+            source.inputStream().use { input -> input.copyTo(output) }
+        }
     }
 
     /** Записывает файл обложки с другим устройств. */
@@ -660,9 +652,7 @@ class DesktopLibrary(
     fun writeCoverFile(name: String, bytes: ByteArray) {
         coversDir.mkdirs()
         val target = coverFileByName(name)
-        val tmp = File(coversDir, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        com.reader.app.data.AtomicFiles.writeBytes(target, bytes)
         restrictToOwner(target)
     }
 
@@ -696,7 +686,11 @@ class DesktopLibrary(
         readIndexFile(indexFile)?.let { return it }
         readIndexFile(backupFile)?.let { return it }
         val recovered = rebuildIndex()
-        if (recovered.isNotEmpty()) runCatching { writeIndex(recovered) }
+        if (recovered.isNotEmpty()) {
+            com.reader.app.data.runCatchingLogged("DesktopLibrary", "Не удалось сохранить восстановленный индекс") {
+                writeIndex(recovered)
+            }
+        }
         return recovered
     }
 
@@ -721,17 +715,12 @@ class DesktopLibrary(
     private fun writeIndex(books: List<Book>) {
         booksDir.mkdirs()
         val text = json.encodeToString(books)
-        val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
-        tmp.writeText(text)
         if (indexFile.exists() && readIndexFile(indexFile) != null) {
-            runCatching { indexFile.copyTo(backupFile, overwrite = true) }
+            com.reader.app.data.runCatchingLogged("DesktopLibrary", "Не удалось обновить library.json.bak") {
+                com.reader.app.data.AtomicFiles.writeBytes(backupFile, indexFile.readBytes())
+            }
         }
-        try {
-            Files.move(tmp.toPath(), indexFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Exception) {
-            indexFile.writeText(text)
-            tmp.delete()
-        }
+        com.reader.app.data.AtomicFiles.writeText(indexFile, text)
         restrictToOwner(indexFile)
     }
 

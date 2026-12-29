@@ -114,6 +114,8 @@ data class ReaderSettings(
     val ttsCertificateTrust: CertificateTrustMode = CertificateTrustMode.System,
     /** SHA-256 отпечаток или PEM своего CA для Silero в режиме Custom. */
     val ttsCustomCertificate: String = "",
+    /** Пользователь явно разрешил HTTP для сервера Silero (ключ и текст идут открыто). */
+    val ttsAllowInsecureHttp: Boolean = false,
     /** Сервис перевода выделенного фрагмента. */
     val translationEngine: TranslationEngine = TranslationEngine.Google,
     /** Язык, на который переводится выделенный текст. */
@@ -128,6 +130,8 @@ data class ReaderSettings(
     val libreTranslateUrl: String = "",
     /** Ключ API LibreTranslate, если сервер его требует. */
     val libreTranslateApiKey: String = "",
+    /** Пользователь явно разрешил HTTP для сервера LibreTranslate. */
+    val libreAllowInsecureHttp: Boolean = false,
     /** Скорость RSVP-режима: слов в минуту. */
     val rsvpWpm: Int = 250,
     /** Размер шрифта слова в RSVP-режиме, sp. */

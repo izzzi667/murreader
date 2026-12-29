@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import com.reader.app.parser.TocEntry
 
 object TxtParser {
 
@@ -32,12 +33,47 @@ object TxtParser {
         }
         flush()
 
+        // Крупный TXT иначе становится одной гигантской главой и измеряется целиком
+        // при постраничной вёрстке. Режем его на главы по границам абзацев.
+        val chapters = mutableListOf<ParsedBook.Chapter>()
+        var current = mutableListOf<String>()
+        var chars = 0
+        fun flushChapter() {
+            if (current.isNotEmpty()) {
+                chapters += ParsedBook.Chapter(title = null, paragraphs = current)
+                current = mutableListOf()
+                chars = 0
+            }
+        }
+        for (paragraph in paragraphs) {
+            if (current.isNotEmpty() && chars + paragraph.length > CHAPTER_TARGET_CHARS) {
+                flushChapter()
+            }
+            current += paragraph
+            chars += paragraph.length
+        }
+        flushChapter()
+        if (chapters.isEmpty()) {
+            chapters += ParsedBook.Chapter(title = null, paragraphs = emptyList())
+        }
+
         return ParsedBook(
             title = fallbackTitle,
             author = null,
-            chapters = listOf(ParsedBook.Chapter(title = null, paragraphs = paragraphs)),
+            chapters = chapters,
+            toc = chapters.mapIndexedNotNull { index, _ ->
+                if (index == 0) null else TocEntry(
+                    title = "Часть ${index + 1}",
+                    chapterIndex = index,
+                    paragraphIndex = 0,
+                    depth = 0,
+                )
+            },
         )
     }
+
+    /** Максимальный объём текста в одной главе TXT: ограничивает память при вёрстке. */
+    internal const val CHAPTER_TARGET_CHARS = 40_000
 
     private fun decode(bytes: ByteArray): String {
         if (bytes.size >= 3 &&

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.reader.app.R
+import com.reader.app.data.NetworkPolicy
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.TranslationClient
 import com.reader.app.data.TranslationEngine
@@ -383,6 +385,20 @@ fun TranslationSettingsSection(settings: ReaderSettings, actions: SettingsAction
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (NetworkPolicy.requiresInsecureConfirmation(libreUrl)) {
+                    Text(
+                        stringResource(R.string.network_http_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = settings.libreAllowInsecureHttp,
+                            onCheckedChange = actions::setLibreAllowInsecureHttp,
+                        )
+                        Text(stringResource(R.string.network_http_confirm))
+                    }
+                }
                 SecretField(
                     value = libreKey,
                     onValueChange = { libreKey = it },

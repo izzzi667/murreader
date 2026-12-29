@@ -6,6 +6,7 @@ import com.reader.app.data.DriveClient
 import com.reader.app.data.DriveHttpException
 import com.reader.app.data.DriveSyncCrypto
 import com.reader.app.data.DriveSyncFile
+import com.reader.app.data.DriveSyncProtocol
 import com.reader.app.data.KosyncChecksum
 import com.reader.app.data.KosyncDocument
 import com.reader.app.data.LibrarySnapshot
@@ -389,7 +390,7 @@ class DriveSync(
     ) {
         val books = library.books.value
         val docMap = books.associate { it.id to documentIds(it) }
-        val remotes = readPayloads(client, files, KIND_PROGRESS, deviceId, password)
+        val remotes = readPayloads(client, files, DriveSyncProtocol.KIND_PROGRESS, deviceId, password)
             .mapNotNull { payload ->
                 try {
                     decodeOrThrow<ProgressSnapshot>(payload, "прогресс")
@@ -445,57 +446,18 @@ class DriveSync(
         uploadText(
             client,
             files,
-            KIND_PROGRESS,
+            DriveSyncProtocol.KIND_PROGRESS,
             json.encodeToString(ProgressSnapshot(records)),
             deviceId,
             password,
         )
     }
 
-    /**
-     * Объединяет записи прогресса, считая одной книгой записи с общим id книги
-     * или общим хэшем документа (у Android и десктопа разные локальные id).
-     */
+    /** Делегат общего протокола: слияние записей прогресса одинаково на Android и десктопе. */
     internal fun mergeProgressRecords(
         local: List<SyncProgressRecord>,
         remotes: List<List<SyncProgressRecord>>,
-    ): List<SyncProgressRecord> {
-        val all = local + remotes.flatten()
-        if (all.isEmpty()) return emptyList()
-        val parent = IntArray(all.size) { it }
-        fun find(index: Int): Int {
-            var current = index
-            while (parent[current] != current) current = parent[current]
-            var compress = index
-            while (parent[compress] != compress) {
-                val next = parent[compress]
-                parent[compress] = current
-                compress = next
-            }
-            return current
-        }
-        for (i in all.indices) {
-            for (j in i + 1 until all.size) {
-                if (SyncMerge.progressMatches(all[i], all[j])) {
-                    val a = find(i)
-                    val b = find(j)
-                    if (a != b) parent[b] = a
-                }
-            }
-        }
-        return all.indices.groupBy(::find).values.map { indices ->
-            val group = indices.map { all[it] }
-            val newest = group.maxBy { it.updatedAt }
-            newest.copy(
-                documents = group.flatMap { it.documents }.distinct(),
-                scrollPosition = group.filter { it.scrollPosition != null }
-                    .maxByOrNull { it.updatedAt }?.scrollPosition,
-                pagePosition = group.filter { it.pagePosition != null }
-                    .maxByOrNull { it.updatedAt }?.pagePosition,
-                percent = newest.percent,
-            )
-        }
-    }
+    ): List<SyncProgressRecord> = DriveSyncProtocol.mergeProgressRecords(local, remotes)
 
     // -----------------------------------------------------------------------------------------
     // Настройки
@@ -512,7 +474,7 @@ class DriveSync(
         if (drive.syncCredentials && password.isNullOrEmpty()) {
             throw DriveSyncConfigException("Для синхронизации ключей и паролей задайте пароль шифрования")
         }
-        val remotes = readEnvelopeData(client, files, KIND_SETTINGS, deviceId, password)
+        val remotes = readEnvelopeData(client, files, DriveSyncProtocol.KIND_SETTINGS, deviceId, password)
             .mapNotNull { data ->
                 try {
                     val snapshot = decodeOrThrow<SettingsSnapshot>(data.payload, "настройки")
@@ -596,7 +558,7 @@ class DriveSync(
             backgroundFile(card)?.takeIf { it.isFile }?.let { it.name to DriveSyncCrypto.sha256Hex(it) }
         }.toMap()
 
-        val remotes = readPayloads(client, files, KIND_NOTES, deviceId, password)
+        val remotes = readPayloads(client, files, DriveSyncProtocol.KIND_NOTES, deviceId, password)
             .mapNotNull { payload ->
                 try {
                     decodeOrThrow<NotesSnapshot>(payload, "заметки")
@@ -769,7 +731,7 @@ class DriveSync(
         deviceId: String,
         password: String?,
     ) {
-        val remotes = readPayloads(client, files, KIND_STATS, deviceId, password)
+        val remotes = readPayloads(client, files, DriveSyncProtocol.KIND_STATS, deviceId, password)
             .mapNotNull { payload ->
                 try {
                     decodeOrThrow<StatsSnapshot>(payload, "статистика").progress
@@ -876,33 +838,21 @@ class DriveSync(
         return found
     }
 
-    /** Читает и расшифровывает чужие снапшоты нужного вида. */
+    /** Читает и расшифровывает чужие снапшоты нужного вида через общий протокол. */
     private fun readEnvelopeData(
         client: DriveClient,
         files: List<DriveSyncFile>,
         kind: String,
         deviceId: String,
         password: String?,
-    ): List<SyncEnvelopeData> = files
-        .filter {
-            it.name.startsWith("$FILE_PREFIX$kind.") &&
-                it.name.endsWith(".json") &&
-                it.name != "$FILE_PREFIX$kind.$deviceId.json"
-        }
-        .sortedBy { it.name }
-        .mapNotNull { file ->
-            try {
-                val envelope = DriveSyncCrypto.decodeEnvelope(client.downloadText(file.id))
-                val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
-                if (data.kind != kind) {
-                    throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
-                }
-                data
-            } catch (e: Exception) {
-                syncFailures += e
-                null
-            }
-        }
+    ): List<SyncEnvelopeData> = DriveSyncProtocol.readEnvelopeData(
+        files = files,
+        kind = kind,
+        deviceId = deviceId,
+        password = password,
+        downloadText = { client.downloadText(it) },
+        onError = { syncFailures += it },
+    )
 
     /** Читает и расшифровывает полезную нагрузку чужих снапшотов нужного вида. */
     private fun readPayloads(
@@ -911,7 +861,14 @@ class DriveSync(
         kind: String,
         deviceId: String,
         password: String?,
-    ): List<String> = readEnvelopeData(client, files, kind, deviceId, password).map { it.payload }
+    ): List<String> = DriveSyncProtocol.readPayloads(
+        files = files,
+        kind = kind,
+        deviceId = deviceId,
+        password = password,
+        downloadText = { client.downloadText(it) },
+        onError = { syncFailures += it },
+    )
 
     private fun documentIds(book: Book): List<String> {
         val file = library.booksFile(book)
@@ -920,8 +877,7 @@ class DriveSync(
         documentCache[book.id]?.takeIf { it.first == key }?.let { return it.second }
         // Пишем все варианты идентификаторов (содержимое и имя файла), чтобы книга
         // находилась независимо от выбранного способа опознания на Android.
-        val ids = (KosyncDocument.documentIds(book, file, KosyncChecksum.Content) +
-            KosyncDocument.documentIds(book, file, KosyncChecksum.FileName)).distinct()
+        val ids = DriveSyncProtocol.documentIds(book, file)
         documentCache[book.id] = key to ids
         return ids
     }
@@ -933,12 +889,12 @@ class DriveSync(
     }
 
     companion object {
-        const val FILE_PREFIX = "murreader."
-        private const val KIND_LIBRARY = "library"
-        private const val KIND_SETTINGS = "settings"
-        private const val KIND_PROGRESS = "progress"
-        private const val KIND_STATS = "stats"
-        private const val KIND_NOTES = "notes"
+        const val FILE_PREFIX = DriveSyncProtocol.FILE_PREFIX
+        private const val KIND_LIBRARY = DriveSyncProtocol.KIND_LIBRARY
+        private const val KIND_SETTINGS = DriveSyncProtocol.KIND_SETTINGS
+        private const val KIND_PROGRESS = DriveSyncProtocol.KIND_PROGRESS
+        private const val KIND_STATS = DriveSyncProtocol.KIND_STATS
+        private const val KIND_NOTES = DriveSyncProtocol.KIND_NOTES
         private const val PREFIX_BOOK = "murreader.book."
         private const val PREFIX_COVER = "murreader.cover."
         private const val PREFIX_CARD = "murreader.card."

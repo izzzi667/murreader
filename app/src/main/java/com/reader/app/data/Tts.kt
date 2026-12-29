@@ -61,6 +61,8 @@ class SileroTtsClient {
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
         /** Формат ответа сервера: mp3 (по умолчанию) или wav для десктопного плеера. */
         responseFormat: String = "mp3",
+        /** Пользователь явно разрешил HTTP для сервера. */
+        allowInsecureHttp: Boolean = false,
     ): ByteArray = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/speech",
@@ -70,6 +72,7 @@ class SileroTtsClient {
             customCertificate = customCertificate,
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = readTimeoutMs,
+            allowInsecureHttp = allowInsecureHttp,
         )
         try {
             connection.doOutput = true
@@ -110,6 +113,7 @@ class SileroTtsClient {
         apiKey: String = "",
         trustMode: CertificateTrustMode = CertificateTrustMode.System,
         customCertificate: String = "",
+        allowInsecureHttp: Boolean = false,
     ): List<String> = withContext(Dispatchers.IO) {
         val connection = open(
             url = "${normalizeBase(baseUrl)}/v1/audio/voices",
@@ -117,6 +121,7 @@ class SileroTtsClient {
             apiKey = apiKey,
             trustMode = trustMode,
             customCertificate = customCertificate,
+            allowInsecureHttp = allowInsecureHttp,
         )
         try {
             connection.setRequestProperty("Accept", "application/json")
@@ -151,8 +156,10 @@ class SileroTtsClient {
         customCertificate: String = "",
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
-    ): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        allowInsecureHttp: Boolean = false,
+    ): HttpURLConnection {
+        NetworkPolicy.requireAllowed(url, allowInsecureHttp)
+        return (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = connectTimeoutMs.coerceAtLeast(1)
             readTimeout = readTimeoutMs.coerceAtLeast(1)
@@ -163,6 +170,7 @@ class SileroTtsClient {
             // Проверка сертификата настраивается только для выбранного сервера Silero.
             CertificateTrust.apply(this, trustMode, customCertificate)
         }
+    }
 
     companion object {
         /** Голоса сервера по умолчанию: используются, пока список не загружен с сервера. */
@@ -310,6 +318,25 @@ fun speechChunkAt(text: String, offset: Int, maxChars: Int = 300): SpeechChunk? 
 }
 
 /** Озвучиваемый фрагмент: глава, абзац, смещение в абзаце и текст. */
+/**
+ * Атомарное состояние системного TTS: активный utterance, конец текущей фразы
+ * и смещение возобновления. Обновляется через `StateFlow.update { }` в одном месте.
+ */
+data class SystemTtsPlaybackState(
+    val utteranceId: String = "",
+    val chunkEnd: Int = 0,
+    val resumeOffset: Int = 0,
+) {
+    fun onSpoken(utteranceId: String, chunkEnd: Int, chunkStart: Int): SystemTtsPlaybackState =
+        copy(utteranceId = utteranceId, chunkEnd = chunkEnd, resumeOffset = chunkStart)
+
+    /** Пауза сбрасывает активную фразу, но сохраняет смещение для продолжения. */
+    fun onPaused(): SystemTtsPlaybackState = copy(utteranceId = "")
+
+    /** Смена фрагмента/главы сбрасывает и фразу, и позицию внутри текста. */
+    fun onSegmentChanged(): SystemTtsPlaybackState = SystemTtsPlaybackState()
+}
+
 data class TtsSegment(
     val chapterIndex: Int,
     val paragraphIndex: Int,

@@ -52,6 +52,7 @@ class SileroTtsClientTest {
             voice = "baya",
             speed = 1.25f,
             apiKey = "secret-key",
+            allowInsecureHttp = true,
         )
         assertEquals(4, audio.size)
         val request = requests.single()
@@ -63,8 +64,15 @@ class SileroTtsClientTest {
     }
 
     @Test
+    fun `http server requires explicit confirmation`() = runBlocking {
+        val error = runCatching { client.voices(baseUrl()) }.exceptionOrNull()
+        assertTrue("Ожидалась ошибка HTTP-политики, получено: $error", error is InsecureHttpException)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun `voices reads list and sends bearer token`() = runBlocking {
-        val voices = client.voices(baseUrl(), apiKey = "secret-key")
+        val voices = client.voices(baseUrl(), apiKey = "secret-key", allowInsecureHttp = true)
         assertEquals(listOf("aidar", "baya"), voices)
         val request = requests.single()
         assertEquals("GET", request.method)
@@ -74,7 +82,7 @@ class SileroTtsClientTest {
 
     @Test
     fun `blank api key does not send authorization header`() = runBlocking {
-        client.voices(baseUrl())
+        client.voices(baseUrl(), allowInsecureHttp = true)
         assertNull(requests.single().headers["authorization"])
     }
 
@@ -94,6 +102,7 @@ class SileroTtsClientTest {
                     speed = 1f,
                     connectTimeoutMs = 200,
                     readTimeoutMs = 150,
+                    allowInsecureHttp = true,
                 )
             }.exceptionOrNull()
             assertTrue("Ожидался таймаут, получено: $error", error is java.net.SocketTimeoutException)

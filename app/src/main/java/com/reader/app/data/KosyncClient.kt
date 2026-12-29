@@ -33,8 +33,13 @@ class KosyncClient(
 ) {
 
     /** Проверка логина и пароля; возвращает имя пользователя с сервера. */
-    fun authorize(serverUrl: String, username: String, userKey: String): String {
-        val text = request(serverUrl, "/users/auth", "GET", username, userKey)
+    fun authorize(
+        serverUrl: String,
+        username: String,
+        userKey: String,
+        allowInsecureHttp: Boolean = false,
+    ): String {
+        val text = request(serverUrl, "/users/auth", "GET", username, userKey, allowInsecureHttp = allowInsecureHttp)
         return jsonObject(text)?.text("username")?.takeIf { it.isNotBlank() } ?: username
     }
 
@@ -44,8 +49,16 @@ class KosyncClient(
         username: String,
         userKey: String,
         document: String,
+        allowInsecureHttp: Boolean = false,
     ): KosyncProgress? = try {
-        val text = request(serverUrl, "/syncs/progress/$document", "GET", username, userKey)
+        val text = request(
+            serverUrl,
+            "/syncs/progress/$document",
+            "GET",
+            username,
+            userKey,
+            allowInsecureHttp = allowInsecureHttp,
+        )
         parseProgress(text, document)
     } catch (e: KosyncHttpException) {
         if (e.code == 404) null else throw e
@@ -61,6 +74,7 @@ class KosyncClient(
         percentage: Float,
         device: String,
         deviceId: String,
+        allowInsecureHttp: Boolean = false,
     ): KosyncProgress {
         val body = buildJsonObject {
             put("document", document)
@@ -69,7 +83,15 @@ class KosyncClient(
             put("device", device)
             put("device_id", deviceId)
         }.toString()
-        val text = request(serverUrl, "/syncs/progress", "PUT", username, userKey, body)
+        val text = request(
+            serverUrl,
+            "/syncs/progress",
+            "PUT",
+            username,
+            userKey,
+            body,
+            allowInsecureHttp = allowInsecureHttp,
+        )
         return parseProgress(text, document).copy(
             progress = jsonObject(text)?.text("progress") ?: progress,
             percentage = jsonObject(text)?.number("percentage")?.toFloat() ?: percentage,
@@ -83,11 +105,15 @@ class KosyncClient(
         username: String,
         userKey: String,
         body: String? = null,
+        allowInsecureHttp: Boolean = false,
     ): String {
         val base = normalizeServerUrl(serverUrl)
         if (base.isBlank()) throw IOException("Не указан адрес сервера")
+        val url = base + path
+        // Пароль/ключ не должны уходить открытым текстом без явного подтверждения.
+        NetworkPolicy.requireAllowed(url, allowInsecureHttp)
         val origin = URI(base)
-        val connection = URL(base + path).openConnection() as HttpURLConnection
+        val connection = URL(url).openConnection() as HttpURLConnection
         // Не следуем редиректам автоматически: HttpURLConnection может переслать
         // X-Auth-Key на другой сервер или при переходе HTTPS → HTTP.
         connection.instanceFollowRedirects = false

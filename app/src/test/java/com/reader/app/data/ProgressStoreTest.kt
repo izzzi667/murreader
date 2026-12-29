@@ -1,6 +1,7 @@
 package com.reader.app.data
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -79,6 +80,30 @@ class ProgressStoreTest {
         File(dir, LocalProgressStore.BACKUP_NAME).writeText("тоже не json")
         val store = LocalProgressStore(dir)
         assertEquals(ProgressData(), store.load())
+    }
+
+    @Test
+    fun `повреждённый основной файл не затирает читаемый bak при сохранении`() = runBlocking {
+        val store = LocalProgressStore(dir)
+        store.save(sample)
+        val updated = sample.copy(
+            days = sample.days + ("2026-12-22" to DayStats(readSeconds = 900)),
+        )
+        // .bak теперь содержит sample, а основной файл повреждён.
+        store.save(updated)
+        File(dir, LocalProgressStore.FILE_NAME).writeText("{битый json")
+
+        val newer = updated.copy(resetAt = 99L)
+        store.save(newer)
+        assertEquals(newer, store.load())
+
+        // В .bak осталась последняя читаемая версия до повреждения (sample),
+        // а не повреждённый основной файл.
+        val backupBytes = File(dir, LocalProgressStore.BACKUP_NAME).readBytes()
+        File(dir, LocalProgressStore.FILE_NAME).writeText("{битый json")
+        assertEquals(sample, LocalProgressStore(dir).load())
+        assertEquals(sample, kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+            .decodeFromString<ProgressData>(backupBytes.decodeToString()))
     }
 
     @Test

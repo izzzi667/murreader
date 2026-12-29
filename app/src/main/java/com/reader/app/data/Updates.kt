@@ -181,11 +181,7 @@ class UpdateClient(
                     )
                 }
             }
-            target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
+            AtomicFiles.replace(temp, target)
             target
         } catch (e: UpdateException) {
             temp.delete()
@@ -194,6 +190,7 @@ class UpdateClient(
             temp.delete()
             throw UpdateException(UpdateErrorKind.Download, e.message, e)
         } catch (e: Throwable) {
+            // Ошибка пробрасывается вызывающему (UpdateException/отмена); здесь только чистим часть.
             temp.delete()
             throw e
         } finally {

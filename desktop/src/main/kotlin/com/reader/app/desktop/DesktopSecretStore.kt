@@ -57,6 +57,16 @@ internal object DesktopSecretStore {
         }.getOrDefault(value)
     }
 
+    private fun protectSecret(value: String): String = when {
+        value.isEmpty() || value.startsWith(PREFIX) -> value
+        else -> encrypt(value)
+    }
+
+    private fun unprotectSecret(value: String): String = when {
+        value.startsWith(PREFIX) -> decrypt(value)
+        else -> value
+    }
+
     fun decrypt(value: String): String {
         if (!value.startsWith(PREFIX)) return value
         return runCatching {
@@ -87,7 +97,7 @@ internal object DesktopSecretStore {
             settingsSyncBase = settings.drive.settingsSyncBase.mapValues { encrypt(it.value) },
         ),
         opdsCatalogs = settings.opdsCatalogs.map { catalog ->
-            catalog.copy(password = encrypt(catalog.password))
+            catalog.copy(password = protectSecret(catalog.password))
         },
     )
 
@@ -108,7 +118,7 @@ internal object DesktopSecretStore {
             settingsSyncBase = settings.drive.settingsSyncBase.mapValues { decrypt(it.value) },
         ),
         opdsCatalogs = settings.opdsCatalogs.map { catalog ->
-            catalog.copy(password = decrypt(catalog.password))
+            catalog.copy(password = unprotectSecret(catalog.password))
         },
     )
 }

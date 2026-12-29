@@ -323,7 +323,10 @@
     <string name="tls_mode_system_hint">Стандартная проверка сертификата системными центрами сертификации Android.</string>
     <string name="tls_mode_custom_hint">Вставьте SHA-256 отпечаток сервера (64 hex-символа) или PEM-сертификат своего CA.</string>
     <string name="tls_custom_label">Отпечаток SHA-256 или PEM CA</string>
-    <string name="tls_insecure_warning">Внимание: проверка сертификата отключена. Соединение уязвимо для перехвата — используйте только для доверенного сервера.</string>
+    <string name="tls_insecure_warning">Внимание: проверка цепочки сертификатов отключена (имя хоста всё ещё проверяется). Соединение уязвимо для перехвата — используйте только для доверенного сервера.</string>
+    <string name="network_http_warning">Адрес использует незашифрованный HTTP: пароли, ключи и данные передаются открытым текстом.</string>
+    <string name="network_http_password_warning">Адрес использует незашифрованный HTTP: пароль и данные передаются открытым текстом.</string>
+    <string name="network_http_confirm">Разрешить HTTP без шифрования</string>
     <string name="tts_allow_self_signed">Самоподписанный сертификат</string>
     <string name="tts_allow_self_signed_hint">Принимать самоподписанный HTTPS-сертификат этого сервера (только для Silero API).</string>
     <string name="tts_server_check">Проверить сервер</string>

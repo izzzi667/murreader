@@ -43,7 +43,7 @@ internal object DesktopSettingsSync {
     private val DEFAULT_OPDS_CATALOG = OpdsCatalog(
         id = "lib-ru-moshkov",
         name = "Библиотека Максима Мошкова",
-        url = "http://lib.ru/opds/",
+        url = "https://lib.ru/opds/",
     )
 
     /** Ключи, которые десктоп сам читает и записывает в формате Android. */
@@ -95,6 +95,7 @@ internal object DesktopSettingsSync {
         add("tts_api_key")
         add("tts_certificate_trust")
         add("tts_custom_certificate")
+        add("tts_allow_insecure_http")
         add("translation_engine")
         add("translation_target")
         add("deepl_api_key")
@@ -171,10 +172,12 @@ internal object DesktopSettingsSync {
         putIf("tts_server_url", reader.ttsServerUrl, defaults.ttsServerUrl)
         putIf("tts_certificate_trust", reader.ttsCertificateTrust.name, defaults.ttsCertificateTrust.name)
         putIf("tts_custom_certificate", reader.ttsCustomCertificate, defaults.ttsCustomCertificate)
+        putIf("tts_allow_insecure_http", reader.ttsAllowInsecureHttp, defaults.ttsAllowInsecureHttp)
         putIf("translation_engine", reader.translationEngine.name, defaults.translationEngine.name)
         putIf("translation_target", reader.translationTarget.name, defaults.translationTarget.name)
         putIf("yandex_folder_id", reader.yandexFolderId, defaults.yandexFolderId)
         putIf("libre_translate_url", reader.libreTranslateUrl, defaults.libreTranslateUrl)
+        putIf("libre_allow_insecure_http", reader.libreAllowInsecureHttp, defaults.libreAllowInsecureHttp)
         putIf("rsvp_wpm", reader.rsvpWpm, defaults.rsvpWpm)
         putIf("rsvp_font_size", reader.rsvpFontSizeSp, defaults.rsvpFontSizeSp)
         putIf("rsvp_font", reader.rsvpFont.name, defaults.rsvpFont.name)
@@ -268,10 +271,12 @@ internal object DesktopSettingsSync {
             ttsServerUrl = str("tts_server_url", defaults.ttsServerUrl),
             ttsCertificateTrust = enumOrDefault(raw("tts_certificate_trust"), defaults.ttsCertificateTrust),
             ttsCustomCertificate = str("tts_custom_certificate", defaults.ttsCustomCertificate),
+            ttsAllowInsecureHttp = bool("tts_allow_insecure_http", defaults.ttsAllowInsecureHttp),
             translationEngine = enumOrDefault(raw("translation_engine"), defaults.translationEngine),
             translationTarget = enumOrDefault(raw("translation_target"), defaults.translationTarget),
             yandexFolderId = str("yandex_folder_id", defaults.yandexFolderId),
             libreTranslateUrl = str("libre_translate_url", defaults.libreTranslateUrl),
+            libreAllowInsecureHttp = bool("libre_allow_insecure_http", defaults.libreAllowInsecureHttp),
             rsvpWpm = int("rsvp_wpm", defaults.rsvpWpm).coerceIn(100, 1000),
             rsvpFontSizeSp = float("rsvp_font_size", defaults.rsvpFontSizeSp).coerceIn(16f, 72f),
             rsvpFont = enumOrDefault(raw("rsvp_font"), defaults.rsvpFont),

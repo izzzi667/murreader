@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -74,6 +75,7 @@ import com.reader.app.data.AccentColor
 import com.reader.app.data.AppIconTheme
 import com.reader.app.data.AppOrientation
 import com.reader.app.data.CertificateTrustMode
+import com.reader.app.data.NetworkPolicy
 import com.reader.app.data.NoteDisplay
 import com.reader.app.data.PageTurn
 import com.reader.app.data.PaperTexture
@@ -221,6 +223,9 @@ interface SettingsActions {
     fun setTtsCustomCertificate(value: String) {
         settingsScope.launch { settingsStore.updateTtsCustomCertificate(value) }
     }
+    fun setTtsAllowInsecureHttp(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateTtsAllowInsecureHttp(enabled) }
+    }
     fun setTranslationEngine(engine: TranslationEngine) {
         settingsScope.launch { settingsStore.updateTranslationEngine(engine) }
     }
@@ -241,6 +246,9 @@ interface SettingsActions {
     }
     fun setLibreTranslateApiKey(key: String) {
         settingsScope.launch { settingsStore.updateLibreTranslateApiKey(key) }
+    }
+    fun setLibreAllowInsecureHttp(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateLibreAllowInsecureHttp(enabled) }
     }
 
     suspend fun exportBackup(uri: Uri): String
@@ -1117,6 +1125,20 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
             label = { Text(stringResource(R.string.tts_server)) },
             singleLine = true,
         )
+        if (NetworkPolicy.requiresInsecureConfirmation(serverUrl)) {
+            Text(
+                stringResource(R.string.network_http_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = settings.ttsAllowInsecureHttp,
+                    onCheckedChange = actions::setTtsAllowInsecureHttp,
+                )
+                Text(stringResource(R.string.network_http_confirm))
+            }
+        }
         OutlinedTextField(
             value = apiKey,
             onValueChange = {
@@ -1167,6 +1189,7 @@ private fun TtsSettingsTab(settings: ReaderSettings, actions: SettingsActions) {
                                 apiKey,
                                 settings.ttsCertificateTrust,
                                 customCertificate,
+                                settings.ttsAllowInsecureHttp,
                             )
                             sileroVoices = voices.ifEmpty { SileroTtsClient.DEFAULT_VOICES }
                             context.getString(R.string.tts_server_ok, voices.size)

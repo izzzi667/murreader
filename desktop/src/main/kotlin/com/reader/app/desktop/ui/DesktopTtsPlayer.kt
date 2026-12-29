@@ -308,6 +308,7 @@ class DesktopTtsPlayer(private val scope: CoroutineScope) {
                     trustMode = settings.ttsCertificateTrust,
                     customCertificate = settings.ttsCustomCertificate,
                     responseFormat = "wav",
+                    allowInsecureHttp = settings.ttsAllowInsecureHttp,
                 )
             } catch (e: Exception) {
                 if (attempt < SILERO_RETRIES - 1 && isRetryableTtsError(e)) {

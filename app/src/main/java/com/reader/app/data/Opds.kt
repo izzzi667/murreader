@@ -16,6 +16,8 @@ data class OpdsCatalog(
     val certificateTrust: CertificateTrustMode = CertificateTrustMode.System,
     /** SHA-256 отпечаток сертификата или PEM своего CA для режима Custom. */
     val customCertificate: String = "",
+    /** Пользователь осознанно подтвердил использование незашифрованного HTTP для каталога. */
+    val allowInsecureHttp: Boolean = false,
 )
 
 /** Одна страница OPDS-каталога (Atom-фид). */

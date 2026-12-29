@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,7 +133,9 @@ class UpdateController private constructor(
             } else {
                 _state.value = UpdateState.Idle
             }
-            runCatching { store.saveUpdateCheckAt(clock()) }
+            runCatchingLogged("Updates", "Не удалось сохранить время проверки обновлений") {
+                store.saveUpdateCheckAt(clock())
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -240,6 +243,17 @@ class UpdateController private constructor(
         _state.value = UpdateState.Idle
     }
 
+    /**
+     * Полностью останавливает контроллер (отменяет задания и scope).
+     * Синглтон [get] живёт весь процесс; метод нужен тестам/явному завершению.
+     */
+    fun shutdown() {
+        job?.cancel()
+        job = null
+        scope.cancel()
+        _state.value = UpdateState.Idle
+    }
+
     private fun installFile(release: ReleaseInfo, current: String, file: File) {
         if (!canInstallPackages()) {
             _state.value = UpdateState.NeedsPermission(release, current, file)
@@ -321,6 +335,8 @@ class UpdateController private constructor(
         @Volatile
         private var instance: UpdateController? = null
 
+        // Синглтон живёт весь процесс: общий для диалога и вкладки настроек;
+        // scope отменяется только явным shutdown(), а не закрытием диалога.
         fun get(context: Context): UpdateController =
             instance ?: synchronized(this) {
                 instance ?: UpdateController(

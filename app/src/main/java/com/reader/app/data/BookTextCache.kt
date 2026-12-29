@@ -10,8 +10,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-// Версия 12: inline-форматирование и титульный блок книги (front matter).
-private const val TEXT_CACHE_VERSION = 12
+// Версия 13: крупный TXT разбивается на главы по границам абзацев.
+private const val TEXT_CACHE_VERSION = 13
 private const val TEXT_CACHE_MAGIC = 0x4D555252 // "MURR"
 
 /** Отпечаток книги для кэша текста: файл книги и версия формата. */
@@ -29,9 +29,12 @@ internal fun textCacheFingerprint(bookId: String, fileSize: Long, fileModified: 
  */
 class BookTextCache(private val dir: File) {
 
-    fun read(bookId: String, fingerprint: String): ParsedBook? = runCatching {
+    fun read(bookId: String, fingerprint: String): ParsedBook? = runCatchingLogged(
+        "BookTextCache",
+        "Не удалось прочитать кэш текста $bookId",
+    ) {
         val file = fileFor(bookId, fingerprint)
-        if (!file.exists()) return null
+        if (!file.exists()) return@runCatchingLogged null
         DataInputStream(file.inputStream().buffered()).use { input ->
             if (input.readInt() != TEXT_CACHE_MAGIC) return null
             if (input.readInt() != TEXT_CACHE_VERSION) return null
@@ -95,7 +98,7 @@ class BookTextCache(private val dir: File) {
     }.getOrNull()
 
     fun write(bookId: String, fingerprint: String, book: ParsedBook) {
-        runCatching {
+        runCatchingLogged("BookTextCache", "Не удалось записать кэш текста $bookId") {
             dir.mkdirs()
             DataOutputStream(fileFor(bookId, fingerprint).outputStream().buffered()).use { out ->
                 out.writeInt(TEXT_CACHE_MAGIC)

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  По умолчанию незашифрованный HTTP запрещён платформой Android.
+  Пользовательские адреса проверяются дополнительно в NetworkPolicy:
+  HTTP допускается только после явного подтверждения пользователя.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

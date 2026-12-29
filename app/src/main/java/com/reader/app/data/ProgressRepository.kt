@@ -5,6 +5,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,20 +51,23 @@ class LocalProgressStore(private val dir: File) : ProgressStore {
 
     private fun read(target: File): ProgressData? {
         if (!target.isFile) return null
-        return runCatching { json.decodeFromString<ProgressData>(target.readText()) }.getOrNull()
+        return runCatchingLogged("ProgressStore", "Не удалось прочитать ${target.name}") {
+            json.decodeFromString<ProgressData>(target.readText())
+        }.getOrNull()
     }
 
     override suspend fun save(data: ProgressData) = withContext(Dispatchers.IO) {
         if (!dir.exists()) dir.mkdirs()
         val target = file()
-        val temp = File(dir, "$FILE_NAME.tmp")
         val text = json.encodeToString(data)
-        temp.writeText(text)
-        if (target.isFile) runCatching { target.copyTo(backupFile(), overwrite = true) }
-        if (!temp.renameTo(target)) {
-            target.writeText(text)
-            temp.delete()
+        // Резервную копию обновляем только из читаемого основного файла:
+        // повреждённый файл не должен затирать последнюю хорошую версию.
+        if (target.isFile && read(target) != null) {
+            runCatchingLogged("ProgressStore", "Не удалось обновить резервную копию статистики") {
+                AtomicFiles.writeBytes(backupFile(), target.readBytes())
+            }
         }
+        AtomicFiles.writeText(target, text)
     }
 
     companion object {
@@ -122,6 +126,14 @@ class ReadingStatsRepository private constructor(
                 mutex.withLock { flushTimeLocked() }
             }
         }
+    }
+
+    /**
+     * Останавливает фоновый тик и запись статистики. Нужен тестам и явному
+     * завершению владельца; синглтон [get] живёт весь процесс и не закрывается.
+     */
+    fun close() {
+        scope.cancel()
     }
 
     // ---------- Чтение ----------
@@ -413,6 +425,8 @@ class ReadingStatsRepository private constructor(
         @Volatile
         private var instance: ReadingStatsRepository? = null
 
+        // Синглтон живёт весь процесс: его scope не отменяется при закрытии экранов,
+        // иначе статистика и таймер сна перестали бы работать после возврата в приложение.
         fun get(context: Context): ReadingStatsRepository =
             instance ?: synchronized(this) {
                 instance ?: ReadingStatsRepository(

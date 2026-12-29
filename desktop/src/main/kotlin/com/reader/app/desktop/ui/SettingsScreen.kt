@@ -75,8 +75,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal const val DESKTOP_VERSION = "1.0.0"
-
 /** Полные настройки десктопного приложения по вкладкам, как в Android-версии. */
 @Composable
 fun SettingsScreen(state: AppState, onBack: (() -> Unit)? = null) {
@@ -495,6 +493,24 @@ private fun SyncSettings(state: AppState) {
     SettingTextField("Адрес сервера", kosync.serverUrl) { value ->
         state.updateSettings { it.copy(kosync = kosync.copy(serverUrl = value)) }
     }
+    if (com.reader.app.data.NetworkPolicy.requiresInsecureConfirmation(kosync.serverUrl)) {
+        Text(
+            "Внимание: пароль KOSync будет передаваться по незашифрованному HTTP.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        SettingRow("Разрешить HTTP без шифрования") {
+            FilterChip(
+                selected = kosync.allowInsecureHttp,
+                onClick = {
+                    state.updateSettings {
+                        it.copy(kosync = kosync.copy(allowInsecureHttp = !kosync.allowInsecureHttp))
+                    }
+                },
+                label = { Text(if (kosync.allowInsecureHttp) "Да" else "Нет") },
+            )
+        }
+    }
     SettingTextField("Логин", kosync.username) { value ->
         state.updateSettings { it.copy(kosync = kosync.copy(username = value)) }
     }
@@ -531,7 +547,14 @@ private fun SyncSettings(state: AppState) {
             enabled = kosync.configured,
             onClick = {
                 scope.launch {
-                    runCatching { state.kosync.authorize(kosync.serverUrl, kosync.username, kosync.password) }
+                    runCatching {
+                        state.kosync.authorize(
+                            kosync.serverUrl,
+                            kosync.username,
+                            kosync.password,
+                            kosync.allowInsecureHttp,
+                        )
+                    }
                         .onSuccess { state.showMessage("Подключение есть: $it") }
                         .onFailure { state.showMessage("Ошибка: ${it.message}") }
                 }
@@ -792,6 +815,22 @@ private fun TtsSettings(state: AppState) {
         SettingTextField("API-ключ", settings.ttsApiKey, password = true) { value ->
             state.updateReader { it.copy(ttsApiKey = value) }
         }
+        if (com.reader.app.data.NetworkPolicy.requiresInsecureConfirmation(settings.ttsServerUrl)) {
+            Text(
+                "Внимание: HTTP передаёт API-ключ и текст открытым текстом.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            SettingRow("Разрешить HTTP без шифрования") {
+                FilterChip(
+                    selected = settings.ttsAllowInsecureHttp,
+                    onClick = {
+                        state.updateReader { it.copy(ttsAllowInsecureHttp = !settings.ttsAllowInsecureHttp) }
+                    },
+                    label = { Text(if (settings.ttsAllowInsecureHttp) "Да" else "Нет") },
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 enabled = !checking && settings.ttsServerUrl.isNotBlank(),
@@ -806,6 +845,7 @@ private fun TtsSettings(state: AppState) {
                                     settings.ttsApiKey,
                                     settings.ttsCertificateTrust,
                                     settings.ttsCustomCertificate,
+                                    settings.ttsAllowInsecureHttp,
                                 )
                             }
                         }.fold(
@@ -982,6 +1022,22 @@ private fun ServicesSettings(state: AppState) {
         TranslationEngine.LibreTranslate -> {
             SettingTextField("Адрес сервера", settings.libreTranslateUrl) { value ->
                 state.updateReader { it.copy(libreTranslateUrl = value) }
+            }
+            if (com.reader.app.data.NetworkPolicy.requiresInsecureConfirmation(settings.libreTranslateUrl)) {
+                Text(
+                    "Внимание: запросы и ключ LibreTranslate будут передаваться по HTTP.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                SettingRow("Разрешить HTTP без шифрования") {
+                    FilterChip(
+                        selected = settings.libreAllowInsecureHttp,
+                        onClick = {
+                            state.updateReader { it.copy(libreAllowInsecureHttp = !settings.libreAllowInsecureHttp) }
+                        },
+                        label = { Text(if (settings.libreAllowInsecureHttp) "Да" else "Нет") },
+                    )
+                }
             }
             SettingTextField("Ключ API", settings.libreTranslateApiKey, password = true) { value ->
                 state.updateReader { it.copy(libreTranslateApiKey = value) }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -748,8 +749,22 @@ class DriveSyncRepository private constructor(context: Context) {
         // После запуска приложения восстанавливаем или отменяем расписание
         // по сохранённым настройкам (например, после обновления или резервной копии).
         progressScope.launch {
-            runCatching { DriveSyncScheduler.apply(appContext, store.current()) }
+            runCatchingLogged("DriveSync", "Не удалось применить расписание синхронизации") {
+                DriveSyncScheduler.apply(appContext, store.current())
+            }
         }
+    }
+
+    /**
+     * Отменяет фоновую отправку прогресса и ожидающие задачи. Синглтон живёт весь
+     * процесс, поэтому в приложении не закрывается; метод нужен для тестов/остановки.
+     */
+    fun close() {
+        synchronized(pendingLock) {
+            progressWorker?.cancel()
+            progressWorker = null
+        }
+        progressScope.cancel()
     }
 
     /**
@@ -1057,10 +1072,8 @@ class DriveSyncRepository private constructor(context: Context) {
         val key = DocumentKey(book.sourceFileName, file.length(), file.lastModified(), book.contentHash)
         val cached = documentCache[book.id]
         if (cached != null && cached.first == key) return cached.second
-        val documents = runCatching {
-            (KosyncDocument.documentIds(book, file, KosyncChecksum.Content) +
-                KosyncDocument.documentIds(book, file, KosyncChecksum.FileName)).distinct()
-        }.getOrDefault(emptyList())
+        val documents = runCatching { DriveSyncProtocol.documentIds(book, file) }
+            .getOrDefault(emptyList())
         documentCache[book.id] = key to documents
         return documents
     }
@@ -1138,10 +1151,7 @@ class DriveSyncRepository private constructor(context: Context) {
                 } else {
                     val text = client.downloadText(file.id)
                     val envelope = DriveSyncCrypto.decodeEnvelope(text)
-                    val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
-                    if (data.kind != KIND_PROGRESS) {
-                        throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
-                    }
+                    val data = DriveSyncProtocol.decryptEnvelope(text, password, KIND_PROGRESS)
                     val decoded = decodeSnapshot<ProgressSnapshot>(data.payload, "прогресс")
                     CachedProgress(
                         modifiedTime = file.modifiedTime,
@@ -1232,15 +1242,8 @@ class DriveSyncRepository private constructor(context: Context) {
         }
     }
 
-    private suspend fun decryptRemoteJson(fileId: String, password: String?, expectedKind: String): SyncEnvelopeData {
-        val text = client.downloadText(fileId)
-        val envelope = DriveSyncCrypto.decodeEnvelope(text)
-        val data = DriveSyncCrypto.decryptEnvelope(envelope, password)
-        if (data.kind != expectedKind) {
-            throw SyncDecryptionException("Неожиданный тип файла синхронизации: ${data.kind}")
-        }
-        return data
-    }
+    private suspend fun decryptRemoteJson(fileId: String, password: String?, expectedKind: String): SyncEnvelopeData =
+        DriveSyncProtocol.decryptEnvelope(client.downloadText(fileId), password, expectedKind)
 
     /** Читает чужой снапшот; при ошибке расшифровки запоминает её и пропускает файл. */
     private suspend fun decryptRemoteJsonSafe(
@@ -1358,7 +1361,8 @@ class DriveSyncRepository private constructor(context: Context) {
         return found
     }
 
-    private fun ownName(category: String, deviceId: String): String = "murreader.$category.$deviceId.json"
+    private fun ownName(category: String, deviceId: String): String =
+        DriveSyncProtocol.fileName(category, deviceId)
 
     private fun failureOf(error: Throwable): DriveSyncStatus.Error = when (error) {
         is DriveAuthRequiredException -> DriveSyncStatus.Error(DriveSyncFailure.AuthRequired, error.message)
@@ -1399,6 +1403,8 @@ class DriveSyncRepository private constructor(context: Context) {
         @Volatile
         private var shared: DriveSyncRepository? = null
 
+        // Синглтон живёт весь процесс: фоновая отправка прогресса должна работать
+        // и после закрытия читалки/экранов, поэтому scope не отменяется активностью.
         fun get(context: Context): DriveSyncRepository =
             shared ?: synchronized(this) {
                 shared ?: DriveSyncRepository(context.applicationContext).also { shared = it }

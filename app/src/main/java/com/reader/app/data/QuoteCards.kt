@@ -55,16 +55,7 @@ class QuoteCardsStore(context: Context) {
         withContext(Dispatchers.IO) {
             val dir = backgroundsDir
             dir.mkdirs()
-            val target = File(dir, fileName)
-            val tmp = File(dir, "$fileName.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                    error("Не удалось сохранить фон")
-                }
-            }
+            AtomicFiles.writeBytes(File(dir, fileName), bytes)
         }
         return QuoteCard.USER_BACKGROUND_PREFIX + fileName
     }
@@ -75,16 +66,7 @@ class QuoteCardsStore(context: Context) {
         withContext(Dispatchers.IO) {
             val dir = cardsDir
             dir.mkdirs()
-            val target = imageFile(stored)
-            val tmp = File(dir, "${target.name}.tmp")
-            tmp.writeBytes(png)
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                    error("Не удалось сохранить картинку")
-                }
-            }
+            AtomicFiles.writeBytes(imageFile(stored), png)
         }
         appContext.readerDataStore.edit { prefs ->
             val current = prefs[cardsKey()].decodeCards()
@@ -102,16 +84,7 @@ class QuoteCardsStore(context: Context) {
         withContext(Dispatchers.IO) {
             val dir = cardsDir
             dir.mkdirs()
-            val target = imageFile(card)
-            val tmp = File(dir, "${target.name}.tmp")
-            tmp.writeBytes(png)
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                    error("Не удалось сохранить картинку")
-                }
-            }
+            AtomicFiles.writeBytes(imageFile(card), png)
         }
     }
 
@@ -150,16 +123,7 @@ class QuoteCardsStore(context: Context) {
         withContext(Dispatchers.IO) {
             val dir = backgroundsDir
             dir.mkdirs()
-            val target = File(dir, name)
-            val tmp = File(dir, "$name.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                    error("Не удалось сохранить фон")
-                }
-            }
+            AtomicFiles.writeBytes(File(dir, name), bytes)
         }
     }
 
@@ -195,8 +159,11 @@ class QuoteCardsStore(context: Context) {
     }
 
     private fun String?.decodeCards(): List<QuoteCard> =
-        this?.let { runCatching { json.decodeFromString<List<QuoteCard>>(it) }.getOrDefault(emptyList()) }
-            ?: emptyList()
+        this?.let {
+            runCatchingLogged("QuoteCards", "Не удалось прочитать метаданные фотоцитат") {
+                json.decodeFromString<List<QuoteCard>>(it)
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
 
     private fun cardsKey() = stringPreferencesKey(KEY_CARDS)
 

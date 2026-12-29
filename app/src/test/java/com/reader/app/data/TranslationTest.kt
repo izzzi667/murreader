@@ -168,6 +168,7 @@ class TranslationTest {
                 target = TranslationLanguage.Russian,
                 apiKey = "libre-key",
                 serverUrl = "http://127.0.0.1:${server.port}",
+                allowInsecureHttp = true,
             ),
         )
         assertEquals("Привет", result.text)

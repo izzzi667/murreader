@@ -112,6 +112,7 @@ class OpdsClient(
         var current = url
         repeat(MAX_REDIRECTS + 1) {
             if (!isHttpUrl(current)) throw IOException("Неподдерживаемая схема адреса")
+            NetworkPolicy.requireAllowed(current, catalog.allowInsecureHttp)
             val connection = URL(current).openConnection() as HttpURLConnection
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs

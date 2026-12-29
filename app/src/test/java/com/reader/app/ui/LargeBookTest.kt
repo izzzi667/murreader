@@ -95,6 +95,38 @@ class LargeBookTest {
     }
 
     @Test
+    fun `большой txt не создаёт гигантскую главу и укладывается в порог памяти`() {
+        val file = java.io.File.createTempFile("large-book", ".txt")
+        try {
+            val paragraph = "Длинный абзац большого текста для проверки памяти. ".repeat(12)
+            file.bufferedWriter().use { out ->
+                repeat(2000) { out.write(paragraph); out.write("\n\n") }
+            }
+            val runtime = Runtime.getRuntime()
+            runtime.gc()
+            fun usedMemory() = runtime.totalMemory() - runtime.freeMemory()
+            val before = usedMemory()
+            val parsed = com.reader.app.parser.TxtParser.parse(file)
+            val after = usedMemory()
+            assertTrue("глав: ${parsed.chapters.size}", parsed.chapters.size > 10)
+            val maxChapterChars = parsed.chapters.maxOf { chapter ->
+                chapter.paragraphs.sumOf { it.length }
+            }
+            assertTrue(
+                "самая большая глава: $maxChapterChars символов",
+                maxChapterChars <= com.reader.app.parser.TxtParser.CHAPTER_TARGET_CHARS + 1000,
+            )
+            // Порог с запасом: регрессия до одной главы и лишних копий текста его превысит.
+            assertTrue(
+                "прирост памяти: ${(after - before) / 1024 / 1024} МБ",
+                after - before < 256L * 1024 * 1024,
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun `иллюстрации из epub извлекаются с размерами`() {
         val images = book.chapters.flatMap { it.images }
         assertTrue("картинок: ${images.size}", images.isNotEmpty())

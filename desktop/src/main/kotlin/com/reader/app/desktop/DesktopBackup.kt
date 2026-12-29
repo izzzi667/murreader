@@ -78,10 +78,7 @@ class DesktopBackupManager(private val state: AppState) {
     )
 
     suspend fun exportTo(file: File) = withContext(Dispatchers.IO) {
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(exportText())
-        tmp.copyTo(file, overwrite = true)
-        tmp.delete()
+        com.reader.app.data.AtomicFiles.writeText(file, exportText())
     }
 
     /** Восстанавливает копию. Возвращает число восстановленных разделов. */

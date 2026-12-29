@@ -30,6 +30,13 @@ class LibraryRepository(private val context: Context) {
     private val _changes = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
+    private val indexStore = LibraryIndexStore(
+        booksDir = booksDir,
+        indexFile = indexFile,
+        backupFile = backupFile,
+        onWritten = { _changes.tryEmit(Unit) },
+    )
+
     /** Итог импорта книги из потока: дубликат и настоящая ошибка различаются для UI. */
     sealed interface ImportBookResult {
         data class Imported(val book: Book) : ImportBookResult
@@ -122,7 +129,7 @@ class LibraryRepository(private val context: Context) {
         // после повреждения, и заметки/прогресс в DataStore остаются привязаны к книге.
         val id = UUID.randomUUID().toString()
         val target = File(booksDir, "${id}_$name")
-        val copied = runCatching {
+        val copied = runCatchingLogged("LibraryImport", "Не удалось скопировать файл книги $name") {
             resolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             } != null
@@ -344,15 +351,7 @@ class LibraryRepository(private val context: Context) {
     suspend fun writeCoverFile(name: String, bytes: ByteArray): File = withContext(Dispatchers.IO) {
         coversDir.mkdirs()
         val target = coverFileByName(name)
-        val tmp = File(coversDir, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                error("Не удалось сохранить обложку")
-            }
-        }
+        AtomicFiles.writeBytes(target, bytes)
         target
     }
 
@@ -365,81 +364,20 @@ class LibraryRepository(private val context: Context) {
         mutex.withLock {
             booksDir.mkdirs()
             val target = booksFile(book)
-            val tmp = File(booksDir, "${target.name}.tmp")
-            source.inputStream().use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                    error("Не удалось сохранить файл книги")
-                }
+            AtomicFiles.write(target) { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
             }
             // Старый файл удаляет replaceBooksForSync после обновления индекса:
             // удаление здесь оставило бы книгу без файла при отмене синхронизации.
         }
     }
 
-    /**
-     * Читает индекс. Если основной файл повреждён, берёт резервную копию, а если
-     * и её нет — восстанавливает список по файлам в books/, чтобы книги не «исчезли».
-     */
-    private fun readIndex(): List<Book> {
-        readIndexFile(indexFile)?.let { return it }
-        readIndexFile(backupFile)?.let { return it }
-        val recovered = rebuildIndex()
-        // Восстановленный индекс сразу сохраняем, чтобы не сканировать books/ на каждый запрос.
-        if (recovered.isNotEmpty()) runCatching { writeIndex(recovered) }
-        return recovered
-    }
+    /** Читает индекс с восстановлением из `.bak` или по файлам `books/`. */
+    private fun readIndex(): List<Book> = indexStore.read()
 
-    private fun readIndexFile(file: File): List<Book>? {
-        if (!file.exists()) return null
-        return runCatching { json.decodeFromString<List<Book>>(file.readText()) }.getOrNull()
-    }
-
-    /** Восстанавливает индекс по реально лежащим книгам (имя, формат, размер). */
-    private fun rebuildIndex(): List<Book> {
-        val files = booksDir.listFiles()?.filter { it.isFile } ?: emptyList()
-        val recovered = files.mapNotNull { file ->
-            val format = BookFormat.detect(file) ?: return@mapNotNull null
-            // Новые файлы несут id книги в UUID-префиксе; старые получают синтетический id.
-            val id = Book.uuidPrefixOf(file.name)
-                ?: UUID.nameUUIDFromBytes(file.name.toByteArray()).toString()
-            Book(
-                id = id,
-                title = Book.defaultTitleOf(Book.sourceFileNameOf(file.name)),
-                fileName = file.name,
-                format = format,
-                sizeBytes = file.length(),
-                addedAt = file.lastModified(),
-            )
-        }
-        return recovered
-    }
-
-    /** Атомарная запись: сначала во временный файл, затем переименование поверх индекса. */
+    /** Атомарная запись индекса с резервной копией предыдущей читаемой версии. */
     private fun writeIndex(books: List<Book>) {
-        val text = json.encodeToString(books)
-        val tmp = File(indexFile.parentFile, "${indexFile.name}.tmp")
-        tmp.writeText(text)
-        // Предыдущая версия остаётся запасной на случай повреждения основной,
-        // но копируем только заведомо читаемый индекс — битый не затирает хорошую копию.
-        if (indexFile.exists() && readIndexFile(indexFile) != null) {
-            runCatching { indexFile.copyTo(backupFile, overwrite = true) }
-        }
-        if (tmp.renameTo(indexFile)) {
-            _changes.tryEmit(Unit)
-            return
-        }
-        // На некоторых ФС rename поверх существующего файла не работает.
-        indexFile.delete()
-        if (!tmp.renameTo(indexFile)) {
-            indexFile.writeText(text)
-            tmp.delete()
-        }
-        _changes.tryEmit(Unit)
+        indexStore.write(books)
     }
 
     companion object {

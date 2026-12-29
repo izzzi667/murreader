@@ -56,6 +56,8 @@ data class TranslationConfig(
     val apiKey: String = "",
     val folderId: String = "",
     val serverUrl: String = "",
+    /** Пользователь явно разрешил HTTP для своего сервера LibreTranslate. */
+    val allowInsecureHttp: Boolean = false,
 )
 
 /** Конфигурация перевода из общих настроек приложения. */
@@ -70,6 +72,7 @@ fun ReaderSettings.translationConfig(): TranslationConfig = TranslationConfig(
     },
     folderId = yandexFolderId,
     serverUrl = libreTranslateUrl,
+    allowInsecureHttp = libreAllowInsecureHttp,
 )
 
 /**
@@ -193,6 +196,11 @@ class TranslationClient(
             throw TranslationException(TranslationFailure.MissingConfig)
         }
         if (base.isBlank()) throw TranslationException(TranslationFailure.MissingConfig)
+        try {
+            NetworkPolicy.requireAllowed("$base/translate", config.allowInsecureHttp)
+        } catch (e: InsecureHttpException) {
+            throw TranslationException(TranslationFailure.MissingConfig, detail = e.message)
+        }
         val key = config.apiKey.trim()
         val payload = buildJsonObject {
             put("q", text)

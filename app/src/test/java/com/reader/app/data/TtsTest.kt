@@ -136,6 +136,22 @@ class TtsTest {
     }
 
     @Test
+    fun `пауза и смена фрагмента атомарно сбрасывают состояние системного tts`() {
+        val spoken = SystemTtsPlaybackState().onSpoken("u1", chunkEnd = 120, chunkStart = 40)
+        assertEquals("u1", spoken.utteranceId)
+        assertEquals(40, spoken.resumeOffset)
+
+        val paused = spoken.onPaused()
+        assertEquals("", paused.utteranceId)
+        assertEquals(40, paused.resumeOffset)
+
+        val moved = paused.onSegmentChanged()
+        assertEquals("", moved.utteranceId)
+        assertEquals(0, moved.chunkEnd)
+        assertEquals(0, moved.resumeOffset)
+    }
+
+    @Test
     fun `старт с середины абзаца выбирает его фрагмент`() {
         val book = ParsedBook(
             title = "Книга",

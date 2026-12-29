@@ -151,21 +151,14 @@ class DesktopQuoteCardsStore(
 
     @Synchronized
     private fun persist() {
-        runCatching {
-            writeAtomically(metaFile, json.encodeToString(_data.value).toByteArray())
+        com.reader.app.data.runCatchingLogged("DesktopQuoteCards", "Не удалось сохранить фотоцитаты") {
+            com.reader.app.data.AtomicFiles.writeText(metaFile, json.encodeToString(_data.value))
+            restrictToOwner(metaFile)
         }
     }
 
     private fun writeAtomically(target: File, bytes: ByteArray) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Exception) {
-            tmp.delete()
-            throw e
-        }
+        com.reader.app.data.AtomicFiles.writeBytes(target, bytes)
         restrictToOwner(target)
     }
 

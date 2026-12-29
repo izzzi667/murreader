@@ -9,10 +9,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,12 +141,13 @@ data class KosyncPendingPush(
 class KosyncSettingsStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val vault = SecretVault(context.applicationContext, SecretVault.KOSYNC_PASSWORD_ALIAS)
 
-    val settings: Flow<KosyncSettings> = context.readerDataStore.data.map { prefs ->
-        prefs[KEY_SETTINGS]
-            ?.let { runCatching { json.decodeFromString<KosyncSettings>(it) }.getOrNull() }
-            ?: KosyncSettings()
-    }
+    val settings: Flow<KosyncSettings> = context.readerDataStore.data
+        .map { prefs ->
+            SecretJson.decodeKosync(prefs[KEY_SETTINGS], vault::decrypt).first
+        }
+        .onStart { migrateLegacyPassword() }
 
     suspend fun save(settings: KosyncSettings) {
         val normalized = settings.copy(
@@ -152,7 +155,18 @@ class KosyncSettingsStore(private val context: Context) {
             username = settings.username.trim(),
         )
         context.readerDataStore.edit { prefs ->
-            prefs[KEY_SETTINGS] = json.encodeToString(normalized)
+            prefs[KEY_SETTINGS] = SecretJson.encodeKosync(normalized, vault::encrypt)
+        }
+    }
+
+    /** Переносит открытый пароль из старой записи в SecretVault. */
+    private suspend fun migrateLegacyPassword() {
+        val prefs = context.readerDataStore.data.first()
+        val raw = prefs[KEY_SETTINGS] ?: return
+        val (settings, legacy) = SecretJson.decodeKosync(raw, vault::decrypt)
+        if (!legacy) return
+        context.readerDataStore.edit { updated ->
+            updated[KEY_SETTINGS] = SecretJson.encodeKosync(settings, vault::encrypt)
         }
     }
 
@@ -238,6 +252,18 @@ class KosyncRepository private constructor(private val context: Context) {
         if (enabled && current.configured) restorePending()
     }
 
+    /**
+     * Отменяет фоновые отправки и ожидающие воркеры. Синглтон живёт весь процесс,
+     * поэтому в приложении метод не вызывается; он нужен для явной остановки/тестов.
+     */
+    fun close() {
+        synchronized(lock) {
+            workers.values.forEach { it.cancel() }
+            workers.clear()
+        }
+        scope.cancel()
+    }
+
     /** Возвращает в память неотправленные позиции из прошлого запуска. */
     private fun restorePending() {
         scope.launch {
@@ -275,7 +301,9 @@ class KosyncRepository private constructor(private val context: Context) {
         scope.launch {
             persistMutex.withLock {
                 val snapshot = queue.snapshot()
-                runCatching { store.savePending(snapshot) }
+                runCatchingLogged("Kosync", "Не удалось сохранить очередь KOSync") {
+                    store.savePending(snapshot)
+                }
             }
         }
     }
@@ -290,7 +318,12 @@ class KosyncRepository private constructor(private val context: Context) {
             username = settings.username.trim(),
         )
         require(normalized.configured) { context.getString(R.string.kosync_error_not_configured) }
-        client.authorize(normalized.serverUrl, normalized.username, normalized.userKey)
+        client.authorize(
+            normalized.serverUrl,
+            normalized.username,
+            normalized.userKey,
+            allowInsecureHttp = normalized.allowInsecureHttp,
+        )
     }
 
     /** Идентификатор этого устройства в KOSync: по нему отличаем свои записи от чужих. */
@@ -309,6 +342,7 @@ class KosyncRepository private constructor(private val context: Context) {
                 username = current.username,
                 userKey = current.userKey,
                 document = document,
+                allowInsecureHttp = current.allowInsecureHttp,
             )?.let { document to it }
         }
         val best = found.maxByOrNull { it.second.freshness() } ?: return@withContext null
@@ -539,6 +573,7 @@ class KosyncRepository private constructor(private val context: Context) {
                     percentage = roundPercent(item.percentage),
                     device = DEVICE_NAME,
                     deviceId = store.deviceId(),
+                    allowInsecureHttp = current.allowInsecureHttp,
                 )
                 matchedDocuments[item.book.id] = document
                 return true
@@ -570,6 +605,8 @@ class KosyncRepository private constructor(private val context: Context) {
         @Volatile
         private var shared: KosyncRepository? = null
 
+        // Синглтон живёт весь процесс (прогресс должен успеть уйти после закрытия читалки),
+        // поэтому его scope намеренно не отменяется вместе с ViewModel/активностью.
         fun get(context: Context): KosyncRepository =
             shared ?: synchronized(this) {
                 shared ?: KosyncRepository(context.applicationContext).also { shared = it }

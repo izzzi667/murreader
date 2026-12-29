@@ -30,6 +30,8 @@ data class KosyncSettings(
     /** При различии позиций: взять самую свежую или спросить. */
     val conflict: KosyncConflict = KosyncConflict.Newest,
     val checksum: KosyncChecksum = KosyncChecksum.Content,
+    /** Пользователь осознанно подтвердил передачу пароля по незашифрованному HTTP. */
+    val allowInsecureHttp: Boolean = false,
 ) {
     /** Заполнено ли всё нужное для синхронизации. */
     val configured: Boolean

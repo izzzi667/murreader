@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reader.app.R
 import com.reader.app.data.CertificateTrustMode
+import com.reader.app.data.NetworkPolicy
 import com.reader.app.data.OpdsCatalog
 import com.reader.app.data.OpdsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -210,6 +212,9 @@ internal fun CatalogEditorDialog(
     var customCertificate by remember(initial) {
         mutableStateOf(initial?.customCertificate.orEmpty())
     }
+    var allowInsecureHttp by remember(initial) {
+        mutableStateOf(initial?.allowInsecureHttp ?: false)
+    }
     var passwordVisible by remember { mutableStateOf(false) }
     val trimmedUrl = url.trim()
     val lowerUrl = trimmedUrl.lowercase()
@@ -248,6 +253,20 @@ internal fun CatalogEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (NetworkPolicy.requiresInsecureConfirmation(trimmedUrl)) {
+                    Text(
+                        stringResource(R.string.network_http_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = allowInsecureHttp,
+                            onCheckedChange = { allowInsecureHttp = it },
+                        )
+                        Text(stringResource(R.string.network_http_confirm))
+                    }
+                }
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
@@ -300,7 +319,8 @@ internal fun CatalogEditorDialog(
                         ),
                     )
                 },
-                enabled = urlValid,
+                enabled = urlValid &&
+                    (!NetworkPolicy.requiresInsecureConfirmation(trimmedUrl) || allowInsecureHttp),
             ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {

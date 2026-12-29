@@ -5,6 +5,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
@@ -39,6 +40,7 @@ class OpdsClientTest {
         url = base,
         username = if (credentials) "test" else "",
         password = if (credentials) "123456" else "",
+        allowInsecureHttp = true,
     )
 
     @Before
@@ -89,6 +91,15 @@ class OpdsClientTest {
         assertEquals("Тестовый каталог", page.feed.title)
         assertEquals("$base/feed", page.url)
         assertEquals("$base/download", page.feed.entries.single().acquisitions.single().url)
+    }
+
+    @Test
+    fun `unconfirmed http catalog fails with clear error`() {
+        val insecure = catalog().copy(allowInsecureHttp = false)
+        val error = assertThrows(InsecureHttpException::class.java) {
+            client.fetchPage("$base/feed", insecure)
+        }
+        assertTrue(error.message.orEmpty().contains("HTTP"))
     }
 
     @Test

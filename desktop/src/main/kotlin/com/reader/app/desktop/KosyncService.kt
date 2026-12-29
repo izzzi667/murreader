@@ -61,9 +61,14 @@ class KosyncService(
     val configured: Boolean get() = settings.configured
 
     /** Проверка логина и пароля: возвращает имя пользователя с сервера. */
-    suspend fun authorize(serverUrl: String, username: String, password: String): String =
+    suspend fun authorize(
+        serverUrl: String,
+        username: String,
+        password: String,
+        allowInsecureHttp: Boolean = false,
+    ): String =
         withContext(Dispatchers.IO) {
-            client.authorize(serverUrl, username, KosyncDocument.md5(password))
+            client.authorize(serverUrl, username, KosyncDocument.md5(password), allowInsecureHttp)
         }
 
     @Synchronized
@@ -115,7 +120,13 @@ class KosyncService(
         if (ids.isEmpty()) return@withContext KosyncPull.Failed("Файл книги не найден")
         try {
             val found = ids.mapNotNull { document ->
-                client.getProgress(settings.serverUrl, settings.username, settings.userKey, document)
+                client.getProgress(
+                    settings.serverUrl,
+                    settings.username,
+                    settings.userKey,
+                    document,
+                    settings.allowInsecureHttp,
+                )
             }
             val remote = found.maxByOrNull { kosyncProgressUpdatedAtMs(it) ?: 0L }
                 ?: return@withContext KosyncPull.NoRemote
@@ -168,6 +179,7 @@ class KosyncService(
                                 percentage = percent.coerceIn(0f, 1f),
                                 device = DEVICE_NAME,
                                 deviceId = deviceId(),
+                                allowInsecureHttp = settings.allowInsecureHttp,
                             )
                             matchedDocuments[book.id] = document
                             return@runCatching

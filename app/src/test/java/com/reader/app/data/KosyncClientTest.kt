@@ -43,14 +43,14 @@ class KosyncClientTest {
             assertEquals("application/vnd.koreader.v1+json", request.headers["accept"])
             SyncReply(200, """{"username":"aleksey"}""")
         }
-        assertEquals("aleksey", client.authorize(base, "aleksey", userKey))
+        assertEquals("aleksey", client.authorize(base, "aleksey", userKey, allowInsecureHttp = true))
     }
 
     @Test
     fun `authorize reports rejected credentials`() {
         server.handler = { SyncReply(401, """{"message":"Unauthorized"}""") }
         val error = assertThrows(KosyncHttpException::class.java) {
-            client.authorize(base, "aleksey", "wrong")
+            client.authorize(base, "aleksey", "wrong", allowInsecureHttp = true)
         }
         assertEquals(401, error.code)
         assertEquals("Unauthorized", kosyncServerMessage(error.detail))
@@ -65,7 +65,7 @@ class KosyncClientTest {
                 """{"document":"abc","progress":"mr1:2:3:4","percentage":"0.25","device":"KOReader","device_id":"dev-1","timestamp":1700000000}""",
             )
         }
-        val progress = client.getProgress(base, "aleksey", userKey, "abc")!!
+        val progress = client.getProgress(base, "aleksey", userKey, "abc", allowInsecureHttp = true)!!
         assertEquals("abc", progress.document)
         assertEquals("mr1:2:3:4", progress.progress)
         assertEquals(0.25f, progress.percentage, 0.0001f)
@@ -77,7 +77,7 @@ class KosyncClientTest {
     @Test
     fun `missing progress is not an error`() {
         server.handler = { SyncReply(404, """{"message":"Book not found"}""") }
-        assertNull(client.getProgress(base, "aleksey", userKey, "abc"))
+        assertNull(client.getProgress(base, "aleksey", userKey, "abc", allowInsecureHttp = true))
     }
 
     @Test
@@ -103,6 +103,7 @@ class KosyncClientTest {
             percentage = 0.25f,
             device = "MurReader",
             deviceId = "dev-1",
+            allowInsecureHttp = true,
         )
         assertEquals("mr1:2:3:4", saved.progress)
         assertEquals(0.25f, saved.percentage, 0.0001f)
@@ -112,10 +113,19 @@ class KosyncClientTest {
     }
 
     @Test
+    fun `http server requires explicit confirmation`() {
+        val error = assertThrows(InsecureHttpException::class.java) {
+            client.authorize(base, "aleksey", userKey)
+        }
+        assertTrue(error.message.orEmpty().contains("незашифрованный", ignoreCase = true))
+        assertTrue(server.requests.isEmpty())
+    }
+
+    @Test
     fun `redirect does not forward credentials to another origin`() {
         server.handler = { SyncReply(302, headers = mapOf("Location" to "http://elsewhere.example/collect")) }
         val error = assertThrows(java.io.IOException::class.java) {
-            client.authorize(base, "aleksey", userKey)
+            client.authorize(base, "aleksey", userKey, allowInsecureHttp = true)
         }
         assertTrue(error.message.orEmpty().contains("редирект", ignoreCase = true))
         assertEquals(1, server.requests.size)
@@ -125,7 +135,7 @@ class KosyncClientTest {
     fun `oversized response is rejected`() {
         server.handler = { SyncReply(200, "x".repeat(1024 * 1024 + 1)) }
         val error = assertThrows(java.io.IOException::class.java) {
-            client.authorize(base, "aleksey", userKey)
+            client.authorize(base, "aleksey", userKey, allowInsecureHttp = true)
         }
         assertTrue(error.message.orEmpty().contains("большой", ignoreCase = true))
     }

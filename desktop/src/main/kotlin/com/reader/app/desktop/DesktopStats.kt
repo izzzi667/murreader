@@ -640,12 +640,18 @@ class DesktopStatsStore(
     }
 
     private fun persist(data: ProgressData) {
-        runCatching {
+        com.reader.app.data.runCatchingLogged("DesktopStats", "Не удалось сохранить статистику") {
             file.parentFile?.mkdirs()
-            if (file.isFile) runCatching { file.copyTo(backupFile, overwrite = true) }
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(data))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            // Повреждённый основной файл не должен затирать хорошую резервную копию.
+            if (file.isFile && readFile(file) != null) {
+                com.reader.app.data.runCatchingLogged(
+                    "DesktopStats",
+                    "Не удалось обновить резервную копию статистики",
+                ) {
+                    com.reader.app.data.AtomicFiles.writeBytes(backupFile, file.readBytes())
+                }
+            }
+            com.reader.app.data.AtomicFiles.writeText(file, json.encodeToString(data))
             restrictToOwner(file)
         }
     }

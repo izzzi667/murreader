@@ -47,6 +47,22 @@ class TxtParserTest {
     }
 
     @Test
+    fun `large txt is split into chapters by paragraph boundaries`() {
+        val file = File.createTempFile("large", ".txt")
+        val paragraphs = (1..500).map { "Абзац номер $it. " + "слово ".repeat(30) }
+        file.writeText(paragraphs.joinToString("\n\n"))
+        val book = TxtParser.parse(file)
+        assertTrue("глав: ${book.chapters.size}", book.chapters.size > 1)
+        assertTrue(book.chapters.all { chapter ->
+            chapter.paragraphs.sumOf { it.length } <= TxtParser.CHAPTER_TARGET_CHARS + 400
+        })
+        assertEquals(paragraphs.sumOf { it.trim().length }, book.chapters.sumOf { ch ->
+            ch.paragraphs.sumOf { it.length }
+        })
+        file.delete()
+    }
+
+    @Test
     fun `uses fallback title instead of technical file name`() {
         val file = File.createTempFile("3f2a1b4c-5d6e-7f80-9a0b-1c2d3e4f5a6b_", "_pushkin.txt")
         file.writeText("Текст")

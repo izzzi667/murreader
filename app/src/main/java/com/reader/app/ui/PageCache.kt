@@ -1,7 +1,9 @@
 package com.reader.app.ui
 
 import androidx.compose.ui.text.AnnotatedString
+import com.reader.app.data.AtomicFiles
 import com.reader.app.data.ReaderSettings
+import com.reader.app.data.runCatchingLogged
 import com.reader.app.parser.ChapterImage
 import com.reader.app.parser.ParsedBook
 import kotlinx.serialization.Serializable
@@ -14,7 +16,7 @@ import java.security.MessageDigest
  * Версия формата кэша: увеличивать при изменении алгоритма разбивки
  * и при изменениях парсеров, меняющих структуру текста.
  */
-private const val PAGE_CACHE_VERSION = 13
+private const val PAGE_CACHE_VERSION = 14
 
 /** Сколько вариантов разбивки хранить на диск для одной книги. */
 private const val PAGE_CACHE_VARIANTS = 3
@@ -73,20 +75,25 @@ internal class PageCache(private val dir: File) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun read(bookId: String, fingerprint: String): List<CachedPage>? = runCatching {
+    fun read(bookId: String, fingerprint: String): List<CachedPage>? = runCatchingLogged(
+        "PageCache",
+        "Не удалось прочитать кэш страниц $bookId",
+    ) {
         val file = fileFor(bookId, fingerprint)
-        if (!file.exists()) return null
+        if (!file.exists()) return@runCatchingLogged null
         val cached = json.decodeFromString<CachedPagination>(file.readText())
-        if (cached.version != PAGE_CACHE_VERSION || cached.fingerprint != fingerprint) return null
+        if (cached.version != PAGE_CACHE_VERSION || cached.fingerprint != fingerprint) return@runCatchingLogged null
         file.setLastModified(System.currentTimeMillis())
         cached.pages
     }.getOrNull()
 
     fun write(bookId: String, fingerprint: String, pages: List<CachedPage>) {
-        runCatching {
+        runCatchingLogged("PageCache", "Не удалось записать кэш страниц $bookId") {
             dir.mkdirs()
-            fileFor(bookId, fingerprint)
-                .writeText(json.encodeToString(CachedPagination(PAGE_CACHE_VERSION, fingerprint, pages)))
+            AtomicFiles.writeText(
+                fileFor(bookId, fingerprint),
+                json.encodeToString(CachedPagination(PAGE_CACHE_VERSION, fingerprint, pages)),
+            )
             prune(bookId)
         }
     }

@@ -17,6 +17,7 @@ import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SileroTtsClient
 import com.reader.app.data.SileroTtsException
 import com.reader.app.data.SPEECH_TEXT_VERSION
+import com.reader.app.data.SystemTtsPlaybackState
 import com.reader.app.data.TtsEngine
 import com.reader.app.data.TtsNavigator
 import com.reader.app.data.TlsConfigurationException
@@ -146,6 +147,7 @@ class TtsController(private val context: Context) {
         val apiKey: String = "",
         val certificateTrust: CertificateTrustMode = CertificateTrustMode.System,
         val customCertificate: String = "",
+        val allowInsecureHttp: Boolean = false,
     )
 
     private fun sileroConfig(source: ReaderSettings = settings) = SileroConfig(
@@ -156,6 +158,7 @@ class TtsController(private val context: Context) {
         apiKey = source.ttsApiKey,
         certificateTrust = source.ttsCertificateTrust,
         customCertificate = source.ttsCustomCertificate,
+        allowInsecureHttp = source.ttsAllowInsecureHttp,
     )
 
     // ---------- Системный TTS ----------
@@ -167,14 +170,9 @@ class TtsController(private val context: Context) {
     private var systemVoiceObjects: Map<String, android.speech.tts.Voice> = emptyMap()
     private var utteranceSeq = 0
 
-    // Колбэки UtteranceProgressListener приходят из потока TTS-движка,
-    // поэтому поля, которые он читает и пишет, помечены @Volatile.
-    @Volatile
-    private var currentUtteranceId = ""
-    @Volatile
-    private var systemChunkEnd = 0
-    @Volatile
-    private var systemResumeOffset = 0
+    // Колбэки UtteranceProgressListener приходят из потока TTS-движка и
+    // переключаются на главный scope; состояние меняется атомарно через StateFlow.
+    private val systemPlayback = MutableStateFlow(SystemTtsPlaybackState())
 
     // ---------- Запуск и остановка ----------
 
@@ -239,7 +237,7 @@ class TtsController(private val context: Context) {
             return
         }
         current = first
-        systemResumeOffset = 0
+        systemPlayback.update { it.onSegmentChanged() }
         val shouldPlay = desiredPlaying
         updateConfigState(
             first,
@@ -388,7 +386,7 @@ class TtsController(private val context: Context) {
             _state.update { it.copy(playing = false, loading = false) }
         } else {
             // У системного TTS нет паузы: запоминаем смещение и останавливаем фразу.
-            currentUtteranceId = ""
+            systemPlayback.update { it.onPaused() }
             runCatching { systemTts?.stop() }
             _state.update { it.copy(playing = false, loading = false) }
         }
@@ -440,10 +438,11 @@ class TtsController(private val context: Context) {
                 else -> playSileroCurrent()
             }
         } else {
-            systemResumeOffset = systemResumeOffset.coerceIn(0, seg.text.length)
-            if (systemResumeOffset >= seg.text.length) systemResumeOffset = 0
+            val resume = systemPlayback.value.resumeOffset.coerceIn(0, seg.text.length)
+                .let { if (it >= seg.text.length) 0 else it }
+            systemPlayback.update { it.copy(resumeOffset = resume) }
             _state.update { it.copy(loading = true, playing = false, error = null, segment = seg) }
-            if (systemReady) speakSystemCurrent(systemResumeOffset) else initSystemTtsIfNeeded()
+            if (systemReady) speakSystemCurrent(resume) else initSystemTtsIfNeeded()
         }
     }
 
@@ -465,7 +464,7 @@ class TtsController(private val context: Context) {
 
     private fun moveToSegment(target: TtsSegment) {
         current = target
-        systemResumeOffset = 0
+        systemPlayback.update { it.onSegmentChanged() }
         updateConfigState(
             target,
             loading = settings.ttsEngine == TtsEngine.Silero && desiredPlaying,
@@ -480,7 +479,7 @@ class TtsController(private val context: Context) {
                 _state.update { it.copy(loading = false, playing = false, segment = target, error = null) }
             }
         } else {
-            currentUtteranceId = ""
+            systemPlayback.update { it.onPaused() }
             runCatching { systemTts?.stop() }
             if (desiredPlaying) {
                 if (systemReady) speakSystemCurrent(0) else initSystemTtsIfNeeded()
@@ -520,6 +519,7 @@ class TtsController(private val context: Context) {
             old.ttsPronunciation != newSettings.ttsPronunciation ||
             old.ttsApiKey != newSettings.ttsApiKey ||
             old.ttsCertificateTrust != newSettings.ttsCertificateTrust ||
+            old.ttsAllowInsecureHttp != newSettings.ttsAllowInsecureHttp ||
             old.ttsCustomCertificate != newSettings.ttsCustomCertificate
         val systemChanged = old.ttsSystemVoice != newSettings.ttsSystemVoice ||
             old.ttsSpeed != newSettings.ttsSpeed ||
@@ -545,7 +545,7 @@ class TtsController(private val context: Context) {
                 if (engineChanged || sileroChanged) {
                     shutdownSystemTts()
                     cancelSileroPlayback()
-                    systemResumeOffset = 0
+                    systemPlayback.update { it.onSegmentChanged() }
                     _state.update {
                         it.copy(
                             engine = TtsEngine.Silero,
@@ -571,9 +571,8 @@ class TtsController(private val context: Context) {
             TtsEngine.System -> {
                 if (engineChanged || systemChanged) {
                     cancelSileroPlayback()
-                    currentUtteranceId = ""
+                    systemPlayback.update { it.onSegmentChanged() }
                     runCatching { systemTts?.stop() }
-                    systemResumeOffset = 0
                     _state.update {
                         it.copy(
                             engine = TtsEngine.System,
@@ -906,14 +905,10 @@ class TtsController(private val context: Context) {
             customCertificate = config.customCertificate,
             connectTimeoutMs = minOf(SileroTtsClient.DEFAULT_CONNECT_TIMEOUT_MS, timeout),
             readTimeoutMs = timeout,
+            allowInsecureHttp = config.allowInsecureHttp,
         )
         cacheDir.mkdirs()
-        val temp = File(cacheDir, "${file.name}.tmp")
-        temp.writeBytes(bytes)
-        if (!temp.renameTo(file)) {
-            file.writeBytes(bytes)
-            temp.delete()
-        }
+        com.reader.app.data.AtomicFiles.writeBytes(file, bytes)
         file.setLastModified(System.currentTimeMillis())
         pruneCache(keep = file)
         file
@@ -950,6 +945,7 @@ class TtsController(private val context: Context) {
                     config.apiKey,
                     config.certificateTrust,
                     config.customCertificate,
+                    config.allowInsecureHttp,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1004,7 +1000,9 @@ class TtsController(private val context: Context) {
                         voices = systemVoiceOptions(),
                     )
                 }
-                if (desiredPlaying && current != null) speakSystemCurrent(systemResumeOffset)
+                if (desiredPlaying && current != null) {
+                    speakSystemCurrent(systemPlayback.value.resumeOffset)
+                }
             } else {
                 // Инициализация ещё идёт; результат придёт в onSystemInit.
             }
@@ -1019,7 +1017,9 @@ class TtsController(private val context: Context) {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 scope.launch {
-                    if (utteranceId != null && utteranceId == currentUtteranceId && desiredPlaying) {
+                    if (utteranceId != null &&
+                        utteranceId == systemPlayback.value.utteranceId && desiredPlaying
+                    ) {
                         _state.update { it.copy(playing = true, loading = false, error = null) }
                     }
                 }
@@ -1027,10 +1027,12 @@ class TtsController(private val context: Context) {
 
             override fun onDone(utteranceId: String?) {
                 scope.launch {
-                    if (utteranceId != null && utteranceId == currentUtteranceId && desiredPlaying) {
+                    if (utteranceId != null &&
+                        utteranceId == systemPlayback.value.utteranceId && desiredPlaying
+                    ) {
                         // Говорим системным TTS по фразам: после фразы идём к следующей
                         // или переходим к следующему фрагменту книги.
-                        speakSystemCurrent(systemChunkEnd)
+                        speakSystemCurrent(systemPlayback.value.chunkEnd)
                     }
                 }
             }
@@ -1045,7 +1047,7 @@ class TtsController(private val context: Context) {
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                // Остановку по паузе/переходу контролируем сами через currentUtteranceId.
+                // Остановку по паузе/переходу контролируем сами через systemPlayback.
             }
         })
     }
@@ -1100,7 +1102,7 @@ class TtsController(private val context: Context) {
             )
         }
         if (desiredPlaying && current != null) {
-            speakSystemCurrent(systemResumeOffset)
+            speakSystemCurrent(systemPlayback.value.resumeOffset)
         } else {
             _state.update { it.copy(loading = false, playing = false) }
         }
@@ -1143,9 +1145,7 @@ class TtsController(private val context: Context) {
         runCatching { tts.setPitch(pitchFor(seg)) }
         runCatching { tts.setSpeechRate(settings.ttsSpeed.coerceIn(0.5f, 2f)) }
         val id = "mr-${++utteranceSeq}"
-        currentUtteranceId = id
-        systemChunkEnd = chunkEnd
-        systemResumeOffset = chunk.start
+        systemPlayback.update { it.onSpoken(id, chunkEnd, chunk.start) }
         val result = runCatching {
             tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
         }.getOrDefault(TextToSpeech.ERROR)
@@ -1179,13 +1179,13 @@ class TtsController(private val context: Context) {
             return
         }
         current = next
-        systemResumeOffset = 0
+        systemPlayback.update { it.onSegmentChanged() }
         _state.update { it.copy(segment = next, error = null) }
         if (desiredPlaying) speakSystemCurrent(0)
     }
 
     private fun onSystemError(utteranceId: String?) {
-        if (utteranceId == null || utteranceId != currentUtteranceId) return
+        if (utteranceId == null || utteranceId != systemPlayback.value.utteranceId) return
         desiredPlaying = false
         _state.update {
             it.copy(
@@ -1198,15 +1198,13 @@ class TtsController(private val context: Context) {
 
     private fun shutdownSystemTts() {
         systemToken++
-        currentUtteranceId = ""
+        systemPlayback.update { it.onSegmentChanged() }
         systemReady = false
         runCatching { systemTts?.stop() }
         runCatching { systemTts?.shutdown() }
         systemTts = null
         systemVoiceObjects = emptyMap()
         systemVoices = emptyList()
-        systemResumeOffset = 0
-        systemChunkEnd = 0
     }
 
     private fun systemVoiceOptions(): List<TtsVoiceOption> =

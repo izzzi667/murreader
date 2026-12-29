@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import com.reader.app.data.KosyncConflict
 import com.reader.app.data.KosyncHttpException
 import com.reader.app.data.KosyncRepository
 import com.reader.app.data.KosyncSettings
+import com.reader.app.data.NetworkPolicy
 import com.reader.app.data.kosyncServerMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -121,6 +123,7 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
     var enabled by remember(settings) { mutableStateOf(settings.enabled) }
     var conflict by remember(settings) { mutableStateOf(settings.conflict) }
     var checksum by remember(settings) { mutableStateOf(settings.checksum) }
+    var allowInsecureHttp by remember(settings) { mutableStateOf(settings.allowInsecureHttp) }
     var passwordVisible by remember { mutableStateOf(false) }
 
     fun edited() = KosyncSettings(
@@ -130,6 +133,7 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
         enabled = enabled,
         conflict = conflict,
         checksum = checksum,
+        allowInsecureHttp = allowInsecureHttp,
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,6 +151,20 @@ fun KosyncSettingsTab(viewModel: KosyncSettingsViewModel = viewModel()) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (NetworkPolicy.requiresInsecureConfirmation(server)) {
+            Text(
+                stringResource(R.string.network_http_password_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = allowInsecureHttp,
+                    onCheckedChange = { allowInsecureHttp = it },
+                )
+                Text(stringResource(R.string.network_http_confirm))
+            }
+        }
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
