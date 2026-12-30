@@ -290,6 +290,7 @@ class AppState(val scope: CoroutineScope) {
         if (files.isEmpty()) return
         val results = withContext(Dispatchers.IO) { library.importFiles(files) }
         val opened = mutableListOf<Book>()
+        val duplicates = mutableListOf<Book>()
         val errors = mutableListOf<String>()
         results.forEachIndexed { index, result ->
             val file = files[index]
@@ -299,7 +300,12 @@ class AppState(val scope: CoroutineScope) {
                     val existing = library.books.value.firstOrNull {
                         it.sourceFileName == file.name && it.sizeBytes == file.length()
                     } ?: library.books.value.firstOrNull { it.sourceFileName == file.name }
-                    if (existing != null) opened += existing else errors += "${file.name}: уже в библиотеке"
+                    if (existing != null) {
+                        opened += existing
+                        duplicates += existing
+                    } else {
+                        errors += "${file.name}: уже в библиотеке"
+                    }
                 }
                 is DesktopLibrary.ImportResult.Failed -> errors += "${file.name}: ${result.message}"
             }
@@ -307,8 +313,11 @@ class AppState(val scope: CoroutineScope) {
         val first = opened.firstOrNull()
         if (first != null) {
             openBook(first)
-            if (opened.size > 1) {
-                showMessage("Открыта книга «${first.title}», добавлено ещё: ${opened.size - 1}")
+            when {
+                opened.size > 1 -> {
+                    showMessage("Открыта книга «${first.title}», добавлено ещё: ${opened.size - 1}")
+                }
+                first in duplicates -> showMessage("Книга уже есть в библиотеке — открываю «${first.title}»")
             }
         } else if (errors.isNotEmpty()) {
             showMessage("Не удалось открыть книгу: ${errors.first()}")

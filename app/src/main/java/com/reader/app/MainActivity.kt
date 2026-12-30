@@ -120,14 +120,26 @@ class MainActivity : ComponentActivity() {
                             if (incoming.isEmpty()) return@LaunchedEffect
                             val repository = LibraryRepository.get(context)
                             val results = repository.importUris(incoming)
-                            val book = results.firstNotNullOfOrNull { result ->
+                            val openResult = results.firstNotNullOfOrNull { result ->
                                 when (result) {
-                                    is LibraryRepository.ImportUriResult.Imported -> result.book
-                                    is LibraryRepository.ImportUriResult.Existing -> result.book
+                                    is LibraryRepository.ImportUriResult.Imported -> result
+                                    is LibraryRepository.ImportUriResult.Existing -> result
                                     is LibraryRepository.ImportUriResult.Failed -> null
                                 }
                             }
+                            val book = when (openResult) {
+                                is LibraryRepository.ImportUriResult.Imported -> openResult.book
+                                is LibraryRepository.ImportUriResult.Existing -> openResult.book
+                                is LibraryRepository.ImportUriResult.Failed, null -> null
+                            }
                             if (book != null) {
+                                if (openResult is LibraryRepository.ImportUriResult.Existing) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.book_already_in_library,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                                 navController.navigate("reader/${book.id}")
                             } else {
                                 val reason = results

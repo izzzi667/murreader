@@ -1701,7 +1701,8 @@ private fun GridBookCard(
             book.title,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            textAlign = TextAlign.Start,
+            maxLines = libraryTitleMaxLines(book.title),
             overflow = TextOverflow.Ellipsis,
         )
         book.author?.let {
@@ -2277,7 +2278,8 @@ private fun BookRow(
                     book.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    textAlign = TextAlign.Start,
+                    maxLines = libraryTitleMaxLines(book.title),
                     overflow = TextOverflow.Ellipsis,
                 )
                 book.author?.let {

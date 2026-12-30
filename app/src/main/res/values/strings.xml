@@ -143,6 +143,7 @@
     <string name="mark_as_unread">Пометить непрочитанной</string>
     <string name="library_empty_title">Библиотека пуста</string>
     <string name="library_empty_hint">Нажмите +, чтобы добавить книги (TXT, EPUB, FB2, FB2.ZIP, HTML, MOBI, AZW3)</string>
+    <string name="book_already_in_library">Книга уже есть в библиотеке — открываю</string>
     <string name="delete_book_title">Удалить книгу?</string>
     <string name="delete_book_confirm">«%1$s» будет удалена из библиотеки. Цитаты и прогресс останутся.</string>
     <string name="quotes_filter_all">Все</string>
