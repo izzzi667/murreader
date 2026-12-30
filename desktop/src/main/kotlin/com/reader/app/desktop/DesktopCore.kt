@@ -25,6 +25,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -786,6 +787,25 @@ class DesktopLibrary(
         _books.value = books
     }
 }
+
+/**
+ * Файлы книг из аргументов командной строки (ассоциация файлов, «Открыть с помощью»).
+ * Понимает локальные пути и file:// URI; несуществующие пути и каталоги пропускает.
+ */
+fun externalBookFiles(args: List<String>): List<File> = args
+    .asSequence()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("-") }
+    .mapNotNull { value ->
+        if (value.startsWith("file:", ignoreCase = true)) {
+            runCatching { File(URI(value)) }.getOrNull()
+        } else {
+            File(value)
+        }
+    }
+    .filter { it.isFile }
+    .distinctBy { it.absolutePath }
+    .toList()
 
 /** Простое имя файла: без разделителей пути и переходов вверх. */
 fun safeFileName(name: String?, fallback: String): String {

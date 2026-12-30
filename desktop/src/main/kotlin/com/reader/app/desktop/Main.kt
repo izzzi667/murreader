@@ -24,12 +24,14 @@ import java.awt.Dimension
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 
-fun main() = application {
+fun main(args: Array<String>) = application {
     val scope = rememberCoroutineScope()
     val state = remember { AppState(scope) }
+    val externalFiles = remember { externalBookFiles(args.toList()) }
     LaunchedEffect(Unit) {
         state.statsStore.onAppForeground()
         state.startDriveAutoSync()
+        if (externalFiles.isNotEmpty()) state.openExternalFiles(args.toList())
     }
     val initial = state.settingsStore.current
     var fullscreen by remember { mutableStateOf(false) }
@@ -102,6 +104,7 @@ fun main() = application {
                 state = state,
                 windowFullscreen = fullscreen,
                 onToggleFullscreen = { fullscreen = !fullscreen },
+                autoOpenLastBook = externalFiles.isEmpty(),
             )
         }
     }

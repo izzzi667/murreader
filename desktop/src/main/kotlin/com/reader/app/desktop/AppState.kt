@@ -280,6 +280,41 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Импортирует и открывает книги, переданные приложению при запуске
+     * (двойной щелчок по файлу или «Открыть с помощью»). Уже добавленная книга
+     * открывается без повторного импорта.
+     */
+    suspend fun openExternalFiles(args: List<String>) {
+        val files = externalBookFiles(args)
+        if (files.isEmpty()) return
+        val results = withContext(Dispatchers.IO) { library.importFiles(files) }
+        val opened = mutableListOf<Book>()
+        val errors = mutableListOf<String>()
+        results.forEachIndexed { index, result ->
+            val file = files[index]
+            when (result) {
+                is DesktopLibrary.ImportResult.Imported -> opened += result.book
+                DesktopLibrary.ImportResult.Duplicate -> {
+                    val existing = library.books.value.firstOrNull {
+                        it.sourceFileName == file.name && it.sizeBytes == file.length()
+                    } ?: library.books.value.firstOrNull { it.sourceFileName == file.name }
+                    if (existing != null) opened += existing else errors += "${file.name}: уже в библиотеке"
+                }
+                is DesktopLibrary.ImportResult.Failed -> errors += "${file.name}: ${result.message}"
+            }
+        }
+        val first = opened.firstOrNull()
+        if (first != null) {
+            openBook(first)
+            if (opened.size > 1) {
+                showMessage("Открыта книга «${first.title}», добавлено ещё: ${opened.size - 1}")
+            }
+        } else if (errors.isNotEmpty()) {
+            showMessage("Не удалось открыть книгу: ${errors.first()}")
+        }
+    }
+
     /** Фоновая подтяжка свежего прогресса; открытие книги её не ждёт. */
     private suspend fun syncProgressAfterOpen(book: Book, parsedForMigration: ParsedBook?) {
         val before = progressStore.get(book.id)

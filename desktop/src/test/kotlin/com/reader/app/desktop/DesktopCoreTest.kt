@@ -98,6 +98,24 @@ class DesktopCoreTest {
     }
 
     @Test
+    fun externalBookFilesAcceptsPathsAndFileUris() {
+        val root = tempDir().apply { mkdirs() }
+        val spaced = File(root, "книга с пробелом.fb2").apply { writeText("fb2") }
+        val plain = File(root, "book.zip").apply { writeText("zip") }
+        val files = externalBookFiles(
+            listOf(
+                spaced.absolutePath,
+                plain.toURI().toString(),
+                plain.absolutePath,
+                "--ignored",
+                File(root, "missing.fb2").absolutePath,
+                root.absolutePath,
+            ),
+        )
+        assertEquals(listOf(spaced, plain), files)
+    }
+
+    @Test
     fun libraryIndexIsRecoveredFromBookFiles() {
         val root = tempDir()
         val booksDir = File(root, "books").apply { mkdirs() }

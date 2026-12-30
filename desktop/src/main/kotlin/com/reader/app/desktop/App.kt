@@ -73,6 +73,8 @@ fun AppRoot(
     state: AppState,
     windowFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
+    /** Не открывать последнюю книгу при запуске с файлом в аргументах. */
+    autoOpenLastBook: Boolean = true,
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
@@ -88,7 +90,7 @@ fun AppRoot(
     }
     // «Стартовый экран: последняя книга» из настроек.
     LaunchedEffect(Unit) {
-        if (state.settings.reader.startScreen == StartScreen.LastBook) {
+        if (autoOpenLastBook && state.settings.reader.startScreen == StartScreen.LastBook) {
             state.settings.lastBookId?.let { id ->
                 state.books.firstOrNull { it.id == id }?.let { state.openBook(it) }
             }
