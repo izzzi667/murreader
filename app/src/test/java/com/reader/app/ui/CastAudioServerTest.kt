@@ -9,6 +9,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.net.HttpURLConnection.HTTP_OK
 
 class CastAudioServerTest {
     @Test
@@ -27,6 +28,23 @@ class CastAudioServerTest {
             assertArrayEquals(bytes, next.readBytes())
             server.clear()
             assertThrows(java.io.IOException::class.java) { next.readBytes() }
+        }
+    }
+
+    @Test
+    fun `обложка остаётся доступной при смене фрагмента и очистке звука`() {
+        CastAudioServer(InetAddress.getByName("127.0.0.1")).use { server ->
+            val cover = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
+            val coverUrl = URL(server.publishArtwork(cover, "image/png"))
+            val audio = URL(server.publish(byteArrayOf(1, 2, 3), "audio/mpeg"))
+            server.publish(byteArrayOf(4, 5, 6), "audio/mpeg")
+            server.clear()
+
+            val connection = coverUrl.openConnection() as HttpURLConnection
+            assertEquals(HTTP_OK, connection.responseCode)
+            assertEquals("image/png", connection.getHeaderField("Content-Type"))
+            assertArrayEquals(cover, connection.inputStream.use { it.readBytes() })
+            assertThrows(java.io.IOException::class.java) { audio.readBytes() }
         }
     }
 

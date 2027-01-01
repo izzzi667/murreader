@@ -13,11 +13,12 @@ import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.thread
 
 /**
- * Публикует только текущий фрагмент, без доступа к каталогу книг и кэшу.
+ * Публикует только текущий фрагмент и обложку книги, без доступа к каталогу
+ * книг и кэшу.
  *
  * Сервер не проверяет адрес клиента: Chromecast может запросить файл с другого
  * адреса того же устройства (например, по IPv4 вместо IPv6) или с другого
- * интерфейса. Случайный UUID в пути и выдача только текущего фрагмента
+ * интерфейса. Случайный UUID в пути и выдача только текущих ресурсов
  * ограничивают доступ и без этой проверки.
  */
 internal class CastAudioServer(private val address: InetAddress) : Closeable {
@@ -33,14 +34,15 @@ internal class CastAudioServer(private val address: InetAddress) : Closeable {
         Thread(runnable, "MurReader Cast Conn").apply { isDaemon = true }
     }
 
-    private class Audio(val path: String, val bytes: ByteArray, val type: String)
+    private class Resource(val path: String, val bytes: ByteArray, val type: String)
 
     val port: Int get() = server.localPort
 
     /** Диагностика для логов приложения; в unit-тестах не задаётся. */
     @Volatile var onRequest: ((String) -> Unit)? = null
 
-    @Volatile private var audio: Audio? = null
+    @Volatile private var audio: Resource? = null
+    @Volatile private var artwork: Resource? = null
 
     init {
         thread(name = "MurReader Cast", isDaemon = true) {
@@ -68,7 +70,18 @@ internal class CastAudioServer(private val address: InetAddress) : Closeable {
 
     fun publish(bytes: ByteArray, type: String): String {
         val path = "/${UUID.randomUUID()}"
-        audio = Audio(path, bytes, type)
+        audio = Resource(path, bytes, type)
+        return urlFor(path)
+    }
+
+    /** Обложка остаётся доступной между фрагментами, пока сессия Cast не закрыта. */
+    fun publishArtwork(bytes: ByteArray, type: String): String {
+        val path = "/${UUID.randomUUID()}"
+        artwork = Resource(path, bytes, type)
+        return urlFor(path)
+    }
+
+    private fun urlFor(path: String): String {
         val host = address.hostAddress.orEmpty().substringBefore('%')
         val authority = if (':' in host) "[$host]" else host
         return "http://$authority:${server.localPort}$path"
@@ -83,6 +96,7 @@ internal class CastAudioServer(private val address: InetAddress) : Closeable {
 
     override fun close() {
         server.close()
+        artwork = null
         clear()
         workers.shutdownNow()
     }
@@ -127,8 +141,10 @@ internal class CastAudioServer(private val address: InetAddress) : Closeable {
             respond("405 Method Not Allowed", "Allow: GET, HEAD, OPTIONS\r\nContent-Length: 0\r\n")
             return
         }
-        val data = audio
-        if (data == null || requestPath(request[1]) != data.path) {
+        val path = requestPath(request[1])
+        val data = audio?.takeIf { it.path == path }
+            ?: artwork?.takeIf { it.path == path }
+        if (data == null) {
             respond("404 Not Found", "Content-Length: 0\r\n")
             return
         }

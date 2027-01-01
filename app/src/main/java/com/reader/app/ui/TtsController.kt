@@ -14,6 +14,7 @@ import com.reader.app.data.BookFormat
 import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.BookPosition
 import com.reader.app.data.InsecureHttpException
+import com.reader.app.data.LibraryRepository
 import com.reader.app.data.ReaderSettings
 import com.reader.app.data.ReadingStatsRepository
 import com.reader.app.data.SileroTtsClient
@@ -103,6 +104,8 @@ class TtsController(private val context: Context) {
 
     internal val cast = ReaderCast(this)
     private var castFile: File? = null
+    private var castCoverBookId = ""
+    private var castCoverBytes: ByteArray? = null
     private var settings = ReaderSettings()
     private var bookTitle = ""
     private var bookId = ""
@@ -274,6 +277,8 @@ class TtsController(private val context: Context) {
         playToken++
         startToken++
         clearCastMedia()
+        castCoverBookId = ""
+        castCoverBytes = null
         if (clearState) resetSleepTimer()
         noteLoadJob?.cancel()
         noteLoadJob = null
@@ -385,6 +390,17 @@ class TtsController(private val context: Context) {
         cast.stop()
         castFile?.delete()
         castFile = null
+    }
+
+    /** Читает обложку текущей книги один раз на сеанс озвучки (вызывается на IO). */
+    private fun castCoverFor(book: Book?): ByteArray? {
+        if (book == null) return null
+        if (castCoverBookId == book.id) return castCoverBytes
+        castCoverBookId = book.id
+        castCoverBytes = null
+        val file = runCatching { LibraryRepository.get(context).coverFile(book) }.getOrNull() ?: return null
+        castCoverBytes = runCatching { file.readBytes() }.getOrNull()
+        return castCoverBytes
     }
 
     internal fun onCastConnected() {
@@ -790,12 +806,15 @@ class TtsController(private val context: Context) {
                 }
                 if (token != playToken || !isActive) return@launch
                 if (cast.connected) {
-                    val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
+                    val (bytes, cover) = withContext(Dispatchers.IO) {
+                        runCatching { file.readBytes() }.getOrNull() to
+                            castCoverFor(_state.value.book)
+                    }
                     if (token != playToken || !desiredPlaying) return@launch
                     if (bytes == null) {
                         onCastError()
                     } else {
-                        cast.load(bytes, "audio/mpeg")
+                        cast.load(bytes, "audio/mpeg", cover)
                         prefetchSileroNext()
                     }
                 } else {
@@ -1150,13 +1169,14 @@ class TtsController(private val context: Context) {
                     ) {
                         if (cast.connected) {
                             val file = castFile ?: return@launch
-                            val bytes = withContext(Dispatchers.IO) {
-                                runCatching { file.readBytes() }.getOrNull()
+                            val (bytes, cover) = withContext(Dispatchers.IO) {
+                                runCatching { file.readBytes() }.getOrNull() to
+                                    castCoverFor(_state.value.book)
                             }
                             if (utteranceId != systemPlayback.value.utteranceId || !desiredPlaying) return@launch
                             castFile = null
                             file.delete()
-                            if (bytes == null || bytes.isEmpty()) onCastError() else cast.load(bytes, "audio/wav")
+                            if (bytes == null || bytes.isEmpty()) onCastError() else cast.load(bytes, "audio/wav", cover)
                             return@launch
                         }
                         // Говорим системным TTS по фразам: после фразы идём к следующей
