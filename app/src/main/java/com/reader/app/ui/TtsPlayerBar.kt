@@ -141,7 +141,6 @@ private fun PlayerCover(cover: ImageBitmap?, modifier: Modifier) {
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun FullPlayer(
     state: TtsUiState,
     controller: TtsController,
@@ -197,16 +196,19 @@ private fun FullPlayer(
         BoxWithConstraints(
             Modifier.fillMaxSize()
                 .background(Brush.verticalGradient(listOf(colors.secondaryContainer, colors.background)))
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing
-                        .union(WindowInsets.navigationBarsIgnoringVisibility)
-                        .union(WindowInsets(bottom = 56.dp)),
-                )
+                .dialogSafeArea()
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val landscape = maxWidth > maxHeight
-            val coverHeight = minOf(maxHeight * 0.36f, 340.dp, maxWidth * 0.8f / coverRatio)
+            val availableHeight = maxHeight
+            val landscape = maxWidth > availableHeight
+            // На низких экранах сначала оставляем место для текста и управления.
+            val coverHeight = minOf(
+                maxHeight * 0.36f,
+                340.dp,
+                maxWidth * 0.8f / coverRatio,
+                (maxHeight - 320.dp).coerceAtLeast(0.dp),
+            )
             Column(Modifier.widthIn(max = 920.dp).fillMaxSize()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { controller.showPlayer(false) }) {
@@ -258,7 +260,7 @@ private fun FullPlayer(
                         Modifier.weight(1f).fillMaxHeight().widthIn(max = 640.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        if (!landscape) {
+                        if (!landscape && coverHeight >= 64.dp) {
                             PlayerCover(
                                 cover,
                                 Modifier.padding(vertical = 12.dp)
@@ -266,7 +268,7 @@ private fun FullPlayer(
                                     .shadow(8.dp, MaterialTheme.shapes.medium),
                             )
                         }
-                        Text(
+                        if (availableHeight >= 300.dp) Text(
                             listOfNotNull(state.book?.author, chapter).joinToString(" · "),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.onSurfaceVariant,
@@ -309,7 +311,7 @@ private fun FullPlayer(
                             }
                             val last = state.fragmentCount - 1
                             val position = drag ?: state.fragmentIndex.toFloat()
-                            Text(
+                            if (availableHeight >= 260.dp) Text(
                                 stringResource(R.string.tts_fragment, position.roundToInt() + 1, state.fragmentCount),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.onSurfaceVariant,
@@ -335,7 +337,7 @@ private fun FullPlayer(
                             onNext = { controller.stepFragment(1) },
                             fragmentNavigation = true,
                             onToggle = controller::togglePlayPause,
-                            buttonSize = if (landscape) 52.dp else 68.dp,
+                            buttonSize = if (landscape || availableHeight < 480.dp) 52.dp else 68.dp,
                             leading = {
                                 IconButton(onClick = controller::previous) {
                                     AppIcon(MurIcons.SkipPrevious, stringResource(R.string.tts_previous))
