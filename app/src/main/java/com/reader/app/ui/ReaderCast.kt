@@ -1,9 +1,10 @@
 package com.reader.app.ui
 
 import android.content.Context
-import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
@@ -36,6 +37,8 @@ import com.google.android.gms.cast.framework.SessionProvider
 import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.reader.app.R
+
+private const val CAST_TAG = "MurReaderCast"
 
 class ReaderCastOptions : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions = CastOptions.Builder()
@@ -75,10 +78,15 @@ internal class ReaderCast(private val controller: TtsController) : SessionManage
         private set
     private var manager: SessionManager? = null
     private var client: RemoteMediaClient? = null
+    private var preparing: RemoteMediaClient? = null
     private var server: CastAudioServer? = null
     private var currentUrl: String? = null
+    private var connectToken = 0
     private val handler = Handler(Looper.getMainLooper())
-    private val loadTimeout = Runnable { controller.onCastError() }
+    private val loadTimeout = Runnable {
+        Log.w(CAST_TAG, "cast load timeout")
+        controller.onCastError()
+    }
     val connected get() = client != null
 
     fun initialize(context: Context) {
@@ -110,7 +118,10 @@ internal class ReaderCast(private val controller: TtsController) : SessionManage
                         server?.clear()
                         controller.onCastFinished()
                     }
-                    MediaStatus.IDLE_REASON_ERROR -> controller.onCastError()
+                    MediaStatus.IDLE_REASON_ERROR -> {
+                        Log.w(CAST_TAG, "cast receiver reported error")
+                        controller.onCastError()
+                    }
                     MediaStatus.IDLE_REASON_CANCELED, MediaStatus.IDLE_REASON_INTERRUPTED -> {
                         handler.removeCallbacks(loadTimeout)
                         currentUrl = null
@@ -122,18 +133,40 @@ internal class ReaderCast(private val controller: TtsController) : SessionManage
         }
     }
 
+    @Suppress("DEPRECATION") // getIpAddress() — способ явно предпочесть IPv4 при dual-stack.
     private fun connect(session: CastSession) {
         val remote = session.remoteMediaClient ?: return
-        val address = session.castDevice?.inetAddress ?: return
-        if (client === remote) return
+        if (client === remote || preparing === remote) return
         disconnect()
-        server = runCatching { CastAudioServer(address) }.getOrElse {
-            controller.onCastError()
-            return
-        }
-        client = remote
-        remote.registerCallback(callback)
-        controller.onCastConnected()
+        val device = session.castDevice
+        val receiver = device?.ipAddress ?: device?.inetAddress
+        val token = ++connectToken
+        preparing = remote
+        // Создание сервера — сетевая операция. На Android 8/9 UDP-connect в
+        // главном потоке запрещён (NetworkOnMainThreadException), а сам сервер
+        // нужен до первой загрузки фрагмента, поэтому готовим его отдельно.
+        Thread({
+            val local = runCatching { castLocalAddress(receiver) }.getOrNull()
+            val created = local?.let { runCatching { CastAudioServer(it) }.getOrNull() }
+            handler.post {
+                if (token != connectToken) {
+                    created?.close()
+                    return@post
+                }
+                preparing = null
+                if (created == null) {
+                    Log.w(CAST_TAG, "cast server setup failed: receiver=$receiver")
+                    controller.onCastError()
+                    return@post
+                }
+                Log.i(CAST_TAG, "cast server $local:${created.port}, receiver=$receiver")
+                created.onRequest = { detail -> Log.i(CAST_TAG, detail) }
+                server = created
+                client = remote
+                remote.registerCallback(callback)
+                controller.onCastConnected()
+            }
+        }, "MurReader Cast Setup").apply { isDaemon = true }.start()
     }
 
     fun load(bytes: ByteArray, type: String) {
@@ -154,7 +187,10 @@ internal class ReaderCast(private val controller: TtsController) : SessionManage
         handler.removeCallbacks(loadTimeout)
         handler.postDelayed(loadTimeout, 30_000L)
         remote.load(request).setResultCallback { result ->
-            if (currentUrl == url && !result.status.isSuccess) controller.onCastError()
+            if (currentUrl == url && !result.status.isSuccess) {
+                Log.w(CAST_TAG, "cast load failed: ${result.status}")
+                controller.onCastError()
+            }
         }
     }
 
@@ -178,20 +214,25 @@ internal class ReaderCast(private val controller: TtsController) : SessionManage
     }
 
     private fun disconnect() {
-        val remote = client ?: return
+        connectToken++
+        preparing = null
+        val remote = client
         handler.removeCallbacks(loadTimeout)
-        remote.unregisterCallback(callback)
+        remote?.unregisterCallback(callback)
         client = null
         currentUrl = null
         server?.close()
         server = null
-        controller.onCastDisconnected()
+        if (remote != null) controller.onCastDisconnected()
     }
 
     override fun onSessionStarted(session: CastSession, sessionId: String) = connect(session)
     override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = connect(session)
     override fun onSessionEnded(session: CastSession, error: Int) {
-        if (session.remoteMediaClient === client || manager?.currentCastSession == null) disconnect()
+        val remote = session.remoteMediaClient
+        if (remote === client || remote === preparing || manager?.currentCastSession == null) {
+            disconnect()
+        }
     }
     override fun onSessionSuspended(session: CastSession, reason: Int) = disconnect()
     override fun onSessionStartFailed(session: CastSession, error: Int) = controller.onCastError()

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Тег релиза (vX.Y.Z)'
+        description: 'Тег релиза (X.Y.Z или vX.Y.Z)'
         required: true
-        default: 'v0.5.10'
+        default: '0.8.2'
         type: string
 
 permissions:
@@ -46,8 +46,9 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^appVersion=//p' gradle.properties | tr -d '\r')"
-          if [ "v${version}" != "${{ inputs.tag }}" ]; then
-            echo "::error::Тег ${{ inputs.tag }} не совпадает с appVersion=${version} в gradle.properties"
+          tag="${{ inputs.tag }}"
+          if [ "${tag}" != "v${version}" ] && [ "${tag}" != "${version}" ]; then
+            echo "::error::Тег ${tag} не совпадает с appVersion=${version} в gradle.properties"
             exit 1
           fi
 

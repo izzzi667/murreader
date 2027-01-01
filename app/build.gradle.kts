@@ -38,7 +38,7 @@ android {
         applicationId = "com.reader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
+        versionCode = 44
         versionName = appVersion
     }
 
