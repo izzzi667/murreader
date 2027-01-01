@@ -145,17 +145,17 @@ data class ReaderSettings(
     /** Цвет фона RSVP (ARGB); 0 — фон темы. */
     val rsvpBackgroundColor: Int = 0,
     /** Дополнительная пауза после запятой, мс. */
-    val rsvpCommaPauseMs: Int = 120,
+    val rsvpCommaPauseMs: Int = 100,
     /** Дополнительная пауза после точки / многоточия, мс. */
-    val rsvpPeriodPauseMs: Int = 300,
+    val rsvpPeriodPauseMs: Int = 240,
     /** Дополнительная пауза после точки с запятой, мс. */
-    val rsvpSemicolonPauseMs: Int = 180,
+    val rsvpSemicolonPauseMs: Int = 160,
     /** Дополнительная пауза после двоеточия, мс. */
-    val rsvpColonPauseMs: Int = 180,
+    val rsvpColonPauseMs: Int = 160,
     /** Дополнительная пауза после вопросительного знака, мс. */
-    val rsvpQuestionPauseMs: Int = 350,
+    val rsvpQuestionPauseMs: Int = 260,
     /** Дополнительная пауза после восклицательного знака, мс. */
-    val rsvpExclamationPauseMs: Int = 350,
+    val rsvpExclamationPauseMs: Int = 260,
     /** Дополнительная пауза между абзацами, мс. */
-    val rsvpParagraphPauseMs: Int = 500,
+    val rsvpParagraphPauseMs: Int = 320,
 )

@@ -27,6 +27,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -245,7 +250,7 @@ private class BookPageActions(
     val onImageLongPress: (ChapterImage) -> Unit,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun BookReader(
     title: String,
@@ -756,7 +761,11 @@ internal fun BookReader(
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.displayCutout)
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(
+                        WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom),
+                    ),
+                )
                 .onGloballyPositioned {
                     overlayOrigin = it.positionInRoot()
                     overlaySize = it.size
@@ -905,6 +914,9 @@ internal fun BookReader(
                         },
                         anchor = anchor,
                         hyphenate = settings.hyphenation,
+                        measurePageHeight = { page ->
+                            measurePageHeight(page, parsed, layouts, settings, measurer, contentWidthPx, textStyle)
+                        },
                         imageHeightPx = { image ->
                             val maxHeight = attachedImageMaxHeight(contentHeight)
                             with(screenDensity) {
@@ -1445,17 +1457,13 @@ internal fun BookReader(
                     TtsPlayerBar(
                         state = ttsState,
                         speed = settings.ttsSpeed,
-                        onTogglePlayPause = ttsController::togglePlayPause,
-                        onPrevious = ttsController::previous,
-                        onNext = ttsController::next,
-                        onStop = ttsController::stop,
+                        controller = ttsController,
                         onSpeedChange = viewModel::setTtsSpeed,
                         onVoiceChange = { voice ->
                             if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
                             else viewModel.setTtsSileroVoice(voice)
                         },
                         onEngineChange = viewModel::setTtsEngine,
-                        onSleepTimerChange = ttsController::setSleepTimer,
                         cornerInset = cornerInset,
                         navigationPadding = !bottomHandlesInsets,
                     )
@@ -1481,7 +1489,7 @@ internal fun BookReader(
                         onFonts = { showFonts = true },
                         onTts = {
                             if (ttsState.active) {
-                                ttsController.stop()
+                                ttsController.showPlayer(true)
                             } else {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -1494,6 +1502,7 @@ internal fun BookReader(
                                     position = currentPosition,
                                     newSettings = settings,
                                     bookId = bookId,
+                                    book = state.book,
                                     bookFile = assets?.file,
                                     bookFormat = assets?.format,
                                 )

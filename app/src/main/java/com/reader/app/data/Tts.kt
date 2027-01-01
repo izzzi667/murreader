@@ -503,6 +503,17 @@ class TtsNavigator(
         return null
     }
 
+    val chapterTitle: String? get() = book.chapters.getOrNull(chapter)?.title
+    val fragmentCount: Int get() = segments(chapter).size
+    val fragmentIndex: Int get() = local
+
+    fun seekInChapter(index: Int): TtsSegment? {
+        val fragments = segments(chapter)
+        if (fragments.isEmpty()) return null
+        local = index.coerceIn(fragments.indices)
+        return fragments[local]
+    }
+
     fun current(): TtsSegment? {
         if (chapter < 0 || local < 0) return null
         return segments(chapter).getOrNull(local)

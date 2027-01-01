@@ -106,6 +106,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
@@ -341,6 +343,30 @@ internal fun CoroutineScope.openNote(
         val text = withContext(Dispatchers.IO) { BookNotes.load(book.file, book.format, target) }
         onText(text ?: notFound)
     }
+}
+
+/** Высота текста после переноса строк и оформления сносок, без ограничения по высоте. */
+internal fun measurePageHeight(
+    page: ReaderPage,
+    parsed: ParsedBook,
+    layouts: List<ChapterLayout>,
+    settings: ReaderSettings,
+    measurer: TextMeasurer,
+    width: Int,
+    style: TextStyle,
+): Int {
+    val chapter = parsed.chapters.getOrNull(page.chapterIndex)
+    val text = page.displayContent.withLinks(
+        pageLinks(page, layouts, chapter),
+        Color.Unspecified,
+        settings.noteDisplay == NoteDisplay.Superscript,
+    )
+    return measurer.measure(
+        text = text,
+        style = style,
+        constraints = Constraints(maxWidth = width),
+        skipCache = true,
+    ).size.height
 }
 
 /** Ссылки страницы: диапазоны уже пересчитаны в координаты её текста. */
@@ -1384,17 +1410,13 @@ private fun ScrolledReader(
                 TtsPlayerBar(
                     state = ttsState,
                     speed = settings.ttsSpeed,
-                    onTogglePlayPause = ttsController::togglePlayPause,
-                    onPrevious = ttsController::previous,
-                    onNext = ttsController::next,
-                    onStop = ttsController::stop,
+                    controller = ttsController,
                     onSpeedChange = viewModel::setTtsSpeed,
                     onVoiceChange = { voice ->
                         if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
                         else viewModel.setTtsSileroVoice(voice)
                     },
                     onEngineChange = viewModel::setTtsEngine,
-                    onSleepTimerChange = ttsController::setSleepTimer,
                     cornerInset = cornerInset,
                     navigationPadding = !bottomHandlesInsets,
                 )
@@ -1419,7 +1441,7 @@ private fun ScrolledReader(
                     onFonts = { showFonts = true },
                     onTts = {
                         if (ttsState.active) {
-                            ttsController.stop()
+                            ttsController.showPlayer(true)
                         } else {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -1432,6 +1454,7 @@ private fun ScrolledReader(
                                 position = currentPosition,
                                 newSettings = settings,
                                 bookId = bookId,
+                                book = state.book,
                                 bookFile = assets?.file,
                                 bookFormat = assets?.format,
                             )
@@ -2493,9 +2516,12 @@ private fun PagedReader(
                 } else {
                     availableWidth
                 }
-                val widthPx = with(screenDensity) { columnWidth.toPx().toInt() }
+                val widthPx = with(screenDensity) {
+                    val innerWidth = constraints.maxWidth - 2 * horizontalMargin.roundToPx()
+                    if (columns == 2) (innerWidth - columnGap.roundToPx()) / 2 else innerWidth
+                }
                 val heightPx = with(screenDensity) {
-                    (maxHeight - (settings.pageMarginVertical * 2).dp).toPx().toInt()
+                    constraints.maxHeight - 2 * settings.pageMarginVertical.dp.roundToPx()
                 }
                 // Зоны перелистывания привязаны ко всему экрану, а не к колонке.
                 val screenWidthPx = with(screenDensity) { maxWidth.toPx() }
@@ -2598,6 +2624,9 @@ private fun PagedReader(
                             },
                             anchor = anchor,
                             hyphenate = settings.hyphenation,
+                            measurePageHeight = { page ->
+                                measurePageHeight(page, parsed, layouts, settings, measurer, widthPx, textStyle)
+                            },
                             imageHeightPx = { image ->
                                 val maxHeight = attachedImageMaxHeight((heightPx / screenDensity.density).dp)
                                 with(screenDensity) {
@@ -2806,17 +2835,13 @@ private fun PagedReader(
                 TtsPlayerBar(
                     state = ttsState,
                     speed = settings.ttsSpeed,
-                    onTogglePlayPause = ttsController::togglePlayPause,
-                    onPrevious = ttsController::previous,
-                    onNext = ttsController::next,
-                    onStop = ttsController::stop,
+                    controller = ttsController,
                     onSpeedChange = viewModel::setTtsSpeed,
                     onVoiceChange = { voice ->
                         if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
                         else viewModel.setTtsSileroVoice(voice)
                     },
                     onEngineChange = viewModel::setTtsEngine,
-                    onSleepTimerChange = ttsController::setSleepTimer,
                     cornerInset = cornerInset,
                     navigationPadding = !bottomHandlesInsets,
                 )
@@ -2842,7 +2867,7 @@ private fun PagedReader(
                     onFonts = { showFonts = true },
                     onTts = {
                         if (ttsState.active) {
-                            ttsController.stop()
+                            ttsController.showPlayer(true)
                         } else {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -2855,6 +2880,7 @@ private fun PagedReader(
                                 position = currentPosition,
                                 newSettings = settings,
                                 bookId = bookId,
+                                book = state.book,
                                 bookFile = assets?.file,
                                 bookFormat = assets?.format,
                             )

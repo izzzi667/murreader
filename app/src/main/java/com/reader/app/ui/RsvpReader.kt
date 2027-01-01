@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -136,6 +138,8 @@ internal fun RsvpReader(
     var seeking by remember(parsed) { mutableStateOf(false) }
     var showRsvpSettings by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
+    var showHint by remember(parsed) { mutableStateOf(true) }
     val clock = rememberClock()
 
     // В фоне не пролистываем слова: возвращаемся на паузу с сохранением позиции.
@@ -306,6 +310,7 @@ internal fun RsvpReader(
         } else {
             if (index >= wordList.lastIndex) index = 0
             seeking = false
+            showHint = false
             playing = true
         }
     }
@@ -462,7 +467,20 @@ internal fun RsvpReader(
                 }
             }
 
-            // Минимальная верхняя строка: выход, название книги и настройки.
+            // Подсказка исчезает после запуска, не меняя положение слова.
+            if (showHint && maxHeight >= 480.dp) {
+                Text(
+                    stringResource(R.string.rsvp_mode_hint),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .padding(top = 84.dp, start = 32.dp, end = 32.dp)
+                        .widthIn(max = 420.dp),
+                    textAlign = TextAlign.Center,
+                    color = textColor.copy(alpha = 0.8f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            // Выход, название книги и настройки.
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -494,17 +512,10 @@ internal fun RsvpReader(
                         color = textColor.copy(alpha = 0.7f),
                     )
                 }
-                IconButton(onClick = { showRsvpSettings = true }) {
+                IconButton(onClick = { playing = false; showRsvpSettings = true }) {
                     AppIcon(
                         MurIcons.Settings,
                         contentDescription = stringResource(R.string.rsvp_settings),
-                        tint = textColor,
-                    )
-                }
-                IconButton(onClick = { showSettings = true }) {
-                    AppIcon(
-                        MurIcons.MoreVert,
-                        contentDescription = stringResource(R.string.settings),
                         tint = textColor,
                     )
                 }
@@ -516,9 +527,8 @@ internal fun RsvpReader(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .onGloballyPositioned { bottomPanelHeightPx = it.size.height.toFloat() }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                    .padding(top = 4.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 3.dp,
             ) {
                 Column(
@@ -549,69 +559,40 @@ internal fun RsvpReader(
                         )
                     }
 
-                    // Скорость: текущее значение и изменение на лету.
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.rsvp_wpm_value, settings.rsvpWpm),
-                            modifier = Modifier.width(118.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    if (showSpeed) {
                         MurSlider(
                             value = settings.rsvpWpm.toFloat(),
                             onValueChange = { viewModel.setRsvpWpm(it.roundToInt()) },
                             valueRange = 100f..1000f,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-
-                    // Управление воспроизведением и переходами по словам.
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { stepWord(-1) }) {
-                            AppIcon(
-                                MurIcons.SkipPrevious,
-                                contentDescription = stringResource(R.string.rsvp_prev_word),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        IconButton(
-                            onClick = ::togglePlay,
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        ) {
-                            AppIcon(
-                                if (playing) MurIcons.Pause else MurIcons.PlayArrow,
-                                contentDescription = stringResource(
-                                    if (playing) R.string.rsvp_pause else R.string.rsvp_play,
-                                ),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                        IconButton(onClick = { stepWord(1) }) {
-                            AppIcon(
-                                MurIcons.SkipNext,
-                                contentDescription = stringResource(R.string.rsvp_next_word),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        IconButton(onClick = ::saveAndBack) {
-                            AppIcon(
-                                MurIcons.Stop,
-                                contentDescription = stringResource(R.string.rsvp_exit),
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
+                    PlaybackControls(
+                        playing = playing,
+                        previousLabel = stringResource(R.string.rsvp_prev_word),
+                        nextLabel = stringResource(R.string.rsvp_next_word),
+                        onPrevious = { stepWord(-1) },
+                        onNext = { stepWord(1) },
+                        onToggle = ::togglePlay,
+                        leading = {
+                            TextButton(
+                                onClick = { showSpeed = !showSpeed },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.rsvp_wpm_short, settings.rsvpWpm),
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        },
+                        trailing = {
+                            IconButton(onClick = ::saveAndBack) {
+                                AppIcon(MurIcons.Stop, stringResource(R.string.rsvp_exit))
+                            }
+                        },
+                        playLabel = stringResource(R.string.rsvp_play),
+                    )
                 }
             }
         }
@@ -622,14 +603,14 @@ internal fun RsvpReader(
             settings = settings,
             actions = viewModel,
             onDismiss = { showRsvpSettings = false },
+            onAllSettings = {
+                showRsvpSettings = false
+                showSettings = true
+            },
         )
     }
     if (showSettings) {
-        SettingsSheet(
-            settings = settings,
-            actions = viewModel,
-            onDismiss = { showSettings = false },
-        )
+        SettingsSheet(settings, viewModel, onDismiss = { showSettings = false })
     }
 }
 
@@ -804,6 +785,7 @@ private fun RsvpSettingsSheet(
     settings: ReaderSettings,
     actions: SettingsActions,
     onDismiss: () -> Unit,
+    onAllSettings: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -815,9 +797,18 @@ private fun RsvpSettingsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.rsvp_settings),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                TextButton(onClick = onAllSettings) { Text("Все настройки") }
+            }
             Text(
-                stringResource(R.string.rsvp_settings),
-                style = MaterialTheme.typography.titleLarge,
+                stringResource(R.string.rsvp_mode_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             RsvpSettingsControls(settings, actions)
         }

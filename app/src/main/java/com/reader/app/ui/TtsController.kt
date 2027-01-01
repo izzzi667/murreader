@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.reader.app.R
+import com.reader.app.data.Book
 import com.reader.app.data.BookFormat
 import com.reader.app.data.CertificateTrustMode
 import com.reader.app.data.BookPosition
@@ -63,6 +64,8 @@ data class TtsVoiceOption(val id: String, val label: String)
 /** Состояние озвучки для панели плеера и подсветки текста. */
 data class TtsUiState(
     val active: Boolean = false,
+    val fullScreen: Boolean = false,
+    val book: Book? = null,
     val playing: Boolean = false,
     val loading: Boolean = false,
     /** Название книги для плеера и уведомления. */
@@ -70,6 +73,9 @@ data class TtsUiState(
     /** Идентификатор озвучиваемой книги. */
     val bookId: String = "",
     val segment: TtsSegment? = null,
+    val chapterTitle: String? = null,
+    val fragmentIndex: Int = 0,
+    val fragmentCount: Int = 0,
     val engine: TtsEngine = TtsEngine.System,
     val speed: Float = 1f,
     val voice: String = "",
@@ -95,6 +101,8 @@ class TtsController(private val context: Context) {
     private val _state = MutableStateFlow(TtsUiState())
     val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
+    internal val cast = ReaderCast(this)
+    private var castFile: File? = null
     private var settings = ReaderSettings()
     private var bookTitle = ""
     private var bookId = ""
@@ -189,11 +197,13 @@ class TtsController(private val context: Context) {
         bookFile: File? = null,
         bookFormat: BookFormat? = null,
         autoPlay: Boolean = false,
+        book: Book? = null,
     ) {
         stopInternal(clearState = false)
         val token = ++startToken
         settings = newSettings
-        bookTitle = parsed.title
+        bookTitle = book?.title ?: parsed.title
+        _state.update { it.copy(fullScreen = true, book = book) }
         this.bookId = bookId
         currentParsed = parsed
         currentFile = bookFile
@@ -263,6 +273,7 @@ class TtsController(private val context: Context) {
         desiredPlaying = false
         playToken++
         startToken++
+        clearCastMedia()
         if (clearState) resetSleepTimer()
         noteLoadJob?.cancel()
         noteLoadJob = null
@@ -286,11 +297,16 @@ class TtsController(private val context: Context) {
             _state.update {
                 it.copy(
                     active = false,
+                    fullScreen = false,
+                    book = null,
                     playing = false,
                     loading = false,
                     title = "",
                     bookId = "",
                     segment = null,
+                    chapterTitle = null,
+                    fragmentIndex = 0,
+                    fragmentCount = 0,
                     error = null,
                     engine = settings.ttsEngine,
                     speed = settings.ttsSpeed,
@@ -365,6 +381,52 @@ class TtsController(private val context: Context) {
         sleepTimerDeadlineMs = 0L
     }
 
+    private fun clearCastMedia() {
+        cast.stop()
+        castFile?.delete()
+        castFile = null
+    }
+
+    internal fun onCastConnected() {
+        if (!_state.value.active || !desiredPlaying) return
+        pause()
+        resume()
+    }
+
+    internal fun onCastDisconnected() {
+        if (!_state.value.active) return
+        pause()
+        cancelSileroPlayback()
+        clearCastMedia()
+    }
+
+    internal fun onCastPlaying(playing: Boolean) {
+        desiredPlaying = playing
+        _state.update { it.copy(playing = playing, loading = false, error = null) }
+    }
+
+    internal fun onCastFinished() {
+        if (!desiredPlaying) return
+        if (settings.ttsEngine == TtsEngine.Silero) onSileroSegmentFinished()
+        else speakSystemCurrent(systemPlayback.value.chunkEnd)
+    }
+
+    internal fun onCastError() {
+        if (!_state.value.active) return
+        pause()
+        clearCastMedia()
+        _state.update { it.copy(playing = false, loading = false, error = context.getString(R.string.tts_cast_error)) }
+    }
+
+    fun showPlayer(fullScreen: Boolean) {
+        _state.update { it.copy(fullScreen = fullScreen && it.active) }
+    }
+
+    fun stepFragment(delta: Int) {
+        val nav = navigator ?: return
+        seekInChapter(nav.fragmentIndex + delta)
+    }
+
     fun togglePlayPause() {
         if (!_state.value.active) return
         noteActivity()
@@ -375,6 +437,16 @@ class TtsController(private val context: Context) {
     fun pause() {
         if (!_state.value.active || !desiredPlaying) return
         desiredPlaying = false
+        if (cast.connected) {
+            cast.pause()
+            cancelSileroPlayback()
+            systemPlayback.update { it.onPaused() }
+            systemTts?.stop()
+            castFile?.delete()
+            castFile = null
+            _state.update { it.copy(playing = false, loading = false) }
+            return
+        }
         if (current == null) {
             _state.update { it.copy(playing = false, loading = false) }
             return
@@ -406,6 +478,10 @@ class TtsController(private val context: Context) {
             return
         }
         desiredPlaying = true
+        if (cast.resume()) {
+            _state.update { it.copy(loading = true, error = null) }
+            return
+        }
         if (settings.ttsEngine == TtsEngine.Silero) {
             val player = mediaPlayer
             when {
@@ -463,7 +539,15 @@ class TtsController(private val context: Context) {
         moveToSegment(target)
     }
 
+    fun seekInChapter(index: Int) {
+        if (!_state.value.active || index == navigator?.fragmentIndex) return
+        val target = navigator?.seekInChapter(index) ?: return
+        noteActivity()
+        moveToSegment(target)
+    }
+
     private fun moveToSegment(target: TtsSegment) {
+        clearCastMedia()
         current = target
         systemPlayback.update { it.onSegmentChanged() }
         updateConfigState(
@@ -509,6 +593,7 @@ class TtsController(private val context: Context) {
                     currentFile,
                     currentFormat,
                     autoPlay = wasPlaying,
+                    book = _state.value.book,
                 )
             }
             return
@@ -527,6 +612,11 @@ class TtsController(private val context: Context) {
             old.ttsPitch != newSettings.ttsPitch ||
             old.ttsPronunciation != newSettings.ttsPronunciation
         val pitchChanged = old.ttsPitch != newSettings.ttsPitch
+        if (engineChanged || (newSettings.ttsEngine == TtsEngine.Silero && sileroChanged) ||
+            (newSettings.ttsEngine == TtsEngine.System && systemChanged)
+        ) {
+            clearCastMedia()
+        }
         val seg = current ?: run {
             _state.update {
                 it.copy(
@@ -699,7 +789,18 @@ class TtsController(private val context: Context) {
                     return@launch
                 }
                 if (token != playToken || !isActive) return@launch
-                startMediaPlayer(file, token)
+                if (cast.connected) {
+                    val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
+                    if (token != playToken || !desiredPlaying) return@launch
+                    if (bytes == null) {
+                        onCastError()
+                    } else {
+                        cast.load(bytes, "audio/mpeg")
+                        prefetchSileroNext()
+                    }
+                } else {
+                    startMediaPlayer(file, token)
+                }
                 return@launch
             }
         }
@@ -800,14 +901,27 @@ class TtsController(private val context: Context) {
     }
 
     private fun onSileroSegmentFinished() {
-        val next = navigator?.next()
+        if (advanceSegment()) playSileroCurrent()
+    }
+
+    private fun advanceSegment(): Boolean {
+        val nav = navigator
+        val next = nav?.next()
         if (next == null) {
             stopInternal(clearState = true)
-            return
+            return false
         }
         current = next
-        _state.update { it.copy(segment = next, error = null) }
-        playSileroCurrent()
+        _state.update {
+            it.copy(
+                segment = next,
+                chapterTitle = nav.chapterTitle,
+                fragmentIndex = nav.fragmentIndex,
+                fragmentCount = nav.fragmentCount,
+                error = null,
+            )
+        }
+        return true
     }
 
     private fun releaseMedia() {
@@ -1022,7 +1136,9 @@ class TtsController(private val context: Context) {
                     if (utteranceId != null &&
                         utteranceId == systemPlayback.value.utteranceId && desiredPlaying
                     ) {
-                        _state.update { it.copy(playing = true, loading = false, error = null) }
+                        if (!cast.connected) {
+                            _state.update { it.copy(playing = true, loading = false, error = null) }
+                        }
                     }
                 }
             }
@@ -1032,6 +1148,17 @@ class TtsController(private val context: Context) {
                     if (utteranceId != null &&
                         utteranceId == systemPlayback.value.utteranceId && desiredPlaying
                     ) {
+                        if (cast.connected) {
+                            val file = castFile ?: return@launch
+                            val bytes = withContext(Dispatchers.IO) {
+                                runCatching { file.readBytes() }.getOrNull()
+                            }
+                            if (utteranceId != systemPlayback.value.utteranceId || !desiredPlaying) return@launch
+                            castFile = null
+                            file.delete()
+                            if (bytes == null || bytes.isEmpty()) onCastError() else cast.load(bytes, "audio/wav")
+                            return@launch
+                        }
                         // Говорим системным TTS по фразам: после фразы идём к следующей
                         // или переходим к следующему фрагменту книги.
                         speakSystemCurrent(systemPlayback.value.chunkEnd)
@@ -1149,7 +1276,13 @@ class TtsController(private val context: Context) {
         val id = "mr-${++utteranceSeq}"
         systemPlayback.update { it.onSpoken(id, chunkEnd, chunk.start) }
         val result = runCatching {
-            tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+            if (cast.connected) {
+                val file = File.createTempFile("cast-", ".wav", context.cacheDir)
+                castFile = file
+                tts.synthesizeToFile(spoken, Bundle(), file, id)
+            } else {
+                tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
+            }
         }.getOrDefault(TextToSpeech.ERROR)
         if (result == TextToSpeech.SUCCESS) {
             _state.update {
@@ -1157,12 +1290,13 @@ class TtsController(private val context: Context) {
                     active = true,
                     engine = TtsEngine.System,
                     segment = seg,
-                    loading = false,
-                    playing = true,
+                    loading = cast.connected,
+                    playing = !cast.connected,
                     error = null,
                 )
             }
         } else {
+            clearCastMedia()
             desiredPlaying = false
             _state.update {
                 it.copy(
@@ -1175,19 +1309,14 @@ class TtsController(private val context: Context) {
     }
 
     private fun onSystemSegmentFinished() {
-        val next = navigator?.next()
-        if (next == null) {
-            stopInternal(clearState = true)
-            return
-        }
-        current = next
+        if (!advanceSegment()) return
         systemPlayback.update { it.onSegmentChanged() }
-        _state.update { it.copy(segment = next, error = null) }
         if (desiredPlaying) speakSystemCurrent(0)
     }
 
     private fun onSystemError(utteranceId: String?) {
         if (utteranceId == null || utteranceId != systemPlayback.value.utteranceId) return
+        clearCastMedia()
         desiredPlaying = false
         _state.update {
             it.copy(
@@ -1230,6 +1359,9 @@ class TtsController(private val context: Context) {
             title = bookTitle,
             bookId = bookId,
             segment = null,
+            chapterTitle = null,
+            fragmentIndex = 0,
+            fragmentCount = 0,
             engine = settings.ttsEngine,
             speed = settings.ttsSpeed,
             voice = configuredVoice(settings),
@@ -1266,6 +1398,9 @@ class TtsController(private val context: Context) {
                 title = bookTitle,
                 bookId = bookId,
                 segment = segment,
+                chapterTitle = navigator?.chapterTitle,
+                fragmentIndex = navigator?.fragmentIndex ?: 0,
+                fragmentCount = navigator?.fragmentCount ?: 0,
                 loading = loading,
                 playing = playing,
                 error = error,

@@ -7,7 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -49,7 +49,7 @@ import com.reader.app.ui.theme.ReaderAppTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     /** URI книг, пришедших через VIEW/SEND; обрабатываются после появления навигации. */
     private val incomingUris = MutableStateFlow<List<Uri>>(emptyList())
@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TtsPlayback.controller(this).cast.initialize(this)
         if (savedInstanceState == null) handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {

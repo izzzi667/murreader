@@ -98,6 +98,7 @@ class RsvpTest {
         val settings = ReaderSettings(
             rsvpWpm = 300, // база 200 мс
             rsvpCommaPauseMs = 100,
+            rsvpPeriodPauseMs = 300,
             rsvpParagraphPauseMs = 400,
         )
         assertEquals(300L, rsvpWordDurationMs(words[0], settings))

@@ -758,7 +758,10 @@ fun ProgressScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
                 AchievementFilter.entries.forEach { item ->
                     FilterChip(
                         selected = filter == item,
@@ -768,7 +771,8 @@ fun ProgressScreen(
                 }
             }
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 visible.forEach { state ->
@@ -805,6 +809,7 @@ private fun AchievementCard(state: AchievementState, onClick: () -> Unit) {
         if (artRes != null) {
             Column(
                 Modifier.padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
@@ -837,6 +842,8 @@ private fun AchievementCard(state: AchievementState, onClick: () -> Unit) {
                 }
                 Text(
                     stringResource(state.def.titleRes),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -849,6 +856,7 @@ private fun AchievementCard(state: AchievementState, onClick: () -> Unit) {
             val contentAlpha = if (notStarted) 0.38f else 0.65f
             Column(
                 Modifier.padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -860,6 +868,8 @@ private fun AchievementCard(state: AchievementState, onClick: () -> Unit) {
                 }
                 Text(
                     stringResource(state.def.titleRes),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,

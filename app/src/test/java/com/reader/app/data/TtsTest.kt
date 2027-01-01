@@ -108,6 +108,29 @@ class TtsTest {
     }
 
     @Test
+    fun `перемотка ограничена текущей главой и меняет следующий фрагмент`() {
+        val book = ParsedBook(
+            title = "Книга",
+            author = null,
+            chapters = listOf(
+                ParsedBook.Chapter(title = "Первая", paragraphs = listOf("Один.", "Два.", "Три.")),
+                ParsedBook.Chapter(title = "Вторая", paragraphs = listOf("Четыре.")),
+            ),
+        )
+        val nav = TtsNavigator(book)
+        nav.startAt(null)
+        assertEquals(3, nav.fragmentCount)
+        assertEquals("Три.", nav.seekInChapter(20)?.text)
+        assertEquals(2, nav.fragmentIndex)
+        assertEquals("Один.", nav.seekInChapter(-1)?.text)
+        assertEquals("Два.", nav.next()?.text)
+        assertEquals("Первая", nav.chapterTitle)
+        assertEquals("Четыре.", nav.nextChapter()?.text)
+        assertEquals(0, nav.fragmentIndex)
+        assertEquals(1, nav.fragmentCount)
+    }
+
+    @Test
     fun `кнопки вперед и назад переходят между главами`() {
         val book = ParsedBook(
             title = "Книга",

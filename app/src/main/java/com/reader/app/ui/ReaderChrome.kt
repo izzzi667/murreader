@@ -239,7 +239,7 @@ internal fun ReaderBottomBar(
                     AppIcon(
                         MurIcons.RecordVoiceOver,
                         contentDescription = stringResource(
-                            if (ttsActive) R.string.tts_stop else R.string.tts_start,
+                            if (ttsActive) R.string.tts_open else R.string.tts_start,
                         ),
                         tint = if (ttsActive) {
                             MaterialTheme.colorScheme.tertiary

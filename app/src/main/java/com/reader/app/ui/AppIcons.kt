@@ -120,11 +120,11 @@ object MurIcons {
     val Translate = AppIconSpec(Icons.Filled.Translate, R.drawable.ic_cat_translate)
     val Favorite = AppIconSpec(Icons.Filled.Favorite)
     val FavoriteBorder = AppIconSpec(Icons.Filled.FavoriteBorder)
-    val Person = AppIconSpec(Icons.Filled.Person)
+    val Person = AppIconSpec(Icons.Filled.Person, R.drawable.ic_cat_author)
     val Photo = AppIconSpec(Icons.Filled.Image)
     val Crop = AppIconSpec(Icons.Filled.Crop)
     val Timer = AppIconSpec(Icons.Filled.Timer, R.drawable.ic_cat_timer)
-    val Progress = AppIconSpec(Icons.Filled.Star)
+    val Progress = AppIconSpec(Icons.Filled.Star, R.drawable.ic_cat_progress)
 }
 
 @Composable
@@ -138,14 +138,14 @@ fun AppIcon(
     if (LocalCatIcons.current && catRes != null) {
         // Полноцветные PNG лежат в drawable-nodpi и имеют собственный размер 256 px:
         // без ограничения Icon берёт его как dp и на планшете коты раздуваются.
-        // Как и у векторных иконок Material, по умолчанию это 24 dp; явный
+        // Для деталей рисунка оставляем 28 dp; явный
         // Modifier.size(...) у вызывающего кода имеет приоритет. Цвет не
         // перекрашиваем, иначе теряется вся палитра кота; alpha из tint сохраняем.
         Icon(
             painter = painterResource(catRes),
             contentDescription = contentDescription,
             modifier = modifier
-                .size(24.dp)
+                .size(28.dp)
                 .alpha(tint.alpha),
             tint = Color.Unspecified,
         )

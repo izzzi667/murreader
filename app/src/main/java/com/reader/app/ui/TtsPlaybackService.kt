@@ -217,9 +217,9 @@ class TtsPlaybackService : Service() {
         val activePlayback = state.playing || state.loading
         updateLocks(
             wakeNeeded = activePlayback,
-            wifiNeeded = activePlayback && state.engine == TtsEngine.Silero,
+            wifiNeeded = activePlayback && (state.engine == TtsEngine.Silero || controller.cast.connected),
         )
-        if (state.engine == TtsEngine.Silero && activePlayback) {
+        if (state.engine == TtsEngine.Silero && activePlayback && !controller.cast.connected) {
             ensureAudioFocus()
         } else {
             // В паузе фокус не держим; системный TTS управляет аудиофокусом сам.

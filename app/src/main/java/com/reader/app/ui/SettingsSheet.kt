@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,8 +45,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.ListItem
+import androidx.compose.runtime.key
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,7 +56,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -264,7 +268,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var editingColor by remember { mutableStateOf<QuoteColor?>(null) }
     var colorName by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
@@ -279,19 +283,6 @@ fun SettingsSheet(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) pendingImport = uri }
 
-    val tabs = listOf(
-        R.string.settings_tab_reader,
-        R.string.settings_tab_screen,
-        R.string.settings_library,
-        R.string.settings_tab_progress,
-        R.string.settings_tab_tts,
-        R.string.settings_tab_notes,
-        R.string.settings_tab_sources,
-        R.string.settings_tab_sync,
-        R.string.settings_tab_backup,
-        R.string.settings_tab_about,
-    )
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -299,88 +290,63 @@ fun SettingsSheet(
         Surface(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
         ) {
+            BackHandler(enabled = section != null) { section = null }
             Scaffold(
                 topBar = {
-                    Column {
-                        TopAppBar(
-                            title = { Text(stringResource(R.string.settings)) },
-                            navigationIcon = {
-                                IconButton(onClick = onDismiss) {
-                                    AppIcon(MurIcons.ClosePlain, contentDescription = stringResource(R.string.close))
-                                }
-                            },
-                        )
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            SettingsTabRow(
-                                tabs = tabs,
-                                selected = tab,
-                                onSelect = { tab = it },
-                            )
-                        }
-                    }
+                    TopAppBar(
+                        title = { Text(stringResource(section?.title ?: R.string.settings)) },
+                        navigationIcon = {
+                            IconButton(onClick = {
+                                if (section == null) onDismiss() else section = null
+                            }) {
+                                AppIcon(
+                                    if (section == null) MurIcons.ClosePlain else MurIcons.ArrowBack,
+                                    stringResource(if (section == null) R.string.close else R.string.settings_back),
+                                )
+                            }
+                        },
+                    )
                 },
             ) { padding ->
                 val contentModifier = Modifier
                     .padding(padding)
                     .fillMaxSize()
-                when (tab) {
-                    0 -> SettingsTabScroll(contentModifier) {
-                        ReadingTab(settings, actions)
-                    }
-
-                    1 -> SettingsTabScroll(contentModifier) {
-                        ScreenTab(settings, actions)
-                    }
-
-                    2 -> SettingsTabScroll(contentModifier) {
-                        LibraryTab(settings, actions)
-                    }
-
-                    3 -> SettingsTabScroll(contentModifier) {
-                        ProgressTab(settings, actions)
-                    }
-
-                    4 -> SettingsTabScroll(contentModifier) {
-                        TtsSettingsTab(settings, actions)
-                    }
-
-                    5 -> SettingsTabScroll(contentModifier) {
-                        NotesTab(
-                            settings = settings,
-                            actions = actions,
-                            onEditColor = { color ->
-                                editingColor = color
-                                colorName = settings.quoteColorNames[color].orEmpty()
-                            },
-                        )
-                    }
-
-                    6 -> SettingsTabScroll(contentModifier) {
-                        OpdsCatalogsTab()
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                        KosyncSettingsTab()
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                        TranslationSettingsSection(settings, actions)
-                    }
-
-                    7 -> SettingsTabScroll(contentModifier) {
-                        FastSyncSettingsSection(settings, actions)
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                        DriveSyncSettingsTab()
-                    }
-
-                    8 -> SettingsTabScroll(contentModifier) {
-                        BackupTab(
-                            backupMessage = backupMessage,
-                            onExport = { exportLauncher.launch("murreader-backup.json") },
-                            onImport = { importLauncher.launch(arrayOf("*/*")) },
-                        )
-                    }
-
-                    else -> SettingsTabScroll(contentModifier) {
-                        AboutTab(settings, actions)
+                key(section) {
+                    SettingsTabScroll(contentModifier) {
+                        when (section) {
+                            null -> SettingsMenu { section = it }
+                            SettingsSection.Reader -> ReadingTab(settings, actions)
+                            SettingsSection.Screen -> ScreenTab(settings, actions)
+                            SettingsSection.Audio -> TtsSettingsTab(settings, actions)
+                            SettingsSection.Library -> LibraryTab(settings, actions)
+                            SettingsSection.Progress -> ProgressTab(settings, actions)
+                            SettingsSection.Notes -> NotesTab(
+                                settings = settings,
+                                actions = actions,
+                                onEditColor = { color ->
+                                    editingColor = color
+                                    colorName = settings.quoteColorNames[color].orEmpty()
+                                },
+                            )
+                            SettingsSection.Sources -> OpdsCatalogsTab()
+                            SettingsSection.Translation -> TranslationSettingsSection(settings, actions)
+                            SettingsSection.Sync -> {
+                                FastSyncSettingsSection(settings, actions)
+                                HorizontalDivider()
+                                KosyncSettingsTab()
+                                HorizontalDivider()
+                                DriveSyncSettingsTab()
+                            }
+                            SettingsSection.About -> AboutTab(settings, actions) {
+                                BackupTab(
+                                    backupMessage = backupMessage,
+                                    onExport = { exportLauncher.launch("murreader-backup.json") },
+                                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -433,42 +399,39 @@ fun SettingsSheet(
     }
 }
 
-/** Прокручиваемая строка вкладок: названия читаемые, лишние вкладки уходят вправо. */
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class SettingsSection(val title: Int, val icon: AppIconSpec, val summary: String) {
+    Reader(R.string.settings_tab_reader, MurIcons.MenuBook, "Режим чтения, шрифт и поля"),
+    Screen(R.string.settings_tab_screen, MurIcons.Brightness6, "Тема, значки и ориентация"),
+    Audio(R.string.settings_tab_tts, MurIcons.RecordVoiceOver, "Голос, скорость и произношение"),
+    Library(R.string.settings_library, MurIcons.FolderOpen, "Запуск и анимация обложки"),
+    Progress(R.string.settings_tab_progress, MurIcons.Progress, "Цели и достижения"),
+    Notes(R.string.settings_tab_notes, MurIcons.Bookmark, "Цвета и названия меток цитат"),
+    Sources(R.string.settings_tab_sources, MurIcons.Cloud, "Каталоги OPDS"),
+    Translation(R.string.settings_translation, MurIcons.Translate, "Язык и сервис перевода"),
+    Sync(R.string.settings_tab_sync, MurIcons.CloudSync, "KOSync и Google Диск"),
+    About(R.string.settings_tab_about, MurIcons.Description, "Резервная копия и обновления"),
+}
+
 @Composable
-private fun SettingsTabRow(
-    tabs: List<Int>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-) {
-    ScrollableTabRow(
-        selectedTabIndex = selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
-        modifier = Modifier
-            .widthIn(max = 760.dp)
-            .fillMaxWidth(),
-        edgePadding = 8.dp,
-        containerColor = Color.Transparent,
-    ) {
-        tabs.forEachIndexed { index, titleRes ->
-            Tab(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                text = {
-                    Text(
-                        stringResource(titleRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun SettingsMenu(onSelect: (SettingsSection) -> Unit) {
+    Column {
+        SettingsSection.entries.forEach { section ->
+            if (section == SettingsSection.Library || section == SettingsSection.Sources ||
+                section == SettingsSection.About
+            ) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            }
+            ListItem(
+                modifier = Modifier.clickable { onSelect(section) },
+                headlineContent = { Text(stringResource(section.title)) },
+                supportingContent = { Text(section.summary) },
+                leadingContent = { AppIcon(section.icon, null, Modifier.size(28.dp)) },
+                trailingContent = { AppIcon(MurIcons.ChevronRight, null, Modifier.size(20.dp)) },
             )
         }
     }
 }
 
-/** Прокручиваемая страница выбранной вкладки настроек. */
 @Composable
 private fun SettingsTabScroll(
     modifier: Modifier,
@@ -480,7 +443,7 @@ private fun SettingsTabScroll(
                 .widthIn(max = 760.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 72.dp),
+                .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
@@ -525,6 +488,7 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         RsvpSettingsControls(settings, actions)
+        return
     }
 
     HorizontalDivider()
@@ -747,30 +711,40 @@ private fun ScreenTab(settings: ReaderSettings, actions: SettingsActions) {
     )
 
     Text(stringResource(R.string.icon_theme), style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AppIconTheme.entries.forEach { iconTheme ->
-            FilterChip(
-                selected = settings.iconTheme == iconTheme,
-                onClick = { actions.setIconTheme(iconTheme) },
-                label = {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppIconTheme.entries.forEach { theme ->
+            val cats = theme == AppIconTheme.Cat
+            Surface(
+                selected = settings.iconTheme == theme,
+                border = if (settings.iconTheme == theme) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else null,
+                onClick = { actions.setIconTheme(theme) },
+                modifier = Modifier.weight(1f),
+                shape = MaterialTheme.shapes.large,
+                color = if (settings.iconTheme == theme) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    Modifier.padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompositionLocalProvider(LocalCatIcons provides cats) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(MurIcons.MenuBook, MurIcons.FormatQuote, MurIcons.Bookmark).forEach {
+                                AppIcon(it, null, Modifier.size(28.dp))
+                            }
+                        }
+                    }
                     Text(
-                        stringResource(
-                            if (iconTheme == AppIconTheme.Cat) {
-                                R.string.icon_theme_cat
-                            } else {
-                                R.string.icon_theme_standard
-                            },
-                        ),
+                        stringResource(if (cats) R.string.icon_theme_cat else R.string.icon_theme_standard),
+                        style = MaterialTheme.typography.labelLarge,
                     )
-                },
-            )
+                }
+            }
         }
     }
-    Text(
-        stringResource(R.string.icon_theme_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 
     Text("Фон", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1441,7 +1415,7 @@ private fun UpdatesSection(settings: ReaderSettings, actions: SettingsActions) {
 }
 
 @Composable
-private fun AboutTab(settings: ReaderSettings, actions: SettingsActions) {
+private fun AboutTab(settings: ReaderSettings, actions: SettingsActions, backup: @Composable () -> Unit) {
     val context = LocalContext.current
     val version = remember(context) {
         runCatching {
@@ -1466,6 +1440,8 @@ private fun AboutTab(settings: ReaderSettings, actions: SettingsActions) {
             style = MaterialTheme.typography.bodyMedium,
         )
 
+        HorizontalDivider()
+        backup()
         HorizontalDivider()
         UpdatesSection(settings, actions)
         HorizontalDivider()
@@ -1570,7 +1546,7 @@ internal fun ReadingMode.label(): String = when (this) {
     ReadingMode.Scroll -> "Прокрутка"
     ReadingMode.Pages -> "Постранично"
     ReadingMode.Book -> "Книга"
-    ReadingMode.Rsvp -> "RSVP"
+    ReadingMode.Rsvp -> "По слову (RSVP)"
 }
 
 internal fun PageTurn.label(): String = when (this) {

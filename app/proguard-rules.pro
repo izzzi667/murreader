@@ -24,3 +24,6 @@
 # DataStore Preferences и protobuf-классы подключаются рефлексией.
 -keep class androidx.datastore.** { *; }
 -dontwarn androidx.datastore.**
+
+# Google Cast создаёт поставщик настроек по имени из манифеста.
+-keep class com.reader.app.ui.ReaderCastOptions { public <init>(); }

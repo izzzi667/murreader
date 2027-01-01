@@ -43,7 +43,8 @@ class ReaderPage(
     /** Текст для отображения: на переносе в конце страницы добавляет видимый дефис. */
     val displayContent: AnnotatedString
         get() = if (!hyphenatedEnd || content.isEmpty()) {
-            content
+            // Завершающий перевод строки создаёт лишнюю пустую строку в Text.
+            if (content.text.endsWith('\n')) content.subSequence(0, content.length - 1) else content
         } else {
             buildAnnotatedString {
                 append(content)
@@ -392,6 +393,7 @@ internal fun sliceChapterPages(
     anchorOffset: Int? = null,
     hyphenate: Boolean = false,
     attachments: List<PageAttachment> = emptyList(),
+    measurePageHeight: ((ReaderPage) -> Int)? = null,
 ): List<ReaderPage> {
     if (height <= 0 || text.isEmpty() || metrics.lineCount == 0) return emptyList()
     val pages = mutableListOf<ReaderPage>()
@@ -443,17 +445,27 @@ internal fun sliceChapterPages(
             acceptedAttachments = attachmentsUpTo(pageStartOffset, endOffset)
         }
         val pageStart = metrics.lineStarts[line].coerceIn(0, text.length)
-        val pageEnd = metrics.lineEnds[acceptedLast].coerceIn(pageStart, text.length)
-        attachmentCursor += acceptedAttachments.size
-        val hyphenatedEnd = hyphenate && hyphenatedBreakAt(text, metrics, acceptedLast)
-        pages += ReaderPage(
-            chapterIndex = chapterIndex,
-            chapterOffset = pageStart,
-            content = text.subSequence(pageStart, pageEnd),
-            hyphenatedEnd = hyphenatedEnd,
-            headerImages = acceptedAttachments.filter { it.header }.map { it.image },
-            footerImages = acceptedAttachments.filterNot { it.header }.map { it.image },
-        )
+        // При повторной вёрстке фрагмента меняются переносы и высота строк.
+        // Проверяем именно текст страницы, включая добавленный в конце дефис.
+        while (true) {
+            val pageEnd = metrics.lineEnds[acceptedLast].coerceIn(pageStart, text.length)
+            val page = ReaderPage(
+                chapterIndex = chapterIndex,
+                chapterOffset = pageStart,
+                content = text.subSequence(pageStart, pageEnd),
+                hyphenatedEnd = hyphenate && hyphenatedBreakAt(text, metrics, acceptedLast),
+                headerImages = acceptedAttachments.filter { it.header }.map { it.image },
+                footerImages = acceptedAttachments.filterNot { it.header }.map { it.image },
+            )
+            val available = height - acceptedAttachments.sumOf { it.heightPx }
+            if (acceptedLast == line || measurePageHeight == null || measurePageHeight(page) <= available) {
+                pages += page
+                attachmentCursor += acceptedAttachments.size
+                break
+            }
+            acceptedLast--
+            acceptedAttachments = attachmentsUpTo(pageStartOffset, metrics.lineEnds[acceptedLast])
+        }
 
         line = acceptedLast + 1
         // Не тащим пустые строки в начало следующей страницы.
@@ -507,6 +519,7 @@ suspend fun paginateBook(
     hyphenate: Boolean = false,
     imageHeightPx: (ChapterImage) -> Int = { 0 },
     imageSpacingPx: Int = 0,
+    measurePageHeight: ((ReaderPage) -> Int)? = null,
     onProgress: ((List<ReaderPage>) -> Unit)? = null,
 ): List<ReaderPage> {
     if (height <= 0) return emptyList()
@@ -546,6 +559,7 @@ suspend fun paginateBook(
                 anchorOffset = chapterAnchor,
                 hyphenate = hyphenate,
                 attachments = attachments,
+                measurePageHeight = measurePageHeight,
             )
         } else {
             // Глава без текста (только картинки/пустые строки) — отдельные страницы иллюстраций.

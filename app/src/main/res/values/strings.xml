@@ -55,9 +55,10 @@
     <string name="settings_tab_reader">Читалка</string>
     <string name="settings_tab_screen">Экран</string>
     <string name="settings_tab_notes">Заметки</string>
-    <string name="settings_tab_sources">Сервисы</string>
+    <string name="settings_tab_sources">Источники книг</string>
     <string name="settings_tab_sync">Синхронизация</string>
-    <string name="settings_tab_backup">Копия</string>
+    <string name="settings_back">К разделам настроек</string>
+    <string name="settings_translation">Перевод</string>
     <string name="settings_tab_about">О программе</string>
     <string name="screen_brightness">Яркость экрана</string>
     <string name="progress_display">Прогресс показывать</string>
@@ -293,6 +294,10 @@
     <!-- Озвучка (TTS) -->
     <string name="settings_tab_tts">Озвучка</string>
     <string name="tts">Озвучка</string>
+    <string name="tts_open">Открыть плеер</string>
+    <string name="tts_cast">Трансляция на Chromecast</string>
+    <string name="tts_cast_error">Не удалось передать звук. Проверьте подключение к Wi-Fi и попробуйте снова.</string>
+    <string name="tts_cast_unavailable">Google Cast недоступен на этом устройстве</string>
     <string name="tts_start">Озвучить книгу</string>
     <string name="tts_stop">Остановить озвучку</string>
     <string name="tts_engine">Синтезатор речи</string>
@@ -337,10 +342,16 @@
     <string name="tts_server_ok">Сервер доступен, голосов: %1$d</string>
     <string name="tts_server_error">Проверка не удалась: %1$s</string>
     <string name="tts_voice">Голос</string>
+    <string name="tts_voices_unavailable">Нет доступных голосов</string>
     <string name="tts_voice_default">По умолчанию</string>
     <string name="tts_silero_hint">Сервер Silero API синтезирует MP3 по запросу POST /v1/audio/speech. Голоса: aidar, baya, kseniya, xenia, eugene.</string>
     <string name="tts_system_hint">Используется системный синтезатор Android (TextToSpeech). Голос и скорость можно менять прямо в плеере, тон голоса — здесь.</string>
     <string name="tts_loading">Синтез…</string>
+    <string name="tts_collapse">Свернуть плеер</string>
+    <string name="tts_previous_fragment">Предыдущий фрагмент</string>
+    <string name="tts_next_fragment">Следующий фрагмент</string>
+    <string name="tts_chapter">Глава %1$d</string>
+    <string name="tts_fragment">Фрагмент %1$d из %2$d</string>
     <string name="tts_player_options">Параметры озвучки</string>
     <string name="tts_notification_channel">Озвучка книги</string>
     <string name="tts_notification_channel_desc">Управление озвучкой книги в фоне</string>
@@ -371,7 +382,6 @@
     <string name="icon_theme">Тема иконок</string>
     <string name="icon_theme_cat">Кошачьи</string>
     <string name="icon_theme_standard">Обычные</string>
-    <string name="icon_theme_hint">«Кошачьи» заменяют стандартные значки мультяшными котами; «Обычные» возвращают привычные иконки Material. Кошачьи иконки полноцветные и сохраняют свою тёплую палитру в любой теме.</string>
 
     <!-- Кнопки громкости -->
     <string name="volume_keys_turn_pages">Кнопки громкости листают страницы</string>
@@ -734,13 +744,14 @@
     <string name="rsvp_pause">Пауза</string>
     <string name="rsvp_prev_word">Предыдущее слово</string>
     <string name="rsvp_next_word">Следующее слово</string>
+    <string name="rsvp_wpm_short">%1$d\nслов/мин</string>
     <string name="rsvp_wpm_value">%1$d слов/мин</string>
-    <string name="rsvp_mode_hint">RSVP: слова показываются по одному на фиксированной точке ORP. Настройки режима также открываются кнопкой в самом RSVP-экране.</string>
+    <string name="rsvp_mode_hint">В режиме RSVP слова сменяют друг друга в центре экрана. Смотрите на выделенную букву и нажмите «Запустить». Чтобы сделать паузу, коснитесь текста.</string>
     <string name="rsvp_speed">Скорость чтения</string>
     <string name="rsvp_font_size">Размер шрифта</string>
     <string name="rsvp_font_type">Тип шрифта</string>
     <string name="rsvp_text_color">Цвет текста</string>
-    <string name="rsvp_orp_color">Цвет ORP</string>
+    <string name="rsvp_orp_color">Цвет выделенной буквы</string>
     <string name="rsvp_background_color">Цвет фона</string>
     <string name="rsvp_pauses_title">Дополнительные паузы</string>
     <string name="rsvp_pause_comma">После запятой</string>

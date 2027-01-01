@@ -16,7 +16,7 @@ import java.security.MessageDigest
  * Версия формата кэша: увеличивать при изменении алгоритма разбивки
  * и при изменениях парсеров, меняющих структуру текста.
  */
-private const val PAGE_CACHE_VERSION = 14
+private const val PAGE_CACHE_VERSION = 15
 
 /** Сколько вариантов разбивки хранить на диск для одной книги. */
 private const val PAGE_CACHE_VARIANTS = 3

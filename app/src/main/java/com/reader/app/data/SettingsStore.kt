@@ -61,6 +61,7 @@ class SettingsStore(private val context: Context) {
     }
 
     val settings: Flow<ReaderSettings> = context.readerDataStore.data.map { p ->
+        val rsvpDefaults = ReaderSettings()
         ReaderSettings(
             fontSizeSp = p[KEY_FONT_SIZE] ?: 18f,
             lineHeight = p[KEY_LINE_HEIGHT] ?: 1.5f,
@@ -121,19 +122,19 @@ class SettingsStore(private val context: Context) {
             libreTranslateUrl = p[KEY_LIBRE_TRANSLATE_URL].orEmpty(),
             libreTranslateApiKey = p[KEY_LIBRE_TRANSLATE_API_KEY].orEmpty(),
             libreAllowInsecureHttp = p[KEY_LIBRE_ALLOW_INSECURE_HTTP] ?: false,
-            rsvpWpm = (p[KEY_RSVP_WPM] ?: 250).coerceIn(100, 1000),
-            rsvpFontSizeSp = (p[KEY_RSVP_FONT_SIZE] ?: 34f).coerceIn(16f, 72f),
+            rsvpWpm = (p[KEY_RSVP_WPM] ?: rsvpDefaults.rsvpWpm).coerceIn(100, 1000),
+            rsvpFontSizeSp = (p[KEY_RSVP_FONT_SIZE] ?: rsvpDefaults.rsvpFontSizeSp).coerceIn(16f, 72f),
             rsvpFont = p[KEY_RSVP_FONT].toEnum(ReaderFont.Sans),
             rsvpTextColor = p[KEY_RSVP_TEXT_COLOR] ?: 0,
             rsvpOrpColor = p[KEY_RSVP_ORP_COLOR] ?: 0,
             rsvpBackgroundColor = p[KEY_RSVP_BACKGROUND_COLOR] ?: 0,
-            rsvpCommaPauseMs = (p[KEY_RSVP_COMMA_PAUSE] ?: 120).coerceIn(0, 2000),
-            rsvpPeriodPauseMs = (p[KEY_RSVP_PERIOD_PAUSE] ?: 300).coerceIn(0, 3000),
-            rsvpSemicolonPauseMs = (p[KEY_RSVP_SEMICOLON_PAUSE] ?: 180).coerceIn(0, 2000),
-            rsvpColonPauseMs = (p[KEY_RSVP_COLON_PAUSE] ?: 180).coerceIn(0, 2000),
-            rsvpQuestionPauseMs = (p[KEY_RSVP_QUESTION_PAUSE] ?: 350).coerceIn(0, 3000),
-            rsvpExclamationPauseMs = (p[KEY_RSVP_EXCLAMATION_PAUSE] ?: 350).coerceIn(0, 3000),
-            rsvpParagraphPauseMs = (p[KEY_RSVP_PARAGRAPH_PAUSE] ?: 500).coerceIn(0, 5000),
+            rsvpCommaPauseMs = (p[KEY_RSVP_COMMA_PAUSE] ?: rsvpDefaults.rsvpCommaPauseMs).coerceIn(0, 2000),
+            rsvpPeriodPauseMs = (p[KEY_RSVP_PERIOD_PAUSE] ?: rsvpDefaults.rsvpPeriodPauseMs).coerceIn(0, 3000),
+            rsvpSemicolonPauseMs = (p[KEY_RSVP_SEMICOLON_PAUSE] ?: rsvpDefaults.rsvpSemicolonPauseMs).coerceIn(0, 2000),
+            rsvpColonPauseMs = (p[KEY_RSVP_COLON_PAUSE] ?: rsvpDefaults.rsvpColonPauseMs).coerceIn(0, 2000),
+            rsvpQuestionPauseMs = (p[KEY_RSVP_QUESTION_PAUSE] ?: rsvpDefaults.rsvpQuestionPauseMs).coerceIn(0, 3000),
+            rsvpExclamationPauseMs = (p[KEY_RSVP_EXCLAMATION_PAUSE] ?: rsvpDefaults.rsvpExclamationPauseMs).coerceIn(0, 3000),
+            rsvpParagraphPauseMs = (p[KEY_RSVP_PARAGRAPH_PAUSE] ?: rsvpDefaults.rsvpParagraphPauseMs).coerceIn(0, 5000),
         )
     }
 

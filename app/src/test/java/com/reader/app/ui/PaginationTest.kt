@@ -31,6 +31,29 @@ class PaginationTest {
     }
 
     @Test
+    fun `при лишней строке после перевёрстки переносим текст на следующую страницу`() {
+        val text = AnnotatedString("line0\nline1\nline2")
+        val pages = sliceChapterPages(
+            chapterIndex = 0,
+            text = text,
+            metrics = lineMetrics(text.text),
+            height = 20,
+            measurePageHeight = { page ->
+                if (page.content.text == "line0\nline1") 30 else 20
+            },
+        )
+        assertEquals(listOf("line0", "line1\nline2"), pages.map { it.content.text })
+        assertEquals(listOf(0, 6), pages.map { it.chapterOffset })
+    }
+
+    @Test
+    fun `перевод строки на границе страницы не создаёт пустую строку при показе`() {
+        val page = ReaderPage(0, 0, AnnotatedString("line0\n"))
+        assertEquals("line0", page.displayContent.text)
+        assertEquals("line0\n", page.content.text)
+    }
+
+    @Test
     fun `иллюстрация-оформление остаётся на странице абзаца и отнимает высоту`() {
         val text = AnnotatedString("line0\nline1\nline2\nline3")
         val metrics = lineMetrics(text.text)

@@ -470,17 +470,13 @@ fun LibraryScreen(
                     TtsPlayerBar(
                         state = ttsState,
                         speed = settings.ttsSpeed,
-                        onTogglePlayPause = ttsController::togglePlayPause,
-                        onPrevious = ttsController::previous,
-                        onNext = ttsController::next,
-                        onStop = ttsController::stop,
+                        controller = ttsController,
                         onSpeedChange = viewModel::setTtsSpeed,
                         onVoiceChange = { voice ->
                             if (ttsState.engine == TtsEngine.System) viewModel.setTtsSystemVoice(voice)
                             else viewModel.setTtsSileroVoice(voice)
                         },
                         onEngineChange = viewModel::setTtsEngine,
-                        onSleepTimerChange = ttsController::setSleepTimer,
                         navigationPadding = false,
                     )
                 }
