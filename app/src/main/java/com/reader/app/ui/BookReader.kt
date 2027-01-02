@@ -15,6 +15,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -156,6 +159,34 @@ internal data class BookSpread(
     val startIndex: Int get() = listOfNotNull(leftIndex, rightIndex).minOrNull() ?: 0
     val pageCount: Int get() = listOfNotNull(left, right).size
     val indices: List<Int> get() = listOfNotNull(leftIndex, rightIndex)
+}
+
+private fun Modifier.swipeToTurnPage(enabled: Boolean, onTurnPage: State<(Int) -> Unit>): Modifier {
+    if (!enabled) return this
+    return pointerInput(Unit) {
+        val minDistance = 48.dp.toPx()
+        awaitEachGesture {
+            // Текст и поля уже обрабатывают нажатие. Перехватываем только горизонтальное движение.
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var swiping = false
+            while (true) {
+                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                if (change.isConsumed || change.id != down.id) break
+                val delta = change.position - down.position
+                if (!swiping && delta.getDistance() > viewConfiguration.touchSlop) {
+                    if (abs(delta.x) <= abs(delta.y)) break
+                    swiping = true
+                }
+                if (swiping) change.consume()
+                if (!change.pressed) {
+                    if (swiping && abs(delta.x) >= minDistance) {
+                        onTurnPage.value(if (delta.x < 0) 1 else -1)
+                    }
+                    break
+                }
+            }
+        }
+    }
 }
 
 /** Количество разворотов: в портрете каждый лист отдельно, в альбоме — recto-first пары. */
@@ -1037,6 +1068,11 @@ internal fun BookReader(
             Box(
                 Modifier
                     .align(Alignment.Center)
+                    .swipeToTurnPage(
+                        enabled = settings.swipeToTurnPages && !chromeVisible &&
+                            !imageViewerOpen && selection == null,
+                        onTurnPage = currentTurnPage,
+                    )
                     .size(bookWidth, bookHeight)
                     .clipToBounds(),
             ) {

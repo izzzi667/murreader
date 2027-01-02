@@ -174,6 +174,10 @@ interface SettingsActions {
     fun setKeepScreenOn(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateKeepScreenOn(enabled) }
     }
+    fun setSwipeToTurnPages(enabled: Boolean) {
+        settingsScope.launch { settingsStore.updateSwipeToTurnPages(enabled) }
+    }
+
     fun setVolumeKeysTurnPages(enabled: Boolean) {
         settingsScope.launch { settingsStore.updateVolumeKeysTurnPages(enabled) }
     }
@@ -545,6 +549,19 @@ private fun ReadingTab(settings: ReaderSettings, actions: SettingsActions) {
         Text("Переносы слов", Modifier.weight(1f))
         Switch(checked = settings.hyphenation, onCheckedChange = actions::setHyphenation)
     }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.swipe_to_turn_pages), Modifier.weight(1f))
+        Switch(
+            checked = settings.swipeToTurnPages,
+            onCheckedChange = actions::setSwipeToTurnPages,
+        )
+    }
+    Text(
+        stringResource(R.string.swipe_to_turn_pages_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.volume_keys_turn_pages), Modifier.weight(1f))

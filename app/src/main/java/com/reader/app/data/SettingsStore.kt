@@ -95,6 +95,7 @@ class SettingsStore(private val context: Context) {
             progressDisplay = p[KEY_PROGRESS_DISPLAY].toEnum(ProgressDisplay.Percent),
             screenBrightness = p[KEY_SCREEN_BRIGHTNESS] ?: -1f,
             keepScreenOn = p[KEY_KEEP_SCREEN_ON] ?: false,
+            swipeToTurnPages = p[KEY_SWIPE_TO_TURN_PAGES] ?: true,
             volumeKeysTurnPages = p[KEY_VOLUME_KEYS_TURN_PAGES] ?: true,
             fastSyncEnabled = p[KEY_FAST_SYNC_ENABLED] ?: false,
             checkUpdatesOnStartup = p[KEY_CHECK_UPDATES_ON_STARTUP] ?: false,
@@ -267,6 +268,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateKeepScreenOn(enabled: Boolean) {
         context.readerDataStore.edit { it[KEY_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun updateSwipeToTurnPages(enabled: Boolean) {
+        context.readerDataStore.edit { it[KEY_SWIPE_TO_TURN_PAGES] = enabled }
     }
 
     suspend fun updateVolumeKeysTurnPages(enabled: Boolean) {
@@ -811,6 +816,7 @@ class SettingsStore(private val context: Context) {
         val KEY_PROGRESS_DISPLAY = stringPreferencesKey("progress_display")
         val KEY_SCREEN_BRIGHTNESS = floatPreferencesKey("screen_brightness")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val KEY_SWIPE_TO_TURN_PAGES = booleanPreferencesKey("swipe_to_turn_pages")
         val KEY_VOLUME_KEYS_TURN_PAGES = booleanPreferencesKey("volume_keys_turn_pages")
         val KEY_FAST_SYNC_ENABLED = booleanPreferencesKey("fast_sync_enabled")
         val KEY_CHECK_UPDATES_ON_STARTUP = booleanPreferencesKey("updates_check_on_startup")

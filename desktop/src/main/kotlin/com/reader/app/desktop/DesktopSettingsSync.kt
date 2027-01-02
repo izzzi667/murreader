@@ -80,6 +80,7 @@ internal object DesktopSettingsSync {
         add("progress_display")
         add("screen_brightness")
         add("keep_screen_on")
+        add("swipe_to_turn_pages")
         add("volume_keys_turn_pages")
         add("fast_sync_enabled")
         add("updates_check_on_startup")
@@ -166,6 +167,7 @@ internal object DesktopSettingsSync {
         // На Android яркость -1 означает «системная» и удаляется из DataStore.
         if (reader.screenBrightness >= 0f) put("screen_brightness", reader.screenBrightness)
         putIf("keep_screen_on", reader.keepScreenOn, defaults.keepScreenOn)
+        putIf("swipe_to_turn_pages", reader.swipeToTurnPages, defaults.swipeToTurnPages)
         putIf("volume_keys_turn_pages", reader.volumeKeysTurnPages, defaults.volumeKeysTurnPages)
         putIf("fast_sync_enabled", reader.fastSyncEnabled, defaults.fastSyncEnabled)
         putIf("updates_check_on_startup", reader.checkUpdatesOnStartup, defaults.checkUpdatesOnStartup)
@@ -269,6 +271,7 @@ internal object DesktopSettingsSync {
             progressDisplay = enumOrDefault(raw("progress_display"), defaults.progressDisplay),
             screenBrightness = float("screen_brightness", defaults.screenBrightness),
             keepScreenOn = bool("keep_screen_on", defaults.keepScreenOn),
+            swipeToTurnPages = bool("swipe_to_turn_pages", defaults.swipeToTurnPages),
             volumeKeysTurnPages = bool("volume_keys_turn_pages", defaults.volumeKeysTurnPages),
             fastSyncEnabled = bool("fast_sync_enabled", defaults.fastSyncEnabled),
             checkUpdatesOnStartup = bool("updates_check_on_startup", defaults.checkUpdatesOnStartup),

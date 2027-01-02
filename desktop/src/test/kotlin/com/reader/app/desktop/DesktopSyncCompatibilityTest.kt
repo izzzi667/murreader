@@ -85,6 +85,7 @@ class DesktopSyncCompatibilityTest {
             progressDisplay = ProgressDisplay.Pages,
             screenBrightness = 0.7f,
             keepScreenOn = true,
+            swipeToTurnPages = false,
             volumeKeysTurnPages = false,
             fastSyncEnabled = true,
             checkUpdatesOnStartup = true,

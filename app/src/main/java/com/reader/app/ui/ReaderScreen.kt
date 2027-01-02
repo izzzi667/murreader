@@ -2661,7 +2661,7 @@ private fun PagedReader(
 
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !chromeVisible && !imageViewerOpen,
+                    userScrollEnabled = settings.swipeToTurnPages && !chromeVisible && !imageViewerOpen,
                 ) { spreadIndex ->
                     val spread = spreads.getOrNull(spreadIndex)
                     val spreadPages = spread?.pages.orEmpty()

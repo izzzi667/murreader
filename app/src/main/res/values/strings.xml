@@ -384,6 +384,8 @@
     <string name="icon_theme_standard">Обычные</string>
 
     <!-- Кнопки громкости -->
+    <string name="swipe_to_turn_pages">Листать страницы свайпами</string>
+    <string name="swipe_to_turn_pages_hint">В постраничном и книжном режимах на весь экран. Свайп влево — вперёд, вправо — назад.</string>
     <string name="volume_keys_turn_pages">Кнопки громкости листают страницы</string>
     <string name="volume_keys_turn_pages_hint">В постраничном режиме. Во время озвучки кнопки громкости всегда управляют звуком, а страницы идут вслед за синтезированным местом.</string>
     <!-- Перевод выделенного фрагмента -->

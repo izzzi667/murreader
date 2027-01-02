@@ -83,6 +83,7 @@ data class ReaderSettings(
     /** Не гасить экран, пока открыта читалка. */
     val keepScreenOn: Boolean = false,
     /** Кнопки громкости листают страницы в постраничном режиме. */
+    val swipeToTurnPages: Boolean = true,
     val volumeKeysTurnPages: Boolean = true,
     /** Ускоренная синхронизация позиции: чаще отправлять и проверять прогресс во время чтения. */
     val fastSyncEnabled: Boolean = false,
